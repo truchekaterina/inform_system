@@ -203,7 +203,7 @@ services:
     <<: *app
     profiles: ["tools"]
     restart: "no"
-    command: ["python", "-m", "src.filter.cli"]
+    entrypoint: ["python", "-m", "src.filter.cli"]
     environment:
       APP_ENV: local
       DATABASE_URL_OPERATOR: host=postgres port=5432 dbname=filter_db user=filter_operator sslmode=verify-full sslrootcert=/run/secrets/ca.pem

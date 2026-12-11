@@ -46,7 +46,8 @@ class Worker:
         self._max_cycle = max_cycle_attempts
         self._max_total = max_total_attempts
 
-    def claim(self, limit: int = 10) -> list[Job]:
+    def claim(self, limit: int = 1) -> list[Job]:
+        """Захватывает задачи под один lease. По умолчанию одна: lease короткий (ТЗ D.5)."""
         token = uuid4()
         with self._db.transaction() as conn:
             with conn.cursor(row_factory=dict_row) as cur:
@@ -99,7 +100,12 @@ class Worker:
         log.info("delivery_ok event_id=%s attempt=%s", job.event_id, job.cycle_attempts)
         return delivered
 
-    def run_once(self, limit: int = 10) -> int:
+    def run_once(self, limit: int = 1) -> int:
+        """Один цикл: восстановление, захват и последовательная обработка задач.
+
+        Захват ограничен одной задачей, чтобы срок владения не истекал до начала сетевого
+        запроса: иначе соседний Worker восстановит задачу и потратит попытки впустую.
+        """
         self.recover_expired()
         jobs = self.claim(limit)
         for job in jobs:
@@ -151,11 +157,18 @@ class Worker:
                 "started_at, outcome) VALUES (%s, %s, %s, %s, clock_timestamp(), 'started')",
                 (call_id, job.event_id, job.attempt_count, job.cycle_no))
 
-    def _finish_attempt(self, call_id: UUID, *, outcome: str, status: int | None) -> None:
+    def _finish_attempt(self, call_id: UUID, *, outcome: str, status: int | None) -> bool:
+        """Закрывает только активную попытку: прерванную историю аудита не перезаписываем."""
         with self._db.transaction() as conn:
-            conn.execute(
+            row = conn.execute(
                 "UPDATE delivery_attempts SET finished_at = clock_timestamp(), http_status = %s, "
-                "outcome = %s WHERE call_id = %s", (status, outcome, call_id))
+                "outcome = %s WHERE call_id = %s AND outcome = 'started' "
+                "RETURNING call_id", (status, outcome, call_id)).fetchone()
+        if row is None:
+            # Попытку уже закрыл recover_expired (interrupted): поздний ответ не меняет историю.
+            log.warning("late_attempt_ignored call_id=%s outcome=%s", call_id, outcome)
+            return False
+        return True
 
     def _delivered(self, job: Job, payload_hash: str) -> bool:
         with self._db.transaction() as conn:

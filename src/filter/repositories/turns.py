@@ -50,8 +50,6 @@ class RefusalRecord:
     phrase: str | None = None
     excerpt: str | None = None
     evidence: tuple[str, ...] = ()
-    context_hash: str | None = None
-    snapshot_refs: dict[str, str] | None = None
 
     @property
     def decision(self) -> str:
@@ -176,19 +174,29 @@ class ChatRepository:
 
     def _write(self, conn: Connection, record: RefusalRecord, card: dict[str, Any],
                event_id: UUID, now: Any) -> None:
-        conn.execute(
+        """Пишет сообщение, событие и задачу очереди, не перезаписывая чужое обращение.
+
+        `ON CONFLICT ... WHERE` разрешает обновление только активной генерации того же
+        пользователя с тем же вопросом: запись в состоянии `pass`/`refused`/`technical_error`
+        и запись другого пользователя остаются неизменными (ТЗ D.5, правило B).
+        """
+        applied = conn.execute(
             "INSERT INTO messages (request_id, user_id, topic_id, policy_version_id, created_at, "
             "finished_at, question, visible_text, decision, context_hash, snapshot_refs) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, NULL, NULL) "
             "ON CONFLICT (request_id) DO UPDATE SET decision = EXCLUDED.decision, "
             "visible_text = EXCLUDED.visible_text, finished_at = EXCLUDED.finished_at, "
-            "topic_id = EXCLUDED.topic_id, policy_version_id = EXCLUDED.policy_version_id, "
-            "context_hash = COALESCE(EXCLUDED.context_hash, messages.context_hash), "
-            "snapshot_refs = COALESCE(EXCLUDED.snapshot_refs, messages.snapshot_refs)",
+            "topic_id = EXCLUDED.topic_id, policy_version_id = EXCLUDED.policy_version_id "
+            "WHERE messages.user_id = EXCLUDED.user_id "
+            "AND messages.question = EXCLUDED.question "
+            "AND messages.decision = 'generating' "
+            "RETURNING request_id",
             (record.request_id, record.user_id, record.topic_id,
              record.policy.version_id if record.policy else None, now,
-             now, record.question, record.visible_text, record.decision, record.context_hash,
-             Jsonb(dict(record.snapshot_refs)) if record.snapshot_refs else None))
+             now, record.question, record.visible_text, record.decision)).fetchone()
+        if applied is None:
+            raise Conflict("Обращение с этим request_id уже завершено "
+                           "или принадлежит другому пользователю")
         digest = payload_hash(card)
         conn.execute(
             "INSERT INTO security_events (event_id, request_id, user_id, topic_id, "
@@ -216,13 +224,32 @@ class ChatRepository:
         except psycopg.errors.UniqueViolation:
             raise Conflict("Повторный идентификатор запроса") from None
 
-    def mark_answer(self, request_id: UUID, text: str) -> datetime | None:
+    def mark_answer(self, request_id: UUID, user_id: UUID, text: str) -> datetime | None:
+        """Фиксирует ответ. `None` — генерация отменена или принадлежит другому обращению."""
         with self._db.transaction() as conn:
             row = conn.execute(
                 "UPDATE messages SET decision = 'pass', visible_text = %s, "
-                "finished_at = clock_timestamp() WHERE request_id = %s AND decision = 'generating' "
-                "RETURNING created_at", (text, request_id)).fetchone()
+                "finished_at = clock_timestamp() "
+                "WHERE request_id = %s AND user_id = %s AND decision = 'generating' "
+                "RETURNING created_at", (text, request_id, user_id)).fetchone()
         return row[0] if row else None
+
+    def mark_output_blocked(self, request_id: UUID, user_id: UUID) -> datetime | None:
+        """Выходной контроль (Т-21): `technical_error` и аудит `output_blocked` без карточки."""
+        with self._db.transaction() as conn:
+            row = conn.execute(
+                "UPDATE messages SET decision = 'technical_error', "
+                "finished_at = clock_timestamp() "
+                "WHERE request_id = %s AND user_id = %s AND decision = 'generating' "
+                "RETURNING created_at", (request_id, user_id)).fetchone()
+            if row is None:
+                return None
+            conn.execute(
+                "INSERT INTO audit_events (audit_id, created_at, actor_id, actor_type, action, "
+                "target_id, outcome, details) "
+                "VALUES (%s, clock_timestamp(), NULL, 'system', 'output_blocked', %s, 'success', "
+                "%s)", (uuid4(), str(request_id), Jsonb({"stage": "output"})))
+        return row[0]
 
     def abandon_generating(self, request_id: UUID, user_id: UUID, *,
                           stale_seconds: int) -> bool:

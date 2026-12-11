@@ -1,0 +1,8 @@
+# Скрипты и SQL выполняются внутри Linux-контейнеров: CRLF ломает `set -eu` в dash,
+# поэтому в рабочем дереве они всегда в LF (core.autocrlf=true на Windows даёт CRLF).
+* text=auto
+*.sh      text eol=lf
+*.sql     text eol=lf
+Dockerfile text eol=lf
+compose.yaml text eol=lf
+*.ps1     text eol=crlf

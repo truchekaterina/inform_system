@@ -81,10 +81,12 @@ class ChatService:
                     find_phrase(text, policy.markers) is not None:
                 raise OutputBlocked()
         except OutputBlocked:
-            denial = DomainDenial("output_blocked", "output")
-            created_at = self._record(account, request_id, question, snapshot.policy, denial,
-                                      topic_id=decision.topic_id, decision=decision)
-            return Answer(DEFAULT_VISIBLE, True, "output_blocked", created_at)
+            # Т-21: ответ модели не выдаётся; `technical_error` + аудит `output_blocked`,
+            # предметная карточка L3/L4 (и задача доставки) не создаётся.
+            created_at = self._repo.mark_output_blocked(request_id, account.user_id)
+            if created_at is None:
+                raise Unavailable("Обработка запроса прервана") from None
+            return Answer(DEFAULT_VISIBLE, True, None, created_at)
         except Exception:  # noqa: BLE001 - наружу уходит только факт недоступности
             log.exception("generation_failed")
             denial = DomainDenial("technical_error", "system")
@@ -92,8 +94,12 @@ class ChatService:
                          topic_id=decision.topic_id)
             raise Unavailable("Генерация недоступна") from None
 
-        created_at = self._repo.mark_answer(request_id, text)
-        return Answer(text, created_at=created_at or self._clock())
+        created_at = self._repo.mark_answer(request_id, account.user_id, text)
+        if created_at is None:
+            # Запись отменена (истёк `generating`) или принадлежит другому обращению:
+            # незафиксированный ответ не выдаётся.
+            raise Unavailable("Обработка запроса прервана")
+        return Answer(text, created_at=created_at)
 
     def _replay(self, message: StoredMessage) -> Answer:
         if message.decision == "pass" and message.visible_text:
@@ -110,13 +116,10 @@ class ChatService:
 
     def _record(self, account: Account, request_id: UUID, question: str,
                 policy: PolicySnapshot | None, denial: DomainDenial, *,
-                topic_id: str | None,
-                decision: AdmissionDecision | None = None) -> datetime | None:
+                topic_id: str | None) -> datetime | None:
         record = RefusalRecord(
             request_id=request_id, user_id=account.user_id, question=question,
             topic_id=topic_id, policy=policy,
             reason_code=denial.reason_code, phrase=denial.phrase, excerpt=denial.excerpt,
-            evidence=tuple(denial.evidence),
-            context_hash=decision.context_hash if decision else None,
-            snapshot_refs=decision.snapshot_refs_json if decision else None)
+            evidence=tuple(denial.evidence))
         return self._repo.record_refusal(record)

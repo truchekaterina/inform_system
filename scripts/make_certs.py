@@ -95,6 +95,11 @@ def _pem_key(key: rsa.RSAPrivateKey) -> bytes:
                              encryption_algorithm=serialization.NoEncryption())
 
 
+def _service_key() -> bytes:
+    """Служебный ключ передаётся в HTTP-заголовке, поэтому он ASCII (32 байта энтропии)."""
+    return secrets.token_urlsafe(KEY_BYTES).encode("ascii")
+
+
 def generate(directory: Path, *, force: bool = False) -> list[Path]:
     directory.mkdir(parents=True, exist_ok=True)
     ca_path = directory / "ca.pem"
@@ -114,7 +119,7 @@ def generate(directory: Path, *, force: bool = False) -> list[Path]:
         written += [cert_path, key_path]
     for name in ("service_read.key", "service_write.key"):
         path = directory / name
-        _write(path, secrets.token_bytes(KEY_BYTES))
+        _write(path, _service_key())
         written.append(path)
     return written
 

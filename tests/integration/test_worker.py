@@ -199,3 +199,51 @@ def test_crashed_job_is_claimable_again(filter_db, owner, worker_conninfo):
         assert len(worker.claim()) == 1  # после аварии задача снова доступна
     finally:
         db.close()
+
+
+def test_run_once_processes_single_job(filter_db, owner, worker_conninfo):
+    """За одну итерацию захватывается одна задача: lease не истекает до сетевого вызова."""
+    from src.common.db import Database
+
+    _refusal(filter_db, owner)
+    _refusal(filter_db, owner)
+    db = Database(worker_conninfo, name="worker-test")
+    db.open()
+    try:
+        assert Worker(db, FakeClient()).run_once() == 1
+    finally:
+        db.close()
+    with filter_db.transaction(readonly=True) as conn:
+        states = [row[0] for row in conn.execute(
+            "SELECT state FROM outbox ORDER BY state").fetchall()]
+    assert states == ["delivered", "pending"]
+
+
+def test_late_completion_cannot_rewrite_interrupted_attempt(filter_db, owner, worker_conninfo):
+    """Поздний ответ Worker не меняет историю попытки, закрытой как interrupted."""
+    from src.common.db import Database
+
+    _refusal(filter_db, owner)
+    db = Database(worker_conninfo, name="worker-test")
+    db.open()
+    worker = Worker(db, FakeClient())
+    try:
+        job = worker.claim()[0]
+        call_id = uuid4()
+        worker._start_attempt(call_id, job)
+        owner.execute("UPDATE outbox SET lease_until = clock_timestamp() - interval '1 second'")
+        assert worker.recover_expired() == 1
+        with filter_db.transaction(readonly=True) as conn:
+            interrupted_at = conn.execute(
+                "SELECT finished_at FROM delivery_attempts WHERE call_id = %s",
+                (call_id,)).fetchone()[0]
+        assert worker._finish_attempt(call_id, outcome="ack_verified", status=200) is False
+    finally:
+        db.close()
+    with filter_db.transaction(readonly=True) as conn:
+        outcome, finished_at = conn.execute(
+            "SELECT outcome, finished_at FROM delivery_attempts WHERE call_id = %s",
+            (call_id,)).fetchone()
+    assert outcome == "interrupted"
+    assert finished_at == interrupted_at
+

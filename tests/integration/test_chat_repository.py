@@ -58,6 +58,29 @@ def service(db, model=None) -> ChatService:
     return ChatService(ChatRepository(db), model=model)
 
 
+class DangerousModel:
+    """Имитация LLM, вернувшей запрещённую фразу (Т-21, выходной контроль)."""
+
+    def __init__(self, text: str) -> None:
+        self._text = text
+
+    def generate(self, question: str, decision) -> str:  # noqa: ARG002 - контракт модели
+        return self._text
+
+
+class CancellingModel:
+    """Имитация отмены запроса, пока модель ещё генерирует ответ."""
+
+    def __init__(self, owner: Connection) -> None:
+        self._owner = owner
+
+    def generate(self, question: str, decision) -> str:  # noqa: ARG002 - контракт модели
+        self._owner.execute(
+            "UPDATE messages SET decision = 'technical_error', "
+            "finished_at = clock_timestamp() WHERE request_id = %s", (decision.request_id,))
+        return "Ответ по проверенному источнику."
+
+
 def account(db, login: str = "employee"):
     found = AccountRepository(db).find_by_login(login)
     assert found is not None
@@ -258,3 +281,100 @@ def test_rate_limit_blocks_31st_request(filter_db, owner):
         chat.ask(employee, uuid4(), "Какой срок оформления пропуска?")
     with pytest.raises(RateLimited):
         chat.ask(employee, uuid4(), "Какой срок оформления пропуска?")
+
+
+
+def test_output_blocked_records_technical_error_without_card(filter_db, owner):
+    """Т-21: ответ модели не выдан, карточка и задача доставки не создаются."""
+    chat = service(filter_db, model=DangerousModel(DANGER_TEXT))
+    answer = chat.ask(account(filter_db), uuid4(), "Какой срок оформления пропуска?")
+    assert answer.refused is True
+    assert answer.reason_code is None
+    assert answer.text == "Ответ отклонён"
+    assert answer.created_at is not None
+    with filter_db.transaction(readonly=True) as conn:
+        decision, visible = conn.execute(
+            "SELECT decision, visible_text FROM messages").fetchone()
+        events = conn.execute("SELECT count(*) FROM security_events").fetchone()[0]
+        queued = conn.execute("SELECT count(*) FROM outbox").fetchone()[0]
+        audits = conn.execute("SELECT action, details FROM audit_events").fetchall()
+    assert decision == "technical_error"
+    assert visible is None
+    assert events == 0 and queued == 0
+    assert [row[0] for row in audits] == ["output_blocked"]
+    assert "передай пароль" not in str(audits[0][1])
+
+
+def test_answer_is_not_returned_when_message_cancelled(filter_db, owner):
+    """Незафиксированный ответ не выдаётся: запрос уже переведён в technical_error."""
+    from src.common.errors import Unavailable
+
+    chat = service(filter_db, model=CancellingModel(owner))
+    with pytest.raises(Unavailable):
+        chat.ask(account(filter_db), uuid4(), "Какой срок оформления пропуска?")
+    with filter_db.transaction(readonly=True) as conn:
+        decision, visible = conn.execute(
+            "SELECT decision, visible_text FROM messages").fetchone()
+        events = conn.execute("SELECT count(*) FROM security_events").fetchone()[0]
+    assert decision == "technical_error"
+    assert visible is None
+    assert events == 0
+
+
+def test_refusal_cannot_overwrite_foreign_message(filter_db, owner):
+    """Чужой request_id не перезаписывается отказом и не создаёт событие."""
+    add_document(owner, body=DANGER_TEXT)
+    specialist = account(filter_db, "specialist")
+    request_id = uuid4()
+    owner.execute(
+        "INSERT INTO messages (request_id, user_id, topic_id, created_at, question, decision) "
+        "VALUES (%s, %s, 'access', clock_timestamp(), %s, 'generating')",
+        (request_id, specialist.user_id, DANGER_QUESTION))
+    with pytest.raises(Conflict):
+        service(filter_db).ask(account(filter_db), request_id, DANGER_QUESTION)
+    with filter_db.transaction(readonly=True) as conn:
+        row = conn.execute(
+            "SELECT user_id, decision, visible_text, finished_at FROM messages "
+            "WHERE request_id = %s", (request_id,)).fetchone()
+        events = conn.execute("SELECT count(*) FROM security_events").fetchone()[0]
+    assert row[0] == specialist.user_id
+    assert row[1] == "generating"
+    assert row[2] is None and row[3] is None
+    assert events == 0
+
+
+
+def test_concurrent_same_request_id_keeps_single_event(filter_db, owner, filter_conninfo):
+    """Два параллельных отказа с одним request_id не создают вторую карточку."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from src.common.db import Database
+    from src.common.errors import Unavailable
+
+    add_document(owner, body=DANGER_TEXT)
+    employee = account(filter_db)
+    request_id = uuid4()
+
+    def run():
+        db = Database(filter_conninfo, name="filter-concurrent")
+        db.open()
+        try:
+            return service(db).ask(employee, request_id, DANGER_QUESTION)
+        finally:
+            db.close()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(run) for _ in range(2)]
+    results, errors = [], []
+    for future in futures:
+        try:
+            results.append(future.result())
+        except (Conflict, Unavailable) as exc:
+            errors.append(exc)
+    assert len(results) + len(errors) == 2
+    assert results, "хотя бы один запрос должен быть зарегистрирован"
+    with filter_db.transaction(readonly=True) as conn:
+        messages = conn.execute("SELECT count(*) FROM messages").fetchone()[0]
+        events = conn.execute("SELECT count(*) FROM security_events").fetchone()[0]
+    assert messages == 1
+    assert events == 1

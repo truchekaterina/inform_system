@@ -6,6 +6,7 @@ from typing import Any
 
 import httpx
 
+from src.common.config import ConfigError
 from src.common.contracts import Ack, CardEnvelope
 
 
@@ -31,10 +32,14 @@ class RegistryClient:
                  timeout: float = 10.0, transport: httpx.BaseTransport | None = None) -> None:
         if not service_key:
             raise ValueError("service_key_required")
+        try:
+            header_key = service_key.decode("ascii")
+        except UnicodeDecodeError:
+            raise ConfigError("служебный ключ Registry должен содержать только ASCII-символы") from None
         self._client = httpx.Client(
             base_url=base_url.rstrip("/"), timeout=timeout,
             verify=ca_file if ca_file else True,
-            headers={"X-Service-Key": service_key.decode("utf-8")},
+            headers={"X-Service-Key": header_key},
             transport=transport)
 
     def close(self) -> None:

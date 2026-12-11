@@ -38,6 +38,10 @@ Copy-Item .env.example .env   # заполнить пароли и пути се
 `scripts/bootstrap.py`; пароли берутся из `BOOTSTRAP_<LOGIN>_PASSWORD`. Остановка —
 `.\scripts\stop.ps1`.
 
+Текстовые файлы, которые исполняются внутри Linux-контейнеров (`*.sh`, `*.sql`,
+`Dockerfile`, `compose.yaml`), закреплены в LF через `.gitattributes`: при
+`core.autocrlf=true` CRLF ломает `set -eu` в `deploy/init/provision.sh`.
+
 ## Проверка
 
 ```powershell
@@ -60,10 +64,15 @@ python -m pytest tests/unit tests/integration tests/system -q
   `prior_truncated`; подсчёт при этом не усекается.
 - Сотруднику возвращается нейтральный ответ: `reason_code`, уровень, фраза и фрагмент
   в пользовательском API не выдаются.
+- Выходной контроль (Т-21): ответ модели не выдаётся, сообщение переводится в
+  `technical_error`, в аудит пишется `output_blocked`; карточка L3/L4 не создаётся.
+- Ответ не выдаётся, если его не удалось зафиксировать: отменённая генерация даёт 503.
 - Сообщение, событие и задача очереди пишутся одной транзакцией; Worker меняет outbox
-  только при совпадении `lease_token`, просроченные lease восстанавливаются.
+  только при совпадении `lease_token`, просроченные lease восстанавливаются, а журнал
+  попыток закрывается только из состояния `started`.
+- Worker захватывает одну задачу за цикл, чтобы lease не истекал до сетевого вызова.
 - Повтор `request_id` возвращает сохранённый результат; тот же `request_id` с другим
-  вопросом отклоняется с 409.
+  вопросом или чужим обращением отклоняется с 409.
 
 ## Структура
 
@@ -73,7 +82,7 @@ src/filter/     api, services, domain, repositories, adapters, worker, cli
 src/registry/   приём и выдача карточек
 sql/            миграции filter_db и registry_db
 scripts/        провижининг, миграции, bootstrap, сертификаты, проверки
-tests/          unit, integration, system
+tests/          unit, integration, system, security (распределение — tests/security/README.md)
 ui/             шаблоны и статические ресурсы
 docs/           decisions.md, traceability.md
 ```

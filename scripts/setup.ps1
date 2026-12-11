@@ -33,9 +33,26 @@ if ((Test-Path '.env') -and -not $Force) {
 
 $python = Join-Path $root '.venv\Scripts\python.exe'
 if (-not (Test-Path $python)) { $python = 'python' }
-& $python scripts\make_certs.py
-if ($LASTEXITCODE -ne 0) { throw 'не удалось выпустить сертификаты' }
 
-docker compose build
-if ($LASTEXITCODE -ne 0) { throw 'docker compose build завершился ошибкой' }
+# Windows PowerShell 5.1 превращает stderr внешних программ (прогресс docker) в ошибки и при
+# EAP=Stop прерывает скрипт даже после успешной команды. Поэтому EAP временно ослабляется,
+# а результат проверяется по $LASTEXITCODE.
+$certs = 0
+$build = 0
+$previous = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+try {
+    $certsArgs = @('scripts\make_certs.py')
+    if ($Force) { $certsArgs += '--force' }
+    & $python @certsArgs
+    $certs = $LASTEXITCODE
+    if ($certs -eq 0) {
+        docker compose build
+        $build = $LASTEXITCODE
+    }
+} finally {
+    $ErrorActionPreference = $previous
+}
+if ($certs -ne 0) { throw 'не удалось выпустить сертификаты' }
+if ($build -ne 0) { throw 'docker compose build завершился ошибкой' }
 Write-Host 'Окружение готово. Запуск: scripts\start.ps1'

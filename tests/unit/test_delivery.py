@@ -8,6 +8,7 @@ import httpx
 import pytest
 
 from src.common.canonical import payload_hash
+from src.common.config import ConfigError
 from src.common.delivery import DeliveryError, RegistryClient, envelope_for
 from src.filter.domain.card import build_card, build_envelope
 
@@ -35,6 +36,11 @@ def ack_for(envelope: dict, accepted: int | None = None) -> dict:
             "attempt_no": envelope["attempt_no"],
             "accepted_attempt": accepted if accepted is not None else envelope["attempt_no"],
             "payload_hash": envelope["payload_hash"]}
+
+
+def test_non_ascii_service_key_is_rejected():
+    with pytest.raises(ConfigError):
+        RegistryClient("https://registry:8092", b"\xb4" * 32)
 
 
 def test_successful_delivery_verifies_ack():
