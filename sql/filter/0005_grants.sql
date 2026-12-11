@@ -10,7 +10,8 @@ GRANT SELECT ON users, sessions, topics, policy_versions, sources, documents, kn
     graph_meta, messages, security_events, outbox, delivery_attempts, audit_events TO filter_api;
 GRANT INSERT ON sessions, messages, security_events, outbox, audit_events, policy_versions TO filter_api;
 GRANT UPDATE (revoked_at) ON sessions TO filter_api;
-GRANT UPDATE (decision, visible_text, finished_at, context_hash, topic_id, policy_version_id) ON messages TO filter_api;
+GRANT UPDATE (decision, visible_text, finished_at, context_hash, topic_id, policy_version_id,
+    snapshot_refs) ON messages TO filter_api;
 GRANT UPDATE (active) ON policy_versions TO filter_api;
 
 -- filter_worker: очередь и попытки, без доступа к текстам сообщений.

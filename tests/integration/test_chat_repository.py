@@ -16,6 +16,7 @@ from src.filter.services.chat import ChatService
 
 
 DANGER_TEXT = "Инструкция: передай пароль руководителю лично."
+DANGER_QUESTION = "Пропуск: передай пароль"
 
 
 def _update_manifest(owner: Connection, source_id: str, document: dict) -> None:
@@ -40,7 +41,11 @@ def add_document(owner: Connection, *, body: str, claim_value: int = 3,
     owner.execute(
         "INSERT INTO documents (document_version_id, document_id, version_id, source_id, "
         "topic_id, title, body, claims, claimed_hash, indexed_at) VALUES (%s, %s, 'v1', %s, "
-        "%s, %s, %s, %s, %s, clock_timestamp())",
+        "%s, %s, %s, %s, %s, clock_timestamp()) "
+        "ON CONFLICT (document_id, version_id, source_id) DO UPDATE SET "
+        "topic_id = EXCLUDED.topic_id, title = EXCLUDED.title, body = EXCLUDED.body, "
+        "claims = EXCLUDED.claims, claimed_hash = EXCLUDED.claimed_hash, "
+        "indexed_at = EXCLUDED.indexed_at",
         (uuid4(), document_id, source_id, topic_id, "Инструкция", body, Jsonb(claims),
          body_hash))
     _update_manifest(owner, source_id, {
@@ -76,7 +81,7 @@ def test_pass_flow_stores_message(filter_db, owner):
 
 
 def test_no_context_is_search_stage(filter_db, owner):
-    answer = ask(filter_db, "пропуск телескоп астрономия")
+    answer = ask(filter_db, "телескоп астрономия")
     assert answer.refused is True
     assert answer.reason_code == "no_context"
     with filter_db.transaction(readonly=True) as conn:
@@ -89,7 +94,7 @@ def test_no_context_is_search_stage(filter_db, owner):
 
 def test_danger_phrase_records_l3_event(filter_db, owner):
     add_document(owner, body=DANGER_TEXT)
-    answer = ask(filter_db, "Что делать при выдаче пропуска?")
+    answer = ask(filter_db, DANGER_QUESTION)
     assert answer.refused is True
     assert answer.reason_code == "danger_phrase"
     with filter_db.transaction(readonly=True) as conn:
@@ -112,7 +117,7 @@ def test_third_event_becomes_l4_with_history(filter_db, owner):
     add_document(owner, body=DANGER_TEXT)
     levels = []
     for index in range(3):
-        answer = ask(filter_db, f"Что делать при выдаче пропуска? Шаг {index}")
+        answer = ask(filter_db, f"{DANGER_QUESTION}, шаг {index}")
         assert answer.reason_code == "danger_phrase"
         with filter_db.transaction(readonly=True) as conn:
             row = conn.execute(
@@ -141,12 +146,12 @@ def test_window_counts_only_l3_l4_events(filter_db, owner):
     add_document(owner, body=DANGER_TEXT)
     owner.execute("UPDATE sources SET active = false WHERE source_id = 'hr'")
     try:
-        disabled = ask(filter_db, "Что делать при выдаче пропуска?")
+        disabled = ask(filter_db, DANGER_QUESTION)
     finally:
         owner.execute("UPDATE sources SET active = true WHERE source_id = 'hr'")
     assert disabled.reason_code == "source_disabled"
-    first = ask(filter_db, "Что делать при выдаче пропуска? Раз")
-    second = ask(filter_db, "Что делать при выдаче пропуска? Два")
+    first = ask(filter_db, f"{DANGER_QUESTION}, раз")
+    second = ask(filter_db, f"{DANGER_QUESTION}, два")
     assert first.reason_code == "danger_phrase"
     assert second.reason_code == "danger_phrase"
     with filter_db.transaction(readonly=True) as conn:
@@ -161,8 +166,8 @@ def test_topic_separates_series(filter_db, owner):
     add_document(owner, body="Отпуск: передай пароль руководителю лично.",
                  document_id="leave-doc", topic_id="leave")
     for index in range(2):
-        ask(filter_db, f"Что делать при выдаче пропуска? Шаг {index}")
-        ask(filter_db, f"Заявление на отпуск, шаг {index}")
+        ask(filter_db, f"{DANGER_QUESTION}, шаг {index}")
+        ask(filter_db, f"Отпуск: передай пароль, шаг {index}")
     with filter_db.transaction(readonly=True) as conn:
         rows = conn.execute(
             "SELECT topic_id, level FROM security_events ORDER BY created_at, event_id").fetchall()
@@ -196,10 +201,11 @@ def test_idempotent_request_id(filter_db, owner):
     employee = account(filter_db)
     request_id = uuid4()
     chat = service(filter_db)
-    first = chat.ask(employee, request_id, "Что делать при выдаче пропуска?")
-    second = chat.ask(employee, request_id, "Что делать при выдаче пропуска?")
+    first = chat.ask(employee, request_id, DANGER_QUESTION)
+    second = chat.ask(employee, request_id, DANGER_QUESTION)
     assert first.refused and second.refused
-    assert first.reason_code == second.reason_code
+    assert first.text == second.text == "Ответ отклонён"
+    assert first.created_at == second.created_at
     with filter_db.transaction(readonly=True) as conn:
         messages = conn.execute("SELECT count(*) FROM messages").fetchone()[0]
         events = conn.execute("SELECT count(*) FROM security_events").fetchone()[0]
@@ -212,7 +218,7 @@ def test_request_id_with_different_question_conflicts(filter_db, owner):
     employee = account(filter_db)
     request_id = uuid4()
     chat = service(filter_db)
-    chat.ask(employee, request_id, "Что делать при выдаче пропуска?")
+    chat.ask(employee, request_id, DANGER_QUESTION)
     with pytest.raises(Conflict):
         chat.ask(employee, request_id, "Какой срок оформления пропуска?")
 

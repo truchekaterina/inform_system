@@ -5,7 +5,8 @@ from uuid import uuid4
 
 from src.common.delivery import DeliveryError, SentAck
 from src.filter.worker import Worker
-from tests.integration.test_chat_repository import DANGER_TEXT, account, add_document, service
+from tests.integration.test_chat_repository import (DANGER_QUESTION, DANGER_TEXT, account,
+                                                    add_document, service)
 
 
 class FakeClient:
@@ -23,7 +24,7 @@ class FakeClient:
 
 def _refusal(filter_db, owner):
     add_document(owner, body=DANGER_TEXT)
-    answer = service(filter_db).ask(account(filter_db), uuid4(), "Что делать при выдаче пропуска?")
+    answer = service(filter_db).ask(account(filter_db), uuid4(), DANGER_QUESTION)
     assert answer.reason_code == "danger_phrase"
 
 
@@ -154,13 +155,19 @@ def test_expired_lease_is_recovered(filter_db, owner, worker_conninfo):
     client = FakeClient()
     worker = Worker(db, client)
     try:
-        assert len(worker.claim()) == 1
+        jobs = worker.claim()
+        assert len(jobs) == 1
+        owner.execute(
+            "INSERT INTO delivery_attempts (call_id, event_id, attempt_no, cycle_no, "
+            "started_at, outcome) VALUES (%s, %s, 99, 1, clock_timestamp(), 'started')",
+            (uuid4(), jobs[0].event_id))
         owner.execute("UPDATE outbox SET lease_until = clock_timestamp() - interval '1 second'")
         assert worker.recover_expired() == 1
         with filter_db.transaction(readonly=True) as conn:
             state, cycle_attempts = conn.execute(
                 "SELECT state, cycle_attempts FROM outbox").fetchone()
-            outcome = conn.execute("SELECT outcome FROM delivery_attempts").fetchone()[0]
+            outcome = conn.execute(
+                "SELECT outcome FROM delivery_attempts WHERE attempt_no = 99").fetchone()[0]
         assert state == "pending"
         assert cycle_attempts == 0
         assert outcome == "interrupted"
@@ -171,7 +178,7 @@ def test_expired_lease_is_recovered(filter_db, owner, worker_conninfo):
         state, attempt_no = conn.execute(
             "SELECT o.state, d.attempt_no FROM outbox o "
             "JOIN delivery_attempts d ON d.event_id = o.event_id "
-            "ORDER BY d.attempt_no DESC LIMIT 1").fetchone()
+            "WHERE d.attempt_no <> 99 ORDER BY d.attempt_no DESC LIMIT 1").fetchone()
     assert state == "delivered"
     assert attempt_no == 2
 

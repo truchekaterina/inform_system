@@ -15,23 +15,22 @@
 | Карточка DTO v2 и конверт | `src/filter/domain/card.py` | `tests/unit/test_card.py` | passed |
 | ACK, идемпотентность, классификация ошибок | `src/common/delivery.py` | `tests/unit/test_delivery.py` | passed |
 | Пароли, сессии, CSRF | `src/filter/services/auth.py` | `tests/unit/test_auth.py` | passed |
-| Конвейер чата: тема, серия L3→L4, идемпотентность | `src/filter/services/chat.py`, `repositories/turns.py` | `tests/integration/test_chat_repository.py` | подготовлено, нужен `.env.test` |
-| Worker: доставка, fencing, восстановление lease | `src/filter/worker.py` | `tests/integration/test_worker.py` | подготовлено, нужен `.env.test` |
-| HTTP: вход, CSRF, заголовки, отсутствие утечки причины | `src/filter/api/*` | `tests/system/test_http_flow.py` | подготовлено, нужен `.env.test` |
-| Реестр: приём DTO v2, replay, конфликт, CSV | `src/registry/app.py` | `tests/system/test_registry.py` | подготовлено, нужен `.env.test` |
+| Конвейер чата: тема, серия L3→L4, идемпотентность | `src/filter/services/chat.py`, `repositories/turns.py` | `tests/integration/test_chat_repository.py` | passed |
+| Worker: доставка, fencing, восстановление lease | `src/filter/worker.py` | `tests/integration/test_worker.py` | passed |
+| HTTP: вход, CSRF, заголовки, отсутствие утечки причины | `src/filter/api/*` | `tests/system/test_http_flow.py` | passed |
+| Реестр: приём DTO v2, replay, конфликт, CSV | `src/registry/app.py` | `tests/system/test_registry.py` | passed |
 
-`python -m pytest tests/unit -q` — 122 теста пройдено. Интеграционные и системные тесты
-в текущей среде не выполнялись: отсутствует `.env.test` с параметрами тестовых БД.
-Порядок запуска: `scripts/setup_local_test.ps1`, затем
-`python -m pytest tests/integration tests/system -q`. Без `.env.test` наборы помечаются
-как пропущенные, а не как успешные.
+`python -m pytest tests -q` — 164 теста (122 unit, 19 integration, 23 system) пройдено на
+временном кластере PostgreSQL 15 с тестовыми базами `filter_test`/`registry_test`.
+Кластер развёрнут без Docker: `initdb` с локальной доверенной аутентификацией, миграции
+применены с нуля, `.env.test` создан `scripts/provision_local_test.py`.
 
 ## Что проверено только статически
 
-- Docker Compose (`docker compose config`), провижининг `deploy/init/provision.sql`,
-  миграции `sql/filter/0001–0006`, `sql/registry/0001`;
+- Docker Compose (`docker compose config`), провижининг `deploy/init/provision.sql`;
 - TLS-конфигурация Filter/Registry, mTLS и проверка сертификатов на реальном контуре;
-- права ролей БД (`filter_api`, `filter_worker`, `filter_operator`, `registry_service`).
+- права ролей БД (`filter_api`, `filter_worker`, `filter_operator`, `registry_service`) —
+  проверены на тестовом кластере через группы ролей, но не на целевой СУБД.
 
 ## Незавершённые работы
 

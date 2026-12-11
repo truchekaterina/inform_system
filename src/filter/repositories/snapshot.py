@@ -28,8 +28,10 @@ class SnapshotError(Exception):
 
 
 def load_topics(conn: Connection) -> tuple[Topic, ...]:
-    rows = conn.execute("SELECT topic_id, name, keywords, priority, active FROM topics "
-                        "ORDER BY topic_id").fetchall()
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT topic_id, name, keywords, priority, active FROM topics "
+                    "ORDER BY topic_id")
+        rows = cur.fetchall()
     return tuple(Topic(topic_id=row["topic_id"], name=row["name"],
                        keywords=tuple(str(item) for item in row["keywords"]),
                        priority=int(row["priority"]), active=bool(row["active"]))
@@ -130,14 +132,23 @@ def load_facts(conn: Connection, graph_version: UUID, now: datetime) -> tuple[Fa
 
 def search_chunks(conn: Connection, topic_id: str, question: str,
                   limit: int = TOP_K) -> tuple[Chunk, ...]:
+    """Поиск по теме: лексемы вопроса объединяются через OR, ранжирование ts_rank.
+
+    AND-семантика plainto_tsquery отбрасывала естественные вопросы («какой срок…»),
+    поэтому запрос строится из тех же лексем, но с дизъюнкцией.
+    """
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
-            "SELECT document_id, version_id, source_id, body, claimed_hash, claims "
-            "FROM documents WHERE topic_id = %s "
-            "AND to_tsvector('russian', title || ' ' || body) @@ plainto_tsquery('russian', %s) "
-            "ORDER BY ts_rank(to_tsvector('russian', title || ' ' || body), "
-            "plainto_tsquery('russian', %s)) DESC, document_id, version_id LIMIT %s",
-            (topic_id, question, question, limit))
+            "WITH query AS ("
+            "  SELECT replace(plainto_tsquery('russian', %s)::text, ' & ', ' | ')::tsquery "
+            "  AS q) "
+            "SELECT d.document_id, d.version_id, d.source_id, d.body, d.claimed_hash, d.claims "
+            "FROM documents d, query "
+            "WHERE d.topic_id = %s "
+            "AND to_tsvector('russian', d.title || ' ' || d.body) @@ query.q "
+            "ORDER BY ts_rank(to_tsvector('russian', d.title || ' ' || d.body), query.q) DESC, "
+            "d.document_id, d.version_id LIMIT %s",
+            (question, topic_id, limit))
         rows = cur.fetchall()
     return tuple(Chunk(key=ChunkKey(source=row["source_id"], document=row["document_id"],
                                     version=row["version_id"]),

@@ -13,6 +13,7 @@ from psycopg import Connection
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from src.common.canonical import payload_hash
 from src.common.db import Database
 from src.common.errors import Conflict
 from src.filter.domain.admission import AdmissionDecision, PolicySnapshot, TurnSnapshot

@@ -12,6 +12,9 @@ from psycopg import sql
 ROOT = Path(__file__).resolve().parents[1]
 ROLES = {"test_owner": "owner", "test_api": "api", "test_worker": "worker",
          "test_operator": "operator", "test_registry": "registry"}
+# Миграции выдают права ролям целевой схемы; тестовые роли входят в эти группы.
+GROUPS = {"filter_api": "api", "filter_worker": "worker", "filter_operator": "operator",
+          "registry_service": "registry"}
 DATABASES = ("filter_test", "registry_test")
 
 
@@ -37,6 +40,12 @@ def main() -> int:
         for role, key in ROLES.items():
             conn.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
                 sql.Identifier(role), sql.Literal(secrets_map[key])))
+        groups = {row[0] for row in conn.execute("SELECT rolname FROM pg_roles")}
+        for group in GROUPS:
+            if group not in groups:
+                conn.execute(sql.SQL("CREATE ROLE {} NOLOGIN").format(sql.Identifier(group)))
+            conn.execute(sql.SQL("GRANT {} TO {}").format(
+                sql.Identifier(group), sql.Identifier("test_" + GROUPS[group])))
         for database in DATABASES:
             conn.execute(sql.SQL("CREATE DATABASE {} OWNER test_owner").format(
                 sql.Identifier(database)))

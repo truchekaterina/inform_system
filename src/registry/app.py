@@ -29,14 +29,18 @@ def _authorize(request: Request, header: str | None, *, write: bool) -> None:
     settings: Settings = request.app.state.settings
     write_key = settings.write_key()
     read_key = settings.read_key()
-    expected = write_key if write else (write_key or read_key)
-    if expected is None:
+    if write_key is None:
         raise Unauthorized("Служебный ключ не настроен")
     if not header:
         raise Unauthorized("Требуется служебный ключ")
     provided = header.encode("utf-8")
-    if not equal(provided, expected) and not (read_key is not None and equal(provided, read_key)):
-        raise Unauthorized("Неверный служебный ключ")
+    if write:
+        if not equal(provided, write_key):
+            raise Unauthorized("Неверный служебный ключ")
+        return
+    if equal(provided, write_key) or (read_key is not None and equal(provided, read_key)):
+        return
+    raise Unauthorized("Неверный служебный ключ")
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:

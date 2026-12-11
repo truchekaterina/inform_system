@@ -108,8 +108,18 @@ def registry_owner() -> Connection:
 
 
 @pytest.fixture
-def clean(owner: Connection, prepared):
-    """Очищает изменяемые таблицы перед каждым тестом."""
+def clean(owner: Connection, prepared, operator_conninfo: str):
+    """Сбрасывает изменяемые данные и возвращает манифест источников к fixtures."""
+    owner.execute("DELETE FROM documents WHERE document_id <> ALL(%s)",
+                  (["access-rules", "leave-rules"],))
+    from scripts.bootstrap import bootstrap
+
+    db = Database(operator_conninfo, name="bootstrap-reset")
+    db.open()
+    try:
+        bootstrap(db, passwords=prepared)
+    finally:
+        db.close()
     for table in ("delivery_attempts", "outbox", "security_events", "messages", "sessions",
                   "audit_events"):
         owner.execute(f"TRUNCATE {table} CASCADE")
