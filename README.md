@@ -52,8 +52,8 @@ python -m pytest tests/unit tests/integration tests/system -q
 ```
 
 Интеграционные и системные тесты требуют PostgreSQL и `.env.test`; без него они
-пропускаются с явным сообщением. `scripts/check.ps1` выполняет компиляцию, тесты и
-`docker compose config`.
+пропускаются с явным сообщением. `scripts/check.ps1` показывает состояние служб и
+опрашивает `/readyz` и `/healthz` по HTTPS с проверкой CA.
 
 ## Ключевые правила
 
