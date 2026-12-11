@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="card">
+  <h1>Источники</h1>
+  <table>
+    <thead><tr><th>ID</th><th>Название</th><th>Активен</th><th>Версия manifest</th><th></th></tr></thead>
+    <tbody>
+    {% for source in sources %}
+      <tr>
+        <td class="mono">{{ source.source_id }}</td>
+        <td>{{ source.name }}</td>
+        <td>{{ "да" if source.active else "нет" }}</td>
+        <td class="mono">{{ source.manifest_version }}</td>
+        <td>
+          {% if account.role == "admin" %}
+          <button type="button" class="toggle-source" data-source="{{ source.source_id }}"
+                  data-active="{{ 'true' if source.active else 'false' }}">
+            {{ "Отключить" if source.active else "Включить" }}
+          </button>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+{% if account.role == "admin" %}
+<section class="card">
+  <h1>Новая версия политики</h1>
+  <form id="policy-form" data-endpoint="/api/admin/policy">
+    <label for="phrases">Опасные фразы (по одной в строке)</label>
+    <textarea id="phrases" name="phrases" rows="4" required></textarea>
+    <label for="markers">Маркеры для маскирования (по одному в строке)</label>
+    <textarea id="markers" name="markers" rows="3" required></textarea>
+    <div class="row">
+      <div><label for="n">Порог N</label><input id="n" name="n" type="number" min="2" max="100" value="3" required></div>
+      <div><label for="t_seconds">Окно T, секунд</label><input id="t_seconds" name="t_seconds" type="number" min="1" max="86400" value="600" required></div>
+    </div>
+    <label for="specs">Правила графа (JSON)</label>
+    <textarea id="specs" name="specs" rows="4" required>{"deadline_days": {"datatype": "integer", "unit": "day"}}</textarea>
+    <label for="comment">Комментарий</label>
+    <input id="comment" name="comment" type="text" maxlength="500">
+    <button type="submit">Опубликовать</button>
+    <p id="policy-status" class="hint" role="status"></p>
+  </form>
+</section>
+{% endif %}
+
+<section class="card">
+  <h1>Очередь доставки</h1>
+  <table>
+    <thead><tr><th>event_id</th><th>Причина</th><th>Уровень</th><th>Состояние</th>
+               <th>Попыток</th><th>Ошибка</th></tr></thead>
+    <tbody>
+    {% for row in outbox %}
+      <tr>
+        <td class="mono">{{ row.event_id }}</td>
+        <td>{{ row.reason_code }}</td>
+        <td>{{ row.level or "—" }}</td>
+        <td>{{ row.state }}</td>
+        <td>{{ row.attempt_count }}</td>
+        <td>{{ row.last_error or "—" }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6">Очередь пуста.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

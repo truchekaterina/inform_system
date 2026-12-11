@@ -1,0 +1,25 @@
+"""Детерминированная модель-заглушка: ответ строится только из доверенного контекста."""
+from __future__ import annotations
+
+from src.filter.domain.admission import AdmissionDecision
+
+
+MAX_ANSWER_CHARS = 1200
+
+
+class TemplateModel:
+    """Подменяемая реализация генератора (интерфейс Model)."""
+
+    def __init__(self, prefix: str = "По проверенным источникам: ",
+                 limit: int = MAX_ANSWER_CHARS) -> None:
+        if limit < 1:
+            raise ValueError("invalid_limit")
+        self._prefix = prefix
+        self._limit = limit
+
+    def generate(self, question: str, decision: AdmissionDecision) -> str:
+        lines = [line.strip() for line in decision.context_text.splitlines() if line.strip()]
+        body = " ".join(lines)
+        if not body:
+            return ""
+        return (self._prefix + body)[: self._limit]

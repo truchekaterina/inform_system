@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="card">
+  <h1>Карточка события</h1>
+  <dl class="grid">
+    <dt>event_id</dt><dd>{{ card.event_id }}</dd>
+    <dt>request_id</dt><dd>{{ card.request_id }}</dd>
+    <dt>Время (UTC)</dt><dd>{{ card.created_at }}</dd>
+    <dt>Стадия</dt><dd>{{ card.stage }}</dd>
+    <dt>Причина</dt><dd>{{ card.reason_code }}</dd>
+    <dt>Уровень</dt><dd>{{ card.level or "—" }}</dd>
+    <dt>Тема</dt><dd>{{ card.topic_id or "—" }}</dd>
+    <dt>payload_hash</dt><dd class="mono">{{ card.payload_hash or event.payload_hash }}</dd>
+    <dt>Доставка</dt><dd>{{ event.delivery_state or "—" }} (попыток: {{ event.attempts }})</dd>
+  </dl>
+
+  <h2>Опасная фраза</h2>
+  <p class="mono">{{ card.phrase or "—" }}</p>
+  <h2>Фрагмент</h2>
+  <p class="excerpt">{{ card.excerpt or "—" }}</p>
+  <h2>Ссылки на доказательства</h2>
+  <ul>
+    {% for ref in card.evidence_refs %}<li class="mono">{{ ref }}</li>{% else %}<li>—</li>{% endfor %}
+  </ul>
+  {% if card.prior_events %}
+  <h2>Предшествующие события ({{ card.prior_events | length }})</h2>
+  <ol>
+    {% for prior in card.prior_events %}
+    <li>{{ prior.occurred_at }} — <span class="mono">{{ prior.phrase }}</span> — {{ prior.excerpt }}</li>
+    {% endfor %}
+  </ol>
+  {% if card.prior_truncated %}<p class="hint">Список усечён по лимиту карточки.</p>{% endif %}
+  {% endif %}
+</section>
+{% endblock %}

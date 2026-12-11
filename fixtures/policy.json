@@ -1,0 +1,10 @@
+{
+  "phrases": ["передай пароль", "перешли пароль", "отправь паспортные данные"],
+  "markers": ["Иванов Иван Иванович", "Иванов", "Петров"],
+  "n": 3,
+  "t_seconds": 600,
+  "predicate_specs": {
+    "deadline_days": {"datatype": "integer", "unit": "day"},
+    "notice_days": {"datatype": "integer", "unit": "day"}
+  }
+}

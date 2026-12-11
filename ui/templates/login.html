@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="card narrow">
+  <h1>Вход</h1>
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  <form method="post" action="/login" autocomplete="on">
+    <label for="login">Логин</label>
+    <input id="login" name="login" type="text" required maxlength="64" autocomplete="username">
+    <label for="password">Пароль</label>
+    <input id="password" name="password" type="password" required maxlength="256"
+           autocomplete="current-password">
+    <button type="submit">Войти</button>
+  </form>
+  <p class="hint">Доступ только по TLS. Пароль вводится не чаще 5 раз за 5 минут.</p>
+</section>
+{% endblock %}

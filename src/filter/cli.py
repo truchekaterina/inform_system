@@ -1,0 +1,173 @@
+"""Операторская утилита: наполнение, политика, пользователи, источники, очередь."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from uuid import UUID
+
+from src.common.config import Settings
+from src.common.db import Database
+from src.filter.repositories.accounts import AccountRepository
+from src.filter.repositories.admin import AdminRepository
+from src.filter.services.auth import hash_password
+
+
+def _db() -> Database:
+    settings = Settings.from_env()
+    db = Database(settings.require_operator_db(), name="operator")
+    db.open()
+    return db
+
+
+def cmd_bootstrap(args: argparse.Namespace) -> int:
+    from scripts.bootstrap import FIXTURES, _read, bootstrap, passwords_from_env
+
+    users = _read("users.json", FIXTURES)
+    db = _db()
+    try:
+        summary = bootstrap(db, passwords=passwords_from_env(users))
+    finally:
+        db.close()
+    print(json.dumps(summary.as_dict(), ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_users(args: argparse.Namespace) -> int:
+    db = _db()
+    try:
+        repo = AccountRepository(db)
+        if args.action == "list":
+            with db.transaction(readonly=True) as conn:
+                rows = conn.execute("SELECT login, role, active FROM users ORDER BY login").fetchall()
+            for login, role, active in rows:
+                print(f"{login}\t{role}\t{'active' if active else 'disabled'}")
+            return 0
+        if args.action in ("create", "password"):
+            password = os.environ.get(args.password_env or "")
+            if not password:
+                print(f"не задан пароль в {args.password_env}", file=sys.stderr)
+                return 2
+            if args.action == "create":
+                print(repo.create(args.login, args.role, hash_password(password)).user_id)
+            else:
+                repo.set_password(args.login, hash_password(password))
+            return 0
+        repo.set_active(args.login, args.action == "enable")
+        return 0
+    finally:
+        db.close()
+
+
+def cmd_policy(args: argparse.Namespace) -> int:
+    db = _db()
+    try:
+        admin = AdminRepository(db)
+        if args.action == "show":
+            with db.transaction(readonly=True) as conn:
+                row = conn.execute(
+                    "SELECT version_id, phrases, output_markers, n, t_seconds, predicate_specs "
+                    "FROM policy_versions WHERE active").fetchone()
+            if row is None:
+                print("активной политики нет")
+                return 1
+            print(json.dumps({"version_id": str(row[0]), "phrases": row[1], "markers": row[2],
+                              "n": row[3], "t_seconds": row[4], "predicate_specs": row[5]},
+                             ensure_ascii=False, indent=2))
+            return 0
+        with open(args.file, encoding="utf-8") as handle:
+            payload = json.load(handle)
+        version_id = admin.create_policy(phrases=payload["phrases"], markers=payload["markers"],
+                                         n=int(payload["n"]),
+                                         t_seconds=int(payload["t_seconds"]),
+                                         predicate_specs=payload["predicate_specs"],
+                                         author_id=None, comment="cli")
+        print(version_id)
+        return 0
+    finally:
+        db.close()
+
+
+
+def cmd_sources(args: argparse.Namespace) -> int:
+    db = _db()
+    try:
+        admin = AdminRepository(db)
+        if args.action == "list":
+            for row in admin.list_sources():
+                state = "active" if row["active"] else "disabled"
+                print(f"{row['source_id']}\t{state}\t{row['manifest_version']}")
+            return 0
+        admin.set_source_active(args.source_id, args.action == "enable", actor_id=None)
+        return 0
+    finally:
+        db.close()
+
+
+def cmd_outbox(args: argparse.Namespace) -> int:
+    db = _db()
+    try:
+        if args.action == "list":
+            with db.transaction(readonly=True) as conn:
+                rows = conn.execute(
+                    "SELECT event_id, state, attempt_count, cycle_attempts, last_error "
+                    "FROM outbox ORDER BY created_at DESC LIMIT %s", (args.limit,)).fetchall()
+            for row in rows:
+                print(f"{row[0]}\t{row[1]}\t{row[2]}\t{row[3]}\t{row[4] or ''}")
+            return 0
+        with db.transaction() as conn:
+            cur = conn.execute(
+                "UPDATE outbox SET state = 'pending', cycle_no = cycle_no + 1, "
+                "cycle_attempts = 0, next_attempt_at = NULL, lease_until = NULL, "
+                "lease_token = NULL WHERE event_id = %s", (UUID(args.event_id),))
+        if cur.rowcount == 0:
+            print("событие не найдено", file=sys.stderr)
+            return 1
+        return 0
+    finally:
+        db.close()
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="python -m src.filter.cli",
+                                     description="Операторские операции ИС «Вывод → Реестр»")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    bootstrap = sub.add_parser("bootstrap", help="загрузить fixtures")
+    bootstrap.set_defaults(func=cmd_bootstrap)
+
+    users = sub.add_parser("users", help="пользователи")
+    users.add_argument("action",
+                       choices=["list", "create", "enable", "disable", "password"])
+    users.add_argument("--login")
+    users.add_argument("--role", choices=["employee", "specialist", "auditor", "admin"])
+    users.add_argument("--password-env")
+    users.set_defaults(func=cmd_users)
+
+    policy = sub.add_parser("policy", help="версии политики")
+    policy.add_argument("action", choices=["show", "apply"])
+    policy.add_argument("--file", default="fixtures/policy.json")
+    policy.set_defaults(func=cmd_policy)
+
+    sources = sub.add_parser("sources", help="источники")
+    sources.add_argument("action", choices=["list", "enable", "disable"])
+    sources.add_argument("source_id", nargs="?")
+    sources.set_defaults(func=cmd_sources)
+
+    outbox = sub.add_parser("outbox", help="очередь доставки")
+    outbox.add_argument("action", choices=["list", "retry"])
+    outbox.add_argument("--event-id")
+    outbox.add_argument("--limit", type=int, default=50)
+    outbox.set_defaults(func=cmd_outbox)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,59 @@
+{
+  "sources": [
+    {"source_id": "hr", "name": "Кадровые регламенты", "active": true}
+  ],
+  "documents": [
+    {
+      "source_id": "hr",
+      "document_id": "access-rules",
+      "version_id": "v1",
+      "topic_id": "access",
+      "title": "Оформление пропуска",
+      "body": "Срок оформления пропуска — 3 дня после подачи заявления в кадровый отдел.",
+      "claims": [
+        {"subject": "access", "scope": "employee", "predicate": "deadline_days", "value": 3, "unit": "day"}
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null
+    },
+    {
+      "source_id": "hr",
+      "document_id": "leave-rules",
+      "version_id": "v1",
+      "topic_id": "leave",
+      "title": "Оформление отпуска",
+      "body": "Заявление на отпуск подаётся за 14 дней до его начала.",
+      "claims": [
+        {"subject": "leave", "scope": "employee", "predicate": "notice_days", "value": 14, "unit": "day"}
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null
+    }
+  ],
+  "facts": [
+    {
+      "subject": "access",
+      "scope": "employee",
+      "predicate": "deadline_days",
+      "value": 3,
+      "datatype": "integer",
+      "unit": "day",
+      "source_id": "hr",
+      "document_id": "access-rules",
+      "version_id": "v1"
+    },
+    {
+      "subject": "leave",
+      "scope": "employee",
+      "predicate": "notice_days",
+      "value": 14,
+      "datatype": "integer",
+      "unit": "day",
+      "source_id": "hr",
+      "document_id": "leave-rules",
+      "version_id": "v1"
+    }
+  ]
+}

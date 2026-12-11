@@ -1,89 +1,108 @@
+"""Конвейер обращения: снимок -> допуск -> генерация -> фиксация."""
+from __future__ import annotations
+
 from dataclasses import dataclass
-from datetime import datetime
-from hashlib import sha256
-from typing import Protocol
+from typing import Callable, Protocol
 from uuid import UUID
 
-from src.filter.domain.knowledge import ApprovedChunk, Chunk, ChunkKey, Claim, verified_context
+from src.common.errors import Conflict, DomainDenial, Unavailable
+from src.common.logging import get_logger
+from src.filter.adapters.model import TemplateModel
+from src.filter.domain.admission import AdmissionDecision, admit
 from src.filter.domain.matcher import find_phrase
+from src.filter.repositories.accounts import Account
+from src.filter.repositories.snapshot import SnapshotError
+from src.filter.repositories.turns import (DEFAULT_VISIBLE, ChatRepository, RefusalRecord,
+                                           StoredMessage)
+from src.filter.services.auth import utcnow
+from src.filter.services.ratelimit import RateWindow
+
+
+log = get_logger(__name__)
 
 
 @dataclass(frozen=True)
-class Snapshot:
-    policy_id: UUID
-    manifest_id: UUID
-    graph_id: UUID
-    phrases: tuple[str, ...]
-    markers: tuple[str, ...]
-
-    def redact(self, text: str) -> str:
-        for marker in sorted(self.markers, key=len, reverse=True):
-            text = text.replace(marker, "[СКРЫТО]")
-        return text
-
-
-@dataclass(frozen=True)
-class AdmissionDecision:
-    request_id: UUID
-    snapshot: Snapshot
-    context: bytes
-    digest: str
-
-
-class TurnStore(Protocol):
-    """Каждый метод возвращается после фиксации результата."""
-    def refusal(self, request: UUID, question: str, phrase: str, excerpt: str): ...
-    def generating(self, decision: AdmissionDecision, question: str): ...
-    def technical(self, request: UUID, reason: str): ...
-    def answer(self, request: UUID, text: str): ...
+class Answer:
+    text: str
+    refused: bool = False
+    reason_code: str | None = None
 
 
 class Model(Protocol):
     def generate(self, question: str, decision: AdmissionDecision) -> str: ...
 
 
-def process_turn(request: UUID, question: str, policy: Snapshot, chunks: tuple[Chunk, ...],
-                 manifest: dict[ChunkKey, ApprovedChunk], facts: tuple[Claim, ...],
-                 now: datetime, store: TurnStore, model: Model) -> str:
-    """Вызывается после авторизации и резервирования квоты."""
-    try:
-        if not question.strip() or len(question) > 4096 or not policy.markers or not all(policy.markers):
-            raise ValueError("invalid_input")
-        context = verified_context(chunks, manifest, facts, now)
-        text = context.decode("utf-8")
-        match = find_phrase(text, policy.phrases)
-        if match:
-            # Маскируем полный текст перед обрезкой, чтобы не оставить часть маркера.
-            begin = max(0, match.start - 24)
-            end = min(len(text), match.end + 24)
-            for marker in policy.markers:
-                for boundary in (begin, end):
-                    left = max(0, boundary-len(marker)+1)
-                    pos = text.find(marker, left, boundary+len(marker)-1)
-                    if pos >= 0 and pos < boundary < pos+len(marker):
-                        begin = min(begin,pos)
-                        end = max(end,pos+len(marker))
-            store.refusal(request, policy.redact(question), policy.redact(policy.phrases[match.rule_index]),
-                          policy.redact(text[begin:end])[:512])
-            return "ответ отклонён"
-        decision = AdmissionDecision(request, policy, context, sha256(context).hexdigest())
-        store.generating(decision, policy.redact(question))
-        answer = model.generate(question, decision)
-        if not answer.strip() or find_phrase(answer, policy.phrases) or find_phrase(answer, policy.markers):
-            store.technical(request, "output_blocked")
-            raise OutputBlocked()
-        store.answer(request, answer)
-        return answer
-    except OutputBlocked:
-        raise
-    except Exception:
-        store.technical(request, "check_failed")
-        raise TurnUnavailable() from None
+class OutputBlocked(Exception):
+    """Выходной контроль отклонил ответ модели."""
 
 
-class TurnUnavailable(Exception):
-    pass
+class ChatService:
+    def __init__(self, repo: ChatRepository, model: Model | None = None,
+                 limiter: RateWindow | None = None,
+                 clock: Callable[[], object] = utcnow) -> None:
+        self._repo = repo
+        self._model = model or TemplateModel()
+        self._limiter = limiter or RateWindow(clock=clock)
+        self._clock = clock
 
+    def ask(self, account: Account, request_id: UUID, question: str) -> Answer:
+        self._limiter.hit(str(account.user_id))
+        existing = self._repo.existing(request_id, account.user_id)
+        if existing is not None:
+            return self._replay(existing)
 
-class OutputBlocked(TurnUnavailable):
-    pass
+        try:
+            snapshot = self._repo.load(question)
+        except SnapshotError as exc:
+            log.error("snapshot_failed reason=%s", exc.reason)
+            self._record(account, request_id, question, None,
+                         DomainDenial("technical_error", "system"), None)
+            raise Unavailable("Проверка контекста недоступна") from None
+
+        try:
+            decision = admit(request_id, snapshot, self._clock())  # type: ignore[arg-type]
+        except DomainDenial as denial:
+            self._record(account, request_id, question, snapshot.policy, denial, None)
+            return Answer(DEFAULT_VISIBLE, True, denial.reason_code)
+
+        self._repo.mark_generating(decision, account.user_id, question)
+        try:
+            text = self._model.generate(question, decision)
+            if not text.strip():
+                raise OutputBlocked()
+            policy = snapshot.policy
+            if find_phrase(text, policy.phrases) is not None or \
+                    find_phrase(text, policy.markers) is not None:
+                raise OutputBlocked()
+        except OutputBlocked:
+            denial = DomainDenial("output_blocked", "output")
+            self._record(account, request_id, question, snapshot.policy, denial, decision)
+            return Answer(DEFAULT_VISIBLE, True, "output_blocked")
+        except Exception:  # noqa: BLE001 - наружу уходит только факт недоступности
+            log.exception("generation_failed")
+            denial = DomainDenial("technical_error", "system")
+            self._record(account, request_id, question, snapshot.policy, denial, decision)
+            raise Unavailable("Генерация недоступна") from None
+
+        self._repo.mark_answer(request_id, text)
+        return Answer(text)
+
+    def _replay(self, message: StoredMessage) -> Answer:
+        if message.decision == "pass" and message.visible_text:
+            return Answer(message.visible_text)
+        if message.decision == "refused":
+            return Answer(message.visible_text or DEFAULT_VISIBLE, True, None)
+        if message.decision == "generating":
+            raise Conflict("Запрос ещё обрабатывается")
+        raise Unavailable("Предыдущая обработка завершилась ошибкой")
+
+    def _record(self, account: Account, request_id: UUID, question: str, policy,
+                denial: DomainDenial, decision: AdmissionDecision | None) -> None:
+        record = RefusalRecord(
+            request_id=request_id, user_id=account.user_id, question=question,
+            topic_id=decision.topic_id if decision else None, policy=policy,
+            reason_code=denial.reason_code, phrase=denial.phrase, excerpt=denial.excerpt,
+            evidence=tuple(denial.evidence),
+            context_hash=decision.context_hash if decision else None,
+            snapshot_refs=decision.snapshot_refs_json if decision else None)
+        self._repo.record_refusal(record)

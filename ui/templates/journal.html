@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="card">
+  <h1>Журнал обращений</h1>
+  <table>
+    <thead>
+      <tr><th>Время (UTC)</th><th>Тема</th><th>Решение</th><th>Вопрос</th></tr>
+    </thead>
+    <tbody>
+    {% for item in items %}
+      <tr>
+        <td>{{ item.created_at.strftime("%Y-%m-%d %H:%M:%S") }}</td>
+        <td>{{ item.topic_id or "—" }}</td>
+        <td>{{ item.decision }}</td>
+        <td>{{ item.question }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="4">Обращений пока нет.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+{% if staff %}
+<section class="card">
+  <h1>События ИБ</h1>
+  <table>
+    <thead>
+      <tr><th>Время (UTC)</th><th>Стадия</th><th>Причина</th><th>Уровень</th>
+          <th>Доставка</th><th></th></tr>
+    </thead>
+    <tbody>
+    {% for event in events %}
+      <tr>
+        <td>{{ event.created_at.strftime("%Y-%m-%d %H:%M:%S") }}</td>
+        <td>{{ event.stage }}</td>
+        <td>{{ event.reason_code }}</td>
+        <td>{{ event.level or "—" }}</td>
+        <td>{{ event.delivery_state or "—" }}</td>
+        <td><a href="/journal/{{ event.event_id }}">Карточка</a></td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6">Событий нет.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+{% endblock %}

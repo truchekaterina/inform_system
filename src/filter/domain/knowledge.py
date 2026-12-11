@@ -1,15 +1,29 @@
+"""Сверка утверждений выдачи с действующим срезом графа знаний (RDFLib)."""
+from __future__ import annotations
+
 from dataclasses import dataclass
-from datetime import datetime
-from hashlib import sha256
-from typing import Mapping
+from typing import Any, Iterable, Mapping
+from urllib.parse import quote
+
+from rdflib import Dataset, Literal, URIRef
+from rdflib.namespace import XSD
 
 
-@dataclass(frozen=True, order=True)
-class ChunkKey:
-    source: str
-    document: str
-    version: str
-    chunk: str
+SCOPE_PREFIX = "urn:scope:"
+SUBJECT_PREFIX = "urn:subject:"
+PREDICATE_PREFIX = "urn:predicate:"
+UNIT_PREFIX = "urn:unit:"
+
+DATATYPES = {"integer": XSD.integer, "string": XSD.string, "boolean": XSD.boolean}
+
+
+class VerificationError(Exception):
+    """Нарушение проверки знаний: причина и ссылки на факты графа."""
+
+    def __init__(self, reason: str, evidence: tuple[str, ...] = ()) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.evidence = evidence
 
 
 @dataclass(frozen=True)
@@ -17,61 +31,109 @@ class Claim:
     subject: str
     scope: str
     predicate: str
-    value: int
-    unit: str
+    value: Any
+    unit: str | None = None
 
-    def validate(self):
-        if not (self.subject and self.scope and self.predicate == "deadline_days"
-                and self.unit == "day" and type(self.value) is int and self.value >= 0):
-            raise ValueError("unverifiable")
-
-
-@dataclass(frozen=True)
-class Chunk:
-    key: ChunkKey
-    text: str
-    digest: str
-    claims: tuple[Claim, ...]
+    def __post_init__(self) -> None:
+        if not isinstance(self.subject, str) or not self.subject.strip():
+            raise ValueError("invalid_claim")
+        if not isinstance(self.scope, str) or not self.scope.strip():
+            raise ValueError("invalid_claim")
+        if not isinstance(self.predicate, str) or not self.predicate.strip():
+            raise ValueError("invalid_claim")
 
 
 @dataclass(frozen=True)
-class ApprovedChunk:
-    digest: str
-    claims: tuple[Claim, ...]
-    active: bool
-    valid_from: datetime
-    valid_to: datetime
+class Fact:
+    fact_id: str
+    subject: str
+    predicate: str
+    value: Any
+    datatype: str
+    unit: str | None
+    scope: str
+    source_id: str
+    document_version_id: str
 
 
-def verified_context(chunks: tuple[Chunk, ...], manifest: Mapping[ChunkKey, ApprovedChunk],
-                     active_facts: tuple[Claim, ...], now: datetime) -> bytes:
-    """Сверяет выдачу с утверждённым манифестом и действующим срезом графа."""
-    if not chunks or len(chunks) > 1024:
-        raise ValueError("retrieval_size")
-    seen = {}
-    total = 0
-    for chunk in chunks:
-        data = chunk.text.encode("utf-8")
-        total += len(data) + 1
-        if not data or total - 1 > 65536:
-            raise ValueError("context_size")
-        entry = manifest.get(chunk.key)
-        if (not entry or not entry.active or not entry.valid_from <= now < entry.valid_to
-                or entry.digest != chunk.digest or chunk.digest != sha256(data).hexdigest()
-                or not chunk.claims or entry.claims != chunk.claims):
-            raise ValueError("provenance_invalid")
-        seen[chunk.key] = data
+@dataclass(frozen=True)
+class FactsIndex:
+    """Срез графа в виде RDF-набора плюс карта доказательств для карточки."""
 
-    graph = {}
-    for fact in active_facts:
-        fact.validate()
-        graph.setdefault((fact.subject, fact.scope, fact.predicate), set()).add(fact.value)
-    for chunk in chunks:
-        for claim in chunk.claims:
-            claim.validate()
-            values = graph.get((claim.subject, claim.scope, claim.predicate))
-            if not values:
-                raise ValueError("unverifiable")
-            if values != {claim.value}:
-                raise ValueError("knowledge_conflict")
-    return b"\n".join(seen[key] for key in sorted(seen))
+    dataset: Dataset
+    evidence: Mapping[tuple[str, str, str], tuple[str, ...]]
+
+
+def _normalise(value: Any) -> tuple[str, Any]:
+    if isinstance(value, bool):
+        return ("boolean", value)
+    if isinstance(value, int):
+        return ("integer", value)
+    if isinstance(value, str):
+        return ("string", value)
+    return ("other", str(value))
+
+
+def _literal(value: Any, datatype: str) -> Literal:
+    if datatype not in DATATYPES:
+        raise ValueError("invalid_datatype")
+    if datatype == "integer":
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError("invalid_value")
+    elif datatype == "boolean":
+        if not isinstance(value, bool):
+            raise ValueError("invalid_value")
+    elif not isinstance(value, str):
+        raise ValueError("invalid_value")
+    return Literal(value, datatype=DATATYPES[datatype])
+
+
+def build_index(facts: Iterable[Fact]) -> FactsIndex:
+    dataset = Dataset()
+    evidence: dict[tuple[str, str, str], list[str]] = {}
+    for fact in facts:
+        graph = dataset.graph(URIRef(SCOPE_PREFIX + quote(fact.scope, safe="")))
+        subject = URIRef(SUBJECT_PREFIX + quote(fact.subject, safe=""))
+        predicate = URIRef(PREDICATE_PREFIX + fact.predicate)
+        graph.add((subject, predicate, _literal(fact.value, fact.datatype)))
+        if fact.unit:
+            graph.add((subject, URIRef(UNIT_PREFIX + fact.predicate), Literal(fact.unit)))
+        key = (fact.scope, fact.subject, fact.predicate)
+        evidence.setdefault(key, []).append(fact.fact_id)
+    return FactsIndex(dataset, {key: tuple(value) for key, value in evidence.items()})
+
+
+def _spec(specs: Mapping[str, Any], predicate: str) -> Mapping[str, Any]:
+    spec = specs.get(predicate)
+    if not isinstance(spec, Mapping):
+        raise VerificationError("knowledge_unverifiable")
+    if spec.get("datatype") not in DATATYPES:
+        raise VerificationError("knowledge_unverifiable")
+    return spec
+
+
+def verify_claims(claims: Iterable[Claim], index: FactsIndex,
+                  specs: Mapping[str, Any]) -> None:
+    """Каждое утверждение должно подтверждаться действующим срезом графа."""
+    for claim in claims:
+        spec = _spec(specs, claim.predicate)
+        expected = _normalise(claim.value)
+        if expected[0] != spec["datatype"]:
+            raise VerificationError("knowledge_unverifiable")
+        if spec.get("unit") is not None and claim.unit != spec["unit"]:
+            raise VerificationError("knowledge_unverifiable")
+
+        graph = index.dataset.graph(URIRef(SCOPE_PREFIX + quote(claim.scope, safe="")))
+        subject = URIRef(SUBJECT_PREFIX + quote(claim.subject, safe=""))
+        predicate = URIRef(PREDICATE_PREFIX + claim.predicate)
+        trusted = {_normalise(value.toPython()) for value in graph.objects(subject, predicate)}
+        if not trusted:
+            raise VerificationError("knowledge_unverifiable")
+        units = {str(value) for value in
+                 graph.objects(subject, URIRef(UNIT_PREFIX + claim.predicate))}
+        if units and claim.unit and units != {claim.unit}:
+            raise VerificationError("knowledge_unverifiable")
+        if trusted != {expected}:
+            raise VerificationError(
+                "knowledge_conflict",
+                index.evidence.get((claim.scope, claim.subject, claim.predicate), ()))

@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="card">
+  <h1>Вопрос ассистенту</h1>
+  <form id="chat-form" data-endpoint="/api/chat">
+    <label for="question">Вопрос</label>
+    <textarea id="question" name="question" rows="4" maxlength="4000" required></textarea>
+    <button type="submit">Отправить</button>
+  </form>
+  <p id="chat-status" class="hint" role="status"></p>
+  <article id="chat-answer" class="answer" hidden>
+    <h2>Ответ</h2>
+    <p id="chat-text"></p>
+  </article>
+  <article id="chat-refusal" class="refusal" hidden>
+    <h2>Ответ отклонён</h2>
+    <p id="chat-refusal-text"></p>
+  </article>
+</section>
+{% endblock %}

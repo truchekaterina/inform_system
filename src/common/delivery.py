@@ -1,51 +1,89 @@
-"""Сообщения v1. На границе API карточка проходит проверку DTO до канонизации."""
-from datetime import datetime, timedelta, timezone
-from hashlib import sha256
-import hmac
-import json
-from uuid import UUID
+"""HTTP-клиент доставки карточек в Registry: TLS и служебный ключ."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+
+from src.common.contracts import Ack, CardEnvelope
 
 
-def canonical(obj: dict) -> bytes:
-    return json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
-                      allow_nan=False).encode("utf-8")
+class DeliveryError(Exception):
+    """Сбой доставки: временный или постоянный."""
+
+    def __init__(self, message: str, *, permanent: bool, status: int | None = None,
+                 outcome: str = "temporary_error") -> None:
+        super().__init__(message)
+        self.permanent = permanent
+        self.status = status
+        self.outcome = outcome
 
 
-def utc(value: datetime) -> str:
-    if value.utcoffset() is None:
-        raise ValueError("timezone_required")
-    return value.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+@dataclass(frozen=True)
+class SentAck:
+    accepted_attempt: int
+    payload_hash: str
 
 
-def envelope(card: dict, attempt: int, key_id: str, sent: datetime) -> dict:
-    if type(attempt) is not int or attempt < 1:
-        raise ValueError("invalid_attempt")
-    return dict(schema_version=1, purpose="request", method="POST", path="/db/v1/cards",
-                key_id=key_id, timestamp=utc(sent), attempt_no=attempt,
-                event_id=str(UUID(card["event_id"])), payload_hash=sha256(canonical(card)).hexdigest())
+class RegistryClient:
+    def __init__(self, base_url: str, service_key: bytes, *, ca_file: str | None = None,
+                 timeout: float = 10.0, transport: httpx.BaseTransport | None = None) -> None:
+        if not service_key:
+            raise ValueError("service_key_required")
+        self._client = httpx.Client(
+            base_url=base_url.rstrip("/"), timeout=timeout,
+            verify=ca_file if ca_file else True,
+            headers={"X-Service-Key": service_key.decode("utf-8")},
+            transport=transport)
+
+    def close(self) -> None:
+        self._client.close()
+
+    def __enter__(self) -> "RegistryClient":
+        return self
+
+    def __exit__(self, *exc_info) -> None:
+        self.close()
+
+    def send_card(self, envelope: dict[str, Any]) -> SentAck:
+        try:
+            response = self._client.post("/v2/cards", json=envelope)
+        except httpx.HTTPError as exc:
+            raise DeliveryError(f"transport: {exc.__class__.__name__}", permanent=False) from None
+        if response.status_code in (200, 201):
+            return self._verify(response, envelope)
+        if response.status_code == 409:
+            raise DeliveryError("конфликт карточки", permanent=True, status=409,
+                                outcome="permanent_error")
+        if response.status_code in (400, 401, 403, 404, 422):
+            raise DeliveryError(f"отказ Registry {response.status_code}", permanent=True,
+                                status=response.status_code, outcome="permanent_error")
+        raise DeliveryError(f"временный отказ Registry {response.status_code}", permanent=False,
+                            status=response.status_code)
+
+    @staticmethod
+    def _verify(response: httpx.Response, envelope: dict[str, Any]) -> SentAck:
+        try:
+            ack = Ack.model_validate(response.json())
+        except Exception:  # noqa: BLE001 - любое расхождение контракта недопустимо
+            raise DeliveryError("некорректный ack", permanent=True,
+                                status=response.status_code, outcome="invalid_ack") from None
+        card = envelope["card"]
+        if str(ack.event_id) != str(card["event_id"]):
+            raise DeliveryError("ack с чужим event_id", permanent=True,
+                                status=response.status_code, outcome="invalid_ack")
+        if ack.payload_hash != envelope["payload_hash"]:
+            raise DeliveryError("ack с чужим payload_hash", permanent=True,
+                                status=response.status_code, outcome="invalid_ack")
+        if ack.accepted_attempt != envelope["attempt_no"]:
+            raise DeliveryError("ack с чужим attempt_no", permanent=True,
+                                status=response.status_code, outcome="invalid_ack")
+        return SentAck(accepted_attempt=ack.accepted_attempt, payload_hash=ack.payload_hash)
 
 
-def acknowledgement(request: dict, key_id: str, sent: datetime, accepted: datetime,
-                    accepted_attempt: int, status: int) -> dict:
-    if status not in (200, 201) or not 1 <= accepted_attempt <= request["attempt_no"]:
-        raise ValueError("invalid_receipt")
-    return dict(schema_version=1, purpose="ack", key_id=key_id, timestamp=utc(sent),
-                event_id=request["event_id"], payload_hash=request["payload_hash"],
-                attempt_no=request["attempt_no"], accepted_at=utc(accepted),
-                accepted_attempt=accepted_attempt, http_status=status)
+def envelope_for(card: dict[str, Any], attempt_no: int) -> dict[str, Any]:
+    from src.filter.domain.card import build_envelope
 
-
-def sign(expected: dict, key: bytes) -> str:
-    if len(key) != 32:
-        raise ValueError("invalid_key")
-    return hmac.digest(key, canonical(expected), "sha256").hex()
-
-
-def authentic(expected: dict, signature: str, keys: dict[str, bytes], now: datetime) -> bool:
-    """Вызывающий строит expected из локального контракта и выбирает кольцо по направлению."""
-    key = keys.get(expected["key_id"])
-    if key is None:
-        return False
-    timestamp = datetime.strptime(expected["timestamp"], "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=timezone.utc)
-    return (abs(now - timestamp) <= timedelta(seconds=60) and signature.isascii()
-            and hmac.compare_digest(sign(expected, key), signature))
+    envelope = build_envelope(card, attempt_no)
+    return CardEnvelope.model_validate(envelope).model_dump(mode="json")

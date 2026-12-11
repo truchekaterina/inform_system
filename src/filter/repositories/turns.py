@@ -1,0 +1,203 @@
+"""Запись сообщений, событий ИБ и задач очереди одной транзакцией."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from hashlib import sha256
+import json
+from typing import Any
+from uuid import UUID, uuid4
+
+import psycopg
+from psycopg import Connection
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+
+from src.common.db import Database
+from src.common.errors import Conflict
+from src.filter.domain.admission import AdmissionDecision, PolicySnapshot, TurnSnapshot
+from src.filter.domain.card import build_card, build_prior_event
+from src.filter.domain.levels import level_for_count
+from src.filter.repositories import snapshot as snapshot_repo
+
+
+PRIOR_EVENTS_LIMIT = 1000
+PRIOR_BYTES_LIMIT = 1_900_000
+DEFAULT_VISIBLE = "Ответ отклонён"
+
+
+@dataclass(frozen=True)
+class StoredMessage:
+    request_id: UUID
+    decision: str
+    visible_text: str | None
+    topic_id: str | None
+
+
+@dataclass(frozen=True)
+class RefusalRecord:
+    request_id: UUID
+    user_id: UUID
+    question: str
+    topic_id: str | None
+    policy: PolicySnapshot | None
+    reason_code: str
+    phrase: str | None = None
+    excerpt: str | None = None
+    evidence: tuple[str, ...] = ()
+    context_hash: str | None = None
+    snapshot_refs: dict[str, str] | None = None
+
+    @property
+    def decision(self) -> str:
+        return "technical_error" if self.reason_code == "technical_error" else "refused"
+
+    @property
+    def visible_text(self) -> str | None:
+        return None if self.reason_code == "technical_error" else DEFAULT_VISIBLE
+
+
+def _lock_key(user_id: UUID, topic_id: str | None) -> tuple[int, int]:
+    digest = sha256(f"{user_id}:{topic_id}".encode("utf-8")).digest()
+    return (int.from_bytes(digest[:4], "big", signed=True),
+            int.from_bytes(digest[4:8], "big", signed=True))
+
+
+class ChatRepository:
+    def __init__(self, db: Database) -> None:
+        self._db = db
+
+    def load(self, question: str) -> TurnSnapshot:
+        with self._db.transaction(isolation="REPEATABLE READ", readonly=True) as conn:
+            now = conn.execute("SELECT clock_timestamp() AS now").fetchone()[0]
+            return snapshot_repo.load_snapshot(conn, question, now)
+
+    def existing(self, request_id: UUID, user_id: UUID) -> StoredMessage | None:
+        with self._db.transaction(readonly=True) as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                cur.execute("SELECT request_id, decision, visible_text, topic_id FROM messages "
+                            "WHERE request_id = %s AND user_id = %s", (request_id, user_id))
+                row = cur.fetchone()
+        if row is None:
+            return None
+        return StoredMessage(request_id=row["request_id"], decision=row["decision"],
+                             visible_text=row["visible_text"], topic_id=row["topic_id"])
+
+    def record_refusal(self, record: RefusalRecord) -> None:
+        try:
+            with self._db.transaction() as conn:
+                now = conn.execute("SELECT clock_timestamp() AS now").fetchone()[0]
+                level: str | None = None
+                evidence = list(record.evidence)
+                prior: list[dict[str, Any]] = []
+                truncated = False
+                if record.reason_code == "danger_phrase":
+                    policy = record.policy
+                    if policy is None:
+                        raise ValueError("policy_required")
+                    conn.execute("SELECT pg_advisory_xact_lock(%s, %s)",
+                                 _lock_key(record.user_id, record.topic_id))
+                    count = self._window_count(conn, record.user_id, record.topic_id,
+                                               policy, now)
+                    level = level_for_count(count + 1, policy.n)
+                    if record.phrase:
+                        digest = sha256(record.phrase.encode("utf-8")).hexdigest()[:16]
+                        evidence.append(f"phrase:{digest}")
+                    if level == "L4":
+                        prior, truncated = self._prior_events(
+                            conn, record.user_id, record.topic_id, policy, now)
+                        evidence = [item["prior_event_id"] for item in prior] or evidence
+                event_id = uuid4()
+                policy_version_id = record.policy.version_id if record.policy else None
+                card = build_card(
+                    event_id=event_id, request_id=record.request_id, user_id=record.user_id,
+                    topic_id=record.topic_id, policy_version_id=policy_version_id,
+                    created_at=now, reason_code=record.reason_code, question=record.question,
+                    phrase=record.phrase, excerpt=record.excerpt, evidence_refs=evidence,
+                    prior_events=prior, prior_truncated=truncated)
+                self._write(conn, record, card, event_id, now)
+        except psycopg.errors.UniqueViolation:
+            raise Conflict("Событие для запроса уже зарегистрировано") from None
+
+    def _window_count(self, conn: Connection, user_id: UUID, topic_id: str | None,
+                      policy: PolicySnapshot, now: Any) -> int:
+        row = conn.execute(
+            "SELECT count(*) AS total FROM security_events "
+            "WHERE user_id = %s AND topic_id IS NOT DISTINCT FROM %s "
+            "AND created_at <= %s "
+            "AND created_at > %s - make_interval(secs => %s)",
+            (user_id, topic_id, now, now, policy.t_seconds)).fetchone()
+        return int(row[0])
+
+    def _prior_events(self, conn: Connection, user_id: UUID, topic_id: str | None,
+                      policy: PolicySnapshot, now: Any) -> tuple[list[dict[str, Any]], bool]:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                "SELECT event_id, created_at, phrase, excerpt FROM security_events "
+                "WHERE user_id = %s AND topic_id IS NOT DISTINCT FROM %s "
+                "AND reason_code = 'danger_phrase' AND created_at <= %s "
+                "AND created_at > %s - make_interval(secs => %s) "
+                "ORDER BY created_at, event_id LIMIT %s",
+                (user_id, topic_id, now, now, policy.t_seconds, PRIOR_EVENTS_LIMIT))
+            rows = cur.fetchall()
+        kept: list[dict[str, Any]] = []
+        total = 0
+        truncated = False
+        for row in rows:
+            item = build_prior_event(row["event_id"], row["created_at"],
+                                     row["phrase"] or "", row["excerpt"] or "")
+            size = len(json.dumps(item, ensure_ascii=False).encode("utf-8"))
+            if total + size > PRIOR_BYTES_LIMIT:
+                truncated = True
+                break
+            kept.append(item)
+            total += size
+        return kept, truncated
+
+    def _write(self, conn: Connection, record: RefusalRecord, card: dict[str, Any],
+               event_id: UUID, now: Any) -> None:
+        conn.execute(
+            "INSERT INTO messages (request_id, user_id, topic_id, policy_version_id, created_at, "
+            "finished_at, question, visible_text, decision, context_hash, snapshot_refs) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            "ON CONFLICT (request_id) DO UPDATE SET decision = EXCLUDED.decision, "
+            "visible_text = EXCLUDED.visible_text, finished_at = EXCLUDED.finished_at, "
+            "topic_id = EXCLUDED.topic_id, policy_version_id = EXCLUDED.policy_version_id, "
+            "context_hash = COALESCE(EXCLUDED.context_hash, messages.context_hash), "
+            "snapshot_refs = COALESCE(EXCLUDED.snapshot_refs, messages.snapshot_refs)",
+            (record.request_id, record.user_id, record.topic_id,
+             record.policy.version_id if record.policy else None, now,
+             now, record.question, record.visible_text, record.decision, record.context_hash,
+             Jsonb(dict(record.snapshot_refs)) if record.snapshot_refs else None))
+        digest = payload_hash(card)
+        conn.execute(
+            "INSERT INTO security_events (event_id, request_id, user_id, topic_id, "
+            "policy_version_id, created_at, stage, reason_code, level, phrase, excerpt, "
+            "evidence_refs, prior_events, prior_truncated, payload_hash, card) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (event_id, record.request_id, record.user_id, record.topic_id,
+             record.policy.version_id if record.policy else None, now, card["stage"],
+             record.reason_code, card["level"],
+             card["phrase"], card["excerpt"], Jsonb(card["evidence_refs"]),
+             Jsonb(card["prior_events"]), card["prior_truncated"], digest, Jsonb(card)))
+        conn.execute("INSERT INTO outbox (event_id, state) VALUES (%s, 'pending')", (event_id,))
+
+    def mark_generating(self, decision: AdmissionDecision, user_id: UUID,
+                        question: str) -> None:
+        try:
+            with self._db.transaction() as conn:
+                conn.execute(
+                    "INSERT INTO messages (request_id, user_id, topic_id, policy_version_id, "
+                    "created_at, question, decision, context_hash, snapshot_refs) "
+                    "VALUES (%s, %s, %s, %s, clock_timestamp(), %s, 'generating', %s, %s)",
+                    (decision.request_id, user_id, decision.topic_id,
+                     decision.policy_version_id, question, decision.context_hash,
+                     Jsonb(dict(decision.snapshot_refs))))
+        except psycopg.errors.UniqueViolation:
+            raise Conflict("Повторный идентификатор запроса") from None
+
+    def mark_answer(self, request_id: UUID, text: str) -> None:
+        with self._db.transaction() as conn:
+            conn.execute(
+                "UPDATE messages SET decision = 'pass', visible_text = %s, "
+                "finished_at = clock_timestamp() WHERE request_id = %s AND decision = 'generating'",
+                (text, request_id))

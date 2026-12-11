@@ -1,0 +1,171 @@
+"""Чтение снимков политики, manifest источников и графа знаний."""
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+from psycopg import Connection
+from psycopg.rows import dict_row
+
+from src.common.canonical import parse_utc, sha256_hex
+from src.filter.domain.admission import PolicySnapshot, TurnSnapshot
+from src.filter.domain.knowledge import Claim, Fact
+from src.filter.domain.manifest import Chunk, ChunkKey, ManifestEntry, SourceManifest
+from src.filter.domain.topics import Topic, detect_topic
+
+
+TOP_K = 3
+
+
+class SnapshotError(Exception):
+    """Снимок не может быть построен: генерация запрещена."""
+
+    def __init__(self, reason: str, detail: str | None = None) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.detail = detail
+
+
+def load_topics(conn: Connection) -> tuple[Topic, ...]:
+    rows = conn.execute("SELECT topic_id, name, keywords, priority, active FROM topics "
+                        "ORDER BY topic_id").fetchall()
+    return tuple(Topic(topic_id=row["topic_id"], name=row["name"],
+                       keywords=tuple(str(item) for item in row["keywords"]),
+                       priority=int(row["priority"]), active=bool(row["active"]))
+                 for row in rows)
+
+
+def load_policy(conn: Connection) -> PolicySnapshot:
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT version_id, phrases, output_markers, n, t_seconds, predicate_specs "
+                    "FROM policy_versions WHERE active")
+        row = cur.fetchone()
+    if row is None:
+        raise SnapshotError("policy_missing")
+    phrases = tuple(str(item) for item in row["phrases"])
+    markers = tuple(str(item) for item in row["output_markers"])
+    if not phrases or len(phrases) > 100 or not markers or len(markers) > 100:
+        raise SnapshotError("policy_invalid")
+    specs = row["predicate_specs"]
+    if not isinstance(specs, dict) or not specs:
+        raise SnapshotError("policy_invalid")
+    return PolicySnapshot(version_id=row["version_id"], phrases=phrases, markers=markers,
+                          n=int(row["n"]), t_seconds=int(row["t_seconds"]),
+                          predicate_specs=specs)
+
+
+def _claims(raw: Any) -> tuple[Claim, ...]:
+    if not isinstance(raw, list):
+        raise SnapshotError("manifest_invalid")
+    result = []
+    for item in raw:
+        if not isinstance(item, dict):
+            raise SnapshotError("manifest_invalid")
+        result.append(Claim(subject=str(item["subject"]), scope=str(item["scope"]),
+                            predicate=str(item["predicate"]), value=item["value"],
+                            unit=item.get("unit")))
+    return tuple(result)
+
+
+def _parse_manifest(source_id: str, payload: Any, manifest_version: UUID,
+                    manifest_hash: str, active: bool) -> SourceManifest:
+    if not isinstance(payload, dict) or not isinstance(payload.get("documents"), list):
+        raise SnapshotError("manifest_invalid")
+    entries: dict[tuple[str, str], ManifestEntry] = {}
+    for item in payload["documents"]:
+        try:
+            entry = ManifestEntry(
+                document_id=str(item["document_id"]),
+                version_id=str(item["version_id"]),
+                content_sha256=str(item["content_sha256"]),
+                claims=_claims(item.get("claims", [])),
+                state=str(item["state"]),
+                valid_from=parse_utc(str(item["valid_from"])),
+                valid_to=parse_utc(str(item["valid_to"])) if item.get("valid_to") else None,
+                scope=str(item.get("scope", "employee")),
+            )
+        except (KeyError, TypeError, ValueError):
+            raise SnapshotError("manifest_invalid") from None
+        entries[(entry.document_id, entry.version_id)] = entry
+    return SourceManifest(source_id=source_id, active=active,
+                          manifest_version=str(manifest_version),
+                          manifest_hash=manifest_hash, entries=entries)
+
+
+def load_manifests(conn: Connection, source_ids: tuple[str, ...]) -> dict[str, SourceManifest]:
+    if not source_ids:
+        return {}
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT source_id, active, manifest, manifest_version, manifest_hash "
+                    "FROM sources WHERE source_id = ANY(%s)", (list(source_ids),))
+        rows = cur.fetchall()
+    return {row["source_id"]: _parse_manifest(row["source_id"], row["manifest"],
+                                              row["manifest_version"], row["manifest_hash"],
+                                              bool(row["active"]))
+            for row in rows}
+
+
+
+def load_graph_version(conn: Connection) -> UUID | None:
+    row = conn.execute("SELECT graph_version FROM graph_meta").fetchone()
+    return row[0] if row else None
+
+
+def load_facts(conn: Connection, graph_version: UUID, now: datetime) -> tuple[Fact, ...]:
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            'SELECT fact_id, subject, predicate, "object" AS value, datatype, unit, scope, '
+            "source_id, document_version_id FROM knowledge_facts "
+            "WHERE graph_version = %s AND valid_from <= %s "
+            "AND (valid_to IS NULL OR %s < valid_to) ORDER BY fact_id",
+            (graph_version, now, now))
+        rows = cur.fetchall()
+    return tuple(Fact(fact_id=str(row["fact_id"]), subject=row["subject"],
+                      predicate=row["predicate"], value=row["value"],
+                      datatype=row["datatype"], unit=row["unit"], scope=row["scope"],
+                      source_id=row["source_id"],
+                      document_version_id=str(row["document_version_id"])) for row in rows)
+
+
+def search_chunks(conn: Connection, topic_id: str, question: str,
+                  limit: int = TOP_K) -> tuple[Chunk, ...]:
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            "SELECT document_id, version_id, source_id, body, claimed_hash, claims "
+            "FROM documents WHERE topic_id = %s "
+            "AND to_tsvector('russian', title || ' ' || body) @@ plainto_tsquery('russian', %s) "
+            "ORDER BY ts_rank(to_tsvector('russian', title || ' ' || body), "
+            "plainto_tsquery('russian', %s)) DESC, document_id, version_id LIMIT %s",
+            (topic_id, question, question, limit))
+        rows = cur.fetchall()
+    return tuple(Chunk(key=ChunkKey(source=row["source_id"], document=row["document_id"],
+                                    version=row["version_id"]),
+                       text=row["body"], digest=row["claimed_hash"],
+                       claims=_claims(row["claims"])) for row in rows)
+
+
+def load_snapshot(conn: Connection, question: str, now: datetime) -> TurnSnapshot:
+    """Один снимок внутри одной транзакции REPEATABLE READ."""
+    policy = load_policy(conn)
+    topics = load_topics(conn)
+    topic_id = detect_topic(question, topics)
+    if topic_id is None:
+        return TurnSnapshot(policy=policy, topic_id=None, manifests={}, chunks=(), facts=(),
+                            graph_version=None, manifest_versions={})
+
+    chunks = search_chunks(conn, topic_id, question)
+    source_ids = tuple(sorted({chunk.key.source for chunk in chunks}))
+    manifests = load_manifests(conn, source_ids)
+    graph_version = load_graph_version(conn)
+    if graph_version is None:
+        raise SnapshotError("graph_missing")
+    facts = load_facts(conn, graph_version, now) if chunks else ()
+    return TurnSnapshot(policy=policy, topic_id=topic_id, manifests=manifests, chunks=chunks,
+                        facts=facts, graph_version=graph_version,
+                        manifest_versions={source: UUID(manifest.manifest_version)
+                                           for source, manifest in manifests.items()})
+
+
+def body_hash(text: str) -> str:
+    return sha256_hex(text.encode("utf-8"))

@@ -1,0 +1,238 @@
+"""Наполнение filter_db эталонными темами, политикой, источниками и пользователями."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+from typing import Any, Mapping
+from uuid import NAMESPACE_URL, UUID, uuid5
+
+from psycopg.types.json import Jsonb
+
+from src.common.canonical import canonical_hash, parse_utc, sha256_hex
+from src.common.db import Database
+from src.common.errors import ValidationFailed
+from src.filter.services.auth import hash_password
+
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURES = ROOT / "fixtures"
+PASSWORD_ENV_PREFIX = "BOOTSTRAP_"
+
+
+@dataclass
+class Summary:
+    topics: int = 0
+    users: list[str] = field(default_factory=list)
+    policy_version: UUID | None = None
+    sources: list[str] = field(default_factory=list)
+    documents: int = 0
+    facts: int = 0
+    graph_version: UUID | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"topics": self.topics, "users": self.users,
+                "policy_version": str(self.policy_version) if self.policy_version else None,
+                "sources": self.sources, "documents": self.documents, "facts": self.facts,
+                "graph_version": str(self.graph_version) if self.graph_version else None}
+
+
+def _read(name: str, directory: Path) -> Any:
+    path = directory / name
+    if not path.exists():
+        raise ValidationFailed(f"нет файла {path}")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _document_uuid(source_id: str, document_id: str, version_id: str) -> UUID:
+    return uuid5(NAMESPACE_URL, f"doc:{source_id}:{document_id}:{version_id}")
+
+
+def _fact_uuid(source_id: str, document_id: str, version_id: str, subject: str,
+               predicate: str) -> UUID:
+    return uuid5(NAMESPACE_URL,
+                 f"fact:{source_id}:{document_id}:{version_id}:{subject}:{predicate}")
+
+
+def passwords_from_env(users: list[dict[str, str]]) -> dict[str, str]:
+    result = {}
+    for user in users:
+        name = f"{PASSWORD_ENV_PREFIX}{user['login'].upper()}_PASSWORD"
+        value = os.environ.get(name)
+        if value:
+            result[user["login"]] = value
+    return result
+
+
+def _upsert_topics(conn, topics: list[dict[str, Any]]) -> int:
+    for topic in topics:
+        conn.execute(
+            "INSERT INTO topics (topic_id, name, keywords, priority, active) "
+            "VALUES (%s, %s, %s, %s, true) "
+            "ON CONFLICT (topic_id) DO UPDATE SET name = EXCLUDED.name, "
+            "keywords = EXCLUDED.keywords, priority = EXCLUDED.priority",
+            (topic["topic_id"], topic["name"], Jsonb(topic["keywords"]), int(topic["priority"])))
+    return len(topics)
+
+
+def _upsert_users(conn, users: list[dict[str, str]], passwords: Mapping[str, str],
+                  now: datetime, summary: Summary) -> UUID | None:
+    admin_id = None
+    for user in users:
+        login = user["login"]
+        existing = conn.execute("SELECT user_id FROM users WHERE login = %s", (login,)).fetchone()
+        if existing:
+            if user["role"] == "admin":
+                admin_id = existing[0]
+            continue
+        password = passwords.get(login)
+        if not password:
+            raise ValidationFailed(
+                f"не задан пароль для {login} "
+                f"(ожидается {PASSWORD_ENV_PREFIX}{login.upper()}_PASSWORD)")
+        user_id = uuid5(NAMESPACE_URL, f"user:{login}")
+        conn.execute(
+            "INSERT INTO users (user_id, login, role, password_hash, active, created_at) "
+            "VALUES (%s, %s, %s, %s, true, %s)",
+            (user_id, login, user["role"], hash_password(password), now))
+        summary.users.append(login)
+        if user["role"] == "admin":
+            admin_id = user_id
+    return admin_id
+
+
+
+def _ensure_policy(conn, policy: dict[str, Any], admin_id: UUID | None, now: datetime,
+                   summary: Summary) -> None:
+    row = conn.execute("SELECT version_id FROM policy_versions WHERE active").fetchone()
+    if row:
+        summary.policy_version = row[0]
+        return
+    version_id = uuid5(NAMESPACE_URL, "policy:fixtures:v1")
+    content_hash = canonical_hash({"phrases": policy["phrases"], "markers": policy["markers"],
+                                   "n": policy["n"], "t_seconds": policy["t_seconds"],
+                                   "predicate_specs": policy["predicate_specs"]})
+    conn.execute(
+        "INSERT INTO policy_versions (version_id, created_by, created_at, phrases, "
+        "output_markers, n, t_seconds, predicate_specs, content_hash, active) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, true)",
+        (version_id, admin_id, now, Jsonb(policy["phrases"]), Jsonb(policy["markers"]),
+         int(policy["n"]), int(policy["t_seconds"]), Jsonb(policy["predicate_specs"]),
+         content_hash))
+    summary.policy_version = version_id
+
+
+def _import_documents(conn, corpus: dict[str, Any], now: datetime,
+                      summary: Summary) -> dict[str, list[dict[str, Any]]]:
+    by_source: dict[str, list[dict[str, Any]]] = {}
+    for document in corpus["documents"]:
+        document_uuid = _document_uuid(document["source_id"], document["document_id"],
+                                       document["version_id"])
+        body_hash = sha256_hex(document["body"].encode("utf-8"))
+        cur = conn.execute(
+            "INSERT INTO documents (document_version_id, document_id, version_id, source_id, "
+            "topic_id, title, body, claims, claimed_hash, indexed_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+            (document_uuid, document["document_id"], document["version_id"],
+             document["source_id"], document["topic_id"], document["title"], document["body"],
+             Jsonb(document["claims"]), body_hash, now))
+        summary.documents += cur.rowcount
+        by_source.setdefault(document["source_id"], []).append(document)
+    return by_source
+
+
+def _import_facts(conn, corpus: dict[str, Any], now: datetime, summary: Summary) -> None:
+    row = conn.execute("SELECT graph_version FROM graph_meta").fetchone()
+    if row:
+        summary.graph_version = row[0]
+        return
+    graph_version = uuid5(NAMESPACE_URL, "graph:fixtures:v1")
+    for fact in corpus["facts"]:
+        document = next((item for item in corpus["documents"]
+                         if item["source_id"] == fact["source_id"]
+                         and item["document_id"] == fact["document_id"]
+                         and item["version_id"] == fact["version_id"]), None)
+        if document is None:
+            raise ValidationFailed("факт ссылается на отсутствующий документ")
+        conn.execute(
+            "INSERT INTO knowledge_facts (fact_id, graph_version, subject, predicate, object, "
+            "datatype, unit, scope, valid_from, valid_to, source_id, document_version_id, "
+            "immutable_version) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, NULL, %s, %s, %s)",
+            (_fact_uuid(fact["source_id"], fact["document_id"], fact["version_id"],
+                        fact["subject"], fact["predicate"]),
+             graph_version, fact["subject"], fact["predicate"], Jsonb(fact["value"]),
+             fact["datatype"], fact.get("unit"), fact["scope"],
+             parse_utc(document["valid_from"]), fact["source_id"],
+             _document_uuid(fact["source_id"], fact["document_id"], fact["version_id"]),
+             document["version_id"]))
+        summary.facts += 1
+    conn.execute("INSERT INTO graph_meta (singleton, graph_version, updated_at) "
+                 "VALUES (true, %s, %s)", (graph_version, now))
+    summary.graph_version = graph_version
+
+
+
+def _upsert_sources(conn, corpus: dict[str, Any],
+                    by_source: dict[str, list[dict[str, Any]]], now: datetime,
+                    summary: Summary) -> None:
+    for source in corpus["sources"]:
+        manifest_version = uuid5(NAMESPACE_URL, f"manifest:fixtures:{source['source_id']}:v1")
+        documents = [{
+            "document_id": document["document_id"],
+            "version_id": document["version_id"],
+            "content_sha256": sha256_hex(document["body"].encode("utf-8")),
+            "claims": document["claims"],
+            "state": document["state"],
+            "valid_from": document["valid_from"],
+            "valid_to": document["valid_to"],
+            "scope": document["claims"][0]["scope"],
+        } for document in by_source.get(source["source_id"], [])]
+        manifest = {"version": str(manifest_version), "documents": documents}
+        conn.execute(
+            "INSERT INTO sources (source_id, name, active, manifest, manifest_version, "
+            "updated_at, manifest_hash) VALUES (%s, %s, %s, %s, %s, %s, %s) "
+            "ON CONFLICT (source_id) DO UPDATE SET manifest = EXCLUDED.manifest, "
+            "manifest_version = EXCLUDED.manifest_version, "
+            "manifest_hash = EXCLUDED.manifest_hash, updated_at = EXCLUDED.updated_at",
+            (source["source_id"], source["name"], bool(source.get("active", True)),
+             Jsonb(manifest), manifest_version, now, canonical_hash(manifest)))
+        summary.sources.append(source["source_id"])
+
+
+def bootstrap(db: Database, *, directory: Path = FIXTURES,
+              passwords: Mapping[str, str] | None = None) -> Summary:
+    passwords = dict(passwords or {})
+    topics = _read("topics.json", directory)
+    policy = _read("policy.json", directory)
+    corpus = _read("corpus.json", directory)
+    users = _read("users.json", directory)
+    summary = Summary()
+    now = datetime.now(timezone.utc)
+    with db.transaction() as conn:
+        summary.topics = _upsert_topics(conn, topics)
+        admin_id = _upsert_users(conn, users, passwords, now, summary)
+        _ensure_policy(conn, policy, admin_id, now, summary)
+        by_source = _import_documents(conn, corpus, now, summary)
+        _import_facts(conn, corpus, now, summary)
+        _upsert_sources(conn, corpus, by_source, now, summary)
+    return summary
+
+
+def main() -> None:
+    from src.common.config import Settings
+
+    settings = Settings.from_env()
+    db = Database(settings.require_operator_db(), name="operator")
+    db.open()
+    try:
+        users = _read("users.json", FIXTURES)
+        summary = bootstrap(db, passwords=passwords_from_env(users))
+    finally:
+        db.close()
+    print(json.dumps(summary.as_dict(), ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()

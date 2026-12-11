@@ -1,0 +1,251 @@
+name: vyvod-reestr
+
+x-app: &app
+  build:
+    context: .
+  image: vyvod-reestr-app:5.0.0
+  restart: unless-stopped
+  init: true
+  read_only: true
+  tmpfs:
+    - /tmp
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  depends_on:
+    postgres:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:15.10-bookworm
+    restart: unless-stopped
+    user: "0:0"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?запустите scripts/setup.ps1}
+      POSTGRES_DB: postgres
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --auth-local=scram-sha-256"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >
+        install -m 600 -o postgres -g postgres /certs/postgres.key /var/lib/postgresql/server.key &&
+        install -m 644 -o postgres -g postgres /certs/postgres.pem /var/lib/postgresql/server.crt &&
+        install -m 644 -o postgres -g postgres /certs/ca.pem /var/lib/postgresql/root.crt &&
+        exec docker-entrypoint.sh postgres
+        -c ssl=on
+        -c ssl_cert_file=/var/lib/postgresql/server.crt
+        -c ssl_key_file=/var/lib/postgresql/server.key
+        -c ssl_ca_file=/var/lib/postgresql/root.crt
+        -c ssl_min_protocol_version=TLSv1.2
+        -c password_encryption=scram-sha-256
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deploy/certs:/certs:ro
+    networks:
+      - database
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  filter:
+    <<: *app
+    command:
+      - python
+      - -m
+      - uvicorn
+      - src.filter.api.app:create_app
+      - --factory
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8443"
+      - --ssl-certfile
+      - /run/secrets/filter_cert.pem
+      - --ssl-keyfile
+      - /run/secrets/filter_key.pem
+      - --no-server-header
+    environment:
+      APP_ENV: local
+      APP_ORIGIN: https://localhost:8443
+      HOST: 0.0.0.0
+      PORT: "8443"
+      PUBLIC_BASE_URL: https://localhost:8443
+      DATABASE_URL_FILTER: host=postgres port=5432 dbname=filter_db user=filter_api sslmode=verify-full sslrootcert=/run/secrets/ca.pem
+      PGPASSWORD: ${FILTER_API_PASSWORD:?}
+      REGISTRY_URL: https://registry:8092
+      SERVICE_READ_KEY_FILE: /run/secrets/service_read.key
+      CA_FILE: /run/secrets/ca.pem
+      TLS_CERT_FILE: /run/secrets/filter_cert.pem
+      TLS_KEY_FILE: /run/secrets/filter_key.pem
+    secrets:
+      - ca.pem
+      - filter_cert.pem
+      - filter_key.pem
+      - service_read.key
+    ports:
+      - "127.0.0.1:8443:8443"
+    networks:
+      - frontend
+      - service
+      - database
+    healthcheck:
+      test: ["CMD", "python", "scripts/healthcheck.py", "https://filter:8443/readyz", "/run/secrets/ca.pem"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  worker:
+    <<: *app
+    command: ["python", "-m", "src.filter.worker"]
+    environment:
+      APP_ENV: local
+      DATABASE_URL_WORKER: host=postgres port=5432 dbname=filter_db user=filter_worker sslmode=verify-full sslrootcert=/run/secrets/ca.pem
+      PGPASSWORD: ${FILTER_WORKER_PASSWORD:?}
+      REGISTRY_URL: https://registry:8092
+      SERVICE_WRITE_KEY_FILE: /run/secrets/service_write.key
+      CA_FILE: /run/secrets/ca.pem
+      WORKER_POLL_SECONDS: "1"
+    secrets:
+      - ca.pem
+      - service_write.key
+    networks:
+      - service
+      - database
+    healthcheck:
+      test: ["CMD", "python", "-c", "import time;time.sleep(0.1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  registry:
+    <<: *app
+    command:
+      - python
+      - -m
+      - uvicorn
+      - src.registry.app:create_app
+      - --factory
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8092"
+      - --ssl-certfile
+      - /run/secrets/registry_cert.pem
+      - --ssl-keyfile
+      - /run/secrets/registry_key.pem
+      - --no-server-header
+    environment:
+      APP_ENV: local
+      DATABASE_URL_REGISTRY: host=postgres port=5432 dbname=registry_db user=registry_service sslmode=verify-full sslrootcert=/run/secrets/ca.pem
+      PGPASSWORD: ${REGISTRY_SERVICE_PASSWORD:?}
+      SERVICE_READ_KEY_FILE: /run/secrets/service_read.key
+      SERVICE_WRITE_KEY_FILE: /run/secrets/service_write.key
+      CA_FILE: /run/secrets/ca.pem
+    secrets:
+      - ca.pem
+      - registry_cert.pem
+      - registry_key.pem
+      - service_read.key
+      - service_write.key
+    networks:
+      - service
+      - database
+    healthcheck:
+      test: ["CMD", "python", "scripts/healthcheck.py", "https://registry:8092/readyz", "/run/secrets/ca.pem"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  provision:
+    image: postgres:15.10-bookworm
+    profiles: ["tools"]
+    restart: "no"
+    entrypoint: ["/bin/sh", "/init/provision.sh"]
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD:?}
+      MIGRATION_OWNER_PASSWORD: ${MIGRATION_OWNER_PASSWORD:?}
+      FILTER_API_PASSWORD: ${FILTER_API_PASSWORD:?}
+      FILTER_WORKER_PASSWORD: ${FILTER_WORKER_PASSWORD:?}
+      FILTER_OPERATOR_PASSWORD: ${FILTER_OPERATOR_PASSWORD:?}
+      REGISTRY_SERVICE_PASSWORD: ${REGISTRY_SERVICE_PASSWORD:?}
+    volumes:
+      - ./deploy/init:/init:ro
+    networks:
+      - database
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  migrate:
+    <<: *app
+    profiles: ["tools"]
+    restart: "no"
+    command: ["python", "scripts/migrate.py"]
+    environment:
+      DATABASE_URL_MIGRATION_FILTER: host=postgres port=5432 dbname=filter_db user=migration_owner sslmode=verify-full sslrootcert=/run/secrets/ca.pem
+      DATABASE_URL_MIGRATION_REGISTRY: host=postgres port=5432 dbname=registry_db user=migration_owner sslmode=verify-full sslrootcert=/run/secrets/ca.pem
+      PGPASSWORD: ${MIGRATION_OWNER_PASSWORD:?}
+    secrets:
+      - ca.pem
+    networks:
+      - database
+
+  cli:
+    <<: *app
+    profiles: ["tools"]
+    restart: "no"
+    command: ["python", "-m", "src.filter.cli"]
+    environment:
+      APP_ENV: local
+      DATABASE_URL_OPERATOR: host=postgres port=5432 dbname=filter_db user=filter_operator sslmode=verify-full sslrootcert=/run/secrets/ca.pem
+      DATABASE_URL_FILTER: host=postgres port=5432 dbname=filter_db user=filter_api sslmode=verify-full sslrootcert=/run/secrets/ca.pem
+      PGPASSWORD: ${FILTER_OPERATOR_PASSWORD:?}
+      REGISTRY_URL: https://registry:8092
+      SERVICE_READ_KEY_FILE: /run/secrets/service_read.key
+      CA_FILE: /run/secrets/ca.pem
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+      BOOTSTRAP_AUDITOR_PASSWORD: ${BOOTSTRAP_AUDITOR_PASSWORD:-}
+      BOOTSTRAP_SPECIALIST_PASSWORD: ${BOOTSTRAP_SPECIALIST_PASSWORD:-}
+      BOOTSTRAP_EMPLOYEE_PASSWORD: ${BOOTSTRAP_EMPLOYEE_PASSWORD:-}
+    secrets:
+      - ca.pem
+      - service_read.key
+    networks:
+      - service
+      - database
+
+volumes:
+  pgdata:
+    name: vyvod-reestr-pgdata
+
+networks:
+  frontend: {}
+  service:
+    internal: true
+  database:
+    internal: true
+
+secrets:
+  ca.pem:
+    file: ./deploy/certs/ca.pem
+  filter_cert.pem:
+    file: ./deploy/certs/filter.pem
+  filter_key.pem:
+    file: ./deploy/certs/filter.key
+  registry_cert.pem:
+    file: ./deploy/certs/registry.pem
+  registry_key.pem:
+    file: ./deploy/certs/registry.key
+  service_read.key:
+    file: ./deploy/certs/service_read.key
+  service_write.key:
+    file: ./deploy/certs/service_write.key

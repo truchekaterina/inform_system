@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ title }} — Вывод → Реестр</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="top">
+  <span class="brand">ИС «Вывод → Реестр»</span>
+  {% if account %}
+  <nav>
+    <a href="/chat">Обращения</a>
+    <a href="/journal">Журнал</a>
+    {% if account.role in ("auditor", "admin") %}<a href="/admin">Администрирование</a>{% endif %}
+  </nav>
+  <form method="post" action="/logout" class="logout">
+    <button type="submit">Выйти ({{ account.login }})</button>
+  </form>
+  {% endif %}
+</header>
+<main>
+  {% block content %}{% endblock %}
+</main>
+<footer>Демонстрационный контур. Все обращения проходят предгенерационную проверку.</footer>
+<script src="/static/app.js"></script>
+</body>
+</html>

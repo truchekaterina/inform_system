@@ -1,0 +1,121 @@
+"""Доставка очереди: успех, повтор, постоянная ошибка, аудит."""
+from __future__ import annotations
+
+from uuid import uuid4
+
+from src.common.delivery import DeliveryError, SentAck
+from src.filter.worker import Worker
+from tests.integration.test_chat_repository import DANGER_TEXT, account, add_document, service
+
+
+class FakeClient:
+    def __init__(self, errors: list[DeliveryError] | None = None) -> None:
+        self.calls = []
+        self.errors = list(errors or [])
+
+    def send_card(self, envelope):
+        self.calls.append(envelope)
+        if self.errors:
+            raise self.errors.pop(0)
+        return SentAck(accepted_attempt=envelope["attempt_no"],
+                       payload_hash=envelope["payload_hash"])
+
+
+def _refusal(filter_db, owner):
+    add_document(owner, body=DANGER_TEXT)
+    answer = service(filter_db).ask(account(filter_db), uuid4(), "Что делать при выдаче пропуска?")
+    assert answer.reason_code == "danger_phrase"
+
+
+def test_successful_delivery_marks_outbox(filter_db, owner, worker_conninfo):
+    from src.common.db import Database
+
+    _refusal(filter_db, owner)
+    db = Database(worker_conninfo, name="worker-test")
+    db.open()
+    client = FakeClient()
+    try:
+        assert Worker(db, client).run_once() == 1
+    finally:
+        db.close()
+    with filter_db.transaction(readonly=True) as conn:
+        state, attempts, delivered = conn.execute(
+            "SELECT state, attempt_count, delivered_at FROM outbox").fetchone()
+        outcomes = conn.execute("SELECT outcome FROM delivery_attempts").fetchall()
+        audits = conn.execute("SELECT count(*) FROM audit_events "
+                              "WHERE action = 'delivery.ack'").fetchone()[0]
+    assert state == "delivered"
+    assert attempts == 1
+    assert delivered is not None
+    assert [row[0] for row in outcomes] == ["ack_verified"]
+    assert audits == 1
+    assert client.calls[0]["attempt_no"] == 1
+
+
+def test_temporary_error_retries_then_fails(filter_db, owner, worker_conninfo):
+    from src.common.db import Database
+
+    _refusal(filter_db, owner)
+    db = Database(worker_conninfo, name="worker-test")
+    db.open()
+    client = FakeClient([DeliveryError("network", permanent=False),
+                         DeliveryError("network", permanent=False)])
+    worker = Worker(db, client)
+    try:
+        worker.run_once()
+        with filter_db.transaction(readonly=True) as conn:
+            state, attempts = conn.execute("SELECT state, cycle_attempts FROM outbox").fetchone()
+        assert state == "pending" and attempts == 1
+        owner.execute("UPDATE outbox SET next_attempt_at = NULL")
+        worker.run_once()
+    finally:
+        db.close()
+    with filter_db.transaction(readonly=True) as conn:
+        state, attempts, error = conn.execute(
+            "SELECT state, cycle_attempts, last_error FROM outbox").fetchone()
+        outcomes = [row[0] for row in conn.execute(
+            "SELECT outcome FROM delivery_attempts ORDER BY attempt_no").fetchall()]
+    assert state == "failed"
+    assert attempts == 2
+    assert error and "network" in error
+    assert outcomes == ["temporary_error", "temporary_error"]
+
+
+def test_permanent_error_fails_immediately(filter_db, owner, worker_conninfo):
+    from src.common.db import Database
+
+    _refusal(filter_db, owner)
+    db = Database(worker_conninfo, name="worker-test")
+    db.open()
+    client = FakeClient([DeliveryError("conflict", permanent=True, status=409,
+                                       outcome="permanent_error")])
+    try:
+        assert Worker(db, client).run_once() == 1
+    finally:
+        db.close()
+    with filter_db.transaction(readonly=True) as conn:
+        state, attempts, error = conn.execute(
+            "SELECT state, cycle_attempts, last_error FROM outbox").fetchone()
+        outcome = conn.execute("SELECT outcome FROM delivery_attempts").fetchone()[0]
+    assert state == "failed"
+    assert attempts == 1
+    assert "conflict" in error
+    assert outcome == "permanent_error"
+
+
+def test_envelope_contains_card_from_db(filter_db, owner, worker_conninfo):
+    from src.common.canonical import payload_hash
+    from src.common.db import Database
+
+    _refusal(filter_db, owner)
+    db = Database(worker_conninfo, name="worker-test")
+    db.open()
+    client = FakeClient()
+    try:
+        Worker(db, client).run_once()
+    finally:
+        db.close()
+    envelope = client.calls[0]
+    assert envelope["schema_version"] == 2
+    assert envelope["card"]["reason_code"] == "danger_phrase"
+    assert envelope["payload_hash"] == payload_hash(envelope["card"])

@@ -1,0 +1,78 @@
+"""Подготовка локальных тестовых БД PostgreSQL без Docker."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import secrets
+import sys
+
+import psycopg
+from psycopg import sql
+
+ROOT = Path(__file__).resolve().parents[1]
+ROLES = {"test_owner": "owner", "test_api": "api", "test_worker": "worker",
+         "test_operator": "operator", "test_registry": "registry"}
+DATABASES = ("filter_test", "registry_test")
+
+
+def _secret() -> str:
+    return secrets.token_urlsafe(18).replace("-", "A").replace("_", "A")
+
+
+def main() -> int:
+    password = os.environ.get("POSTGRES_SUPERUSER_PASSWORD")
+    if not password:
+        print("задайте POSTGRES_SUPERUSER_PASSWORD", file=sys.stderr)
+        return 2
+    host = os.environ.get("PGHOST", "127.0.0.1")
+    port = int(os.environ.get("PGPORT", "5432"))
+    secrets_map = {"owner": _secret(), "api": _secret(), "worker": _secret(),
+                   "operator": _secret(), "registry": _secret()}
+    with psycopg.connect(host=host, port=port, user="postgres", password=password,
+                         dbname="postgres", autocommit=True) as conn:
+        for database in DATABASES:
+            conn.execute(sql.SQL("DROP DATABASE IF EXISTS {}").format(sql.Identifier(database)))
+        for role in ROLES:
+            conn.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(role)))
+        for role, key in ROLES.items():
+            conn.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
+                sql.Identifier(role), sql.Literal(secrets_map[key])))
+        for database in DATABASES:
+            conn.execute(sql.SQL("CREATE DATABASE {} OWNER test_owner").format(
+                sql.Identifier(database)))
+    for database in DATABASES:
+        with psycopg.connect(host=host, port=port, user="test_owner",
+                             password=secrets_map["owner"], dbname=database,
+                             autocommit=True) as conn:
+            conn.execute("ALTER SCHEMA public OWNER TO test_owner")
+            conn.execute("REVOKE ALL ON SCHEMA public FROM PUBLIC")
+
+    sys.path.insert(0, str(ROOT))
+    from scripts.migrate import apply
+
+    base = f"host={host} port={port} user=test_owner"
+    apply(f"{base} dbname=filter_test password={secrets_map['owner']}",
+          ROOT / "sql" / "filter", "filter")
+    apply(f"{base} dbname=registry_test password={secrets_map['owner']}",
+          ROOT / "sql" / "registry", "registry")
+
+    lines = [
+        f"TEST_DATABASE_URL_FILTER=host={host} port={port} dbname=filter_test user=test_api",
+        f"TEST_DATABASE_PASSWORD_FILTER={secrets_map['api']}",
+        f"TEST_DATABASE_URL_WORKER=host={host} port={port} dbname=filter_test user=test_worker",
+        f"TEST_DATABASE_PASSWORD_WORKER={secrets_map['worker']}",
+        f"TEST_DATABASE_URL_OPERATOR=host={host} port={port} dbname=filter_test user=test_operator",
+        f"TEST_DATABASE_PASSWORD_OPERATOR={secrets_map['operator']}",
+        f"TEST_DATABASE_URL_REGISTRY=host={host} port={port} dbname=registry_test user=test_registry",
+        f"TEST_DATABASE_PASSWORD_REGISTRY={secrets_map['registry']}",
+        f"TEST_DATABASE_URL_MIGRATION_FILTER=host={host} port={port} dbname=filter_test user=test_owner",
+        f"TEST_DATABASE_URL_MIGRATION_REGISTRY=host={host} port={port} dbname=registry_test user=test_owner",
+        f"TEST_DATABASE_PASSWORD_OWNER={secrets_map['owner']}",
+    ]
+    (ROOT / ".env.test").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print("готово: .env.test")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

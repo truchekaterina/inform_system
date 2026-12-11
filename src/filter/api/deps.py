@@ -1,0 +1,63 @@
+"""Сборка зависимостей FastAPI и доступ к общему состоянию приложения."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from fastapi import Depends, Request
+
+from src.common.config import Settings
+from src.common.db import Database
+from src.common.errors import Forbidden
+from src.filter.repositories.accounts import AccountRepository, Session
+from src.filter.repositories.admin import AdminRepository
+from src.filter.repositories.journal import JournalRepository
+from src.filter.repositories.turns import ChatRepository
+from src.filter.services.auth import AuthService
+from src.filter.services.chat import ChatService
+
+
+STAFF_ROLES = frozenset({"auditor", "admin"})
+
+
+@dataclass(frozen=True)
+class Core:
+    settings: Settings
+    filter_db: Database
+    accounts: AccountRepository
+    auth: AuthService
+    chat: ChatService
+    journal: JournalRepository
+    admin: AdminRepository
+
+    def require_roles(self, session: Session, roles: frozenset[str]) -> None:
+        if session.account.role not in roles:
+            raise Forbidden("Недостаточно прав")
+
+
+def get_core(request: Request) -> Core:
+    return request.app.state.core
+
+
+def current_session(request: Request, core: Core = Depends(get_core)) -> Session:
+    from src.filter.api.security import require_session
+    return require_session(request, core.auth)
+
+
+def staff_session(session: Session = Depends(current_session),
+                  core: Core = Depends(get_core)) -> Session:
+    core.require_roles(session, STAFF_ROLES)
+    return session
+
+
+def admin_session(session: Session = Depends(staff_session),
+                  core: Core = Depends(get_core)) -> Session:
+    core.require_roles(session, frozenset({"admin"}))
+    return session
+
+
+def build_core(settings: Settings, filter_db: Database) -> Core:
+    accounts = AccountRepository(filter_db)
+    auth = AuthService(accounts)
+    chat = ChatService(ChatRepository(filter_db))
+    return Core(settings=settings, filter_db=filter_db, accounts=accounts, auth=auth,
+                chat=chat, journal=JournalRepository(filter_db), admin=AdminRepository(filter_db))
