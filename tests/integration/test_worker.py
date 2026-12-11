@@ -119,3 +119,76 @@ def test_envelope_contains_card_from_db(filter_db, owner, worker_conninfo):
     assert envelope["schema_version"] == 2
     assert envelope["card"]["reason_code"] == "danger_phrase"
     assert envelope["payload_hash"] == payload_hash(envelope["card"])
+
+
+def test_stale_lease_cannot_overwrite_state(filter_db, owner, worker_conninfo):
+    """Чужой lease (fencing): старый Worker не меняет состояние задачи."""
+    from src.common.db import Database
+
+    _refusal(filter_db, owner)
+    db = Database(worker_conninfo, name="worker-test")
+    db.open()
+    worker = Worker(db, FakeClient())
+    try:
+        jobs = worker.claim()
+        assert len(jobs) == 1
+        owner.execute("UPDATE outbox SET lease_token = %s", (uuid4(),))
+        assert worker.process(jobs[0]) is False
+    finally:
+        db.close()
+    with filter_db.transaction(readonly=True) as conn:
+        state, delivered = conn.execute("SELECT state, delivered_at FROM outbox").fetchone()
+        stale = conn.execute("SELECT count(*) FROM audit_events "
+                             "WHERE action = 'delivery.stale_lease'").fetchone()[0]
+    assert state == "sending"
+    assert delivered is None
+    assert stale == 1
+
+
+def test_expired_lease_is_recovered(filter_db, owner, worker_conninfo):
+    from src.common.db import Database
+
+    _refusal(filter_db, owner)
+    db = Database(worker_conninfo, name="worker-test")
+    db.open()
+    client = FakeClient()
+    worker = Worker(db, client)
+    try:
+        assert len(worker.claim()) == 1
+        owner.execute("UPDATE outbox SET lease_until = clock_timestamp() - interval '1 second'")
+        assert worker.recover_expired() == 1
+        with filter_db.transaction(readonly=True) as conn:
+            state, cycle_attempts = conn.execute(
+                "SELECT state, cycle_attempts FROM outbox").fetchone()
+            outcome = conn.execute("SELECT outcome FROM delivery_attempts").fetchone()[0]
+        assert state == "pending"
+        assert cycle_attempts == 0
+        assert outcome == "interrupted"
+        assert worker.run_once() == 1
+    finally:
+        db.close()
+    with filter_db.transaction(readonly=True) as conn:
+        state, attempt_no = conn.execute(
+            "SELECT o.state, d.attempt_no FROM outbox o "
+            "JOIN delivery_attempts d ON d.event_id = o.event_id "
+            "ORDER BY d.attempt_no DESC LIMIT 1").fetchone()
+    assert state == "delivered"
+    assert attempt_no == 2
+
+
+def test_crashed_job_is_claimable_again(filter_db, owner, worker_conninfo):
+    from src.common.db import Database
+
+    _refusal(filter_db, owner)
+    db = Database(worker_conninfo, name="worker-test")
+    db.open()
+    worker = Worker(db, FakeClient())
+    try:
+        assert len(worker.claim()) == 1
+        owner.execute("UPDATE outbox SET lease_until = clock_timestamp() - interval '1 second'")
+        assert len(worker.claim()) == 1  # вторая попытка цикла
+        owner.execute("UPDATE outbox SET lease_until = clock_timestamp() - interval '1 second'")
+        assert worker.recover_expired() == 1
+        assert len(worker.claim()) == 1  # после аварии задача снова доступна
+    finally:
+        db.close()

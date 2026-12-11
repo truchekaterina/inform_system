@@ -93,5 +93,6 @@ class Ack(BaseModel):
     schema_version: Literal[2]
     event_id: UUID
     accepted_at: datetime
+    attempt_no: int = Field(ge=1, le=MAX_ATTEMPTS)
     accepted_attempt: int = Field(ge=1, le=MAX_ATTEMPTS)
     payload_hash: str = Field(pattern=HASH_PATTERN)

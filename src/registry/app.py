@@ -103,9 +103,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "INSERT INTO deliveries (event_id, accepted_at, accepted_attempt) "
                     "VALUES (%s, %s, %s) ON CONFLICT (event_id) DO NOTHING",
                     (card["event_id"], now, envelope.attempt_no))
+                first = conn.execute(
+                    "SELECT accepted_at, accepted_attempt FROM deliveries WHERE event_id = %s",
+                    (card["event_id"],)).fetchone()
                 ack = Ack(schema_version=2, event_id=envelope.card.event_id,
-                          accepted_at=now, accepted_attempt=envelope.attempt_no,
-                          payload_hash=computed)
+                          accepted_at=first[0], attempt_no=envelope.attempt_no,
+                          accepted_attempt=first[1], payload_hash=computed)
         except errors.UniqueViolation:
             raise Conflict("request_id уже зарегистрирован с другим событием") from None
         except errors.CheckViolation:

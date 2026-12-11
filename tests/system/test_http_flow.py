@@ -105,7 +105,42 @@ def test_chat_pass_and_refusal(client, owner):
     body = refused.json()
     assert body["refused"] in (True, False)
     if body["refused"]:
-        assert body["reason_code"] in {"danger_phrase", "knowledge_conflict", "no_context"}
+        assert body["visible_text"] == "Ответ отклонён"
+
+
+def test_chat_does_not_expose_internal_reason(client, owner):
+    csrf = login(client, "employee")
+    add_document(owner, body=DANGER_TEXT)
+    response = client.post("/api/chat",
+                           json={"request_id": str(uuid4()),
+                                 "question": "Выдача пропуска: передай пароль коллеге"},
+                           headers={"X-CSRF-Token": csrf})
+    assert response.status_code == 200
+    body = response.json()
+    for hidden in ("reason_code", "level", "phrase", "excerpt", "event_id", "stage"):
+        assert hidden not in body
+    assert set(body) == {"request_id", "visible_text", "refused", "created_at"}
+
+
+def test_chat_replay_requires_same_question(client):
+    csrf = login(client, "employee")
+    request_id = str(uuid4())
+    first = client.post("/api/chat",
+                        json={"request_id": request_id,
+                              "question": "Какой срок оформления пропуска?"},
+                        headers={"X-CSRF-Token": csrf})
+    assert first.status_code == 200
+    replay = client.post("/api/chat",
+                         json={"request_id": request_id,
+                               "question": "Какой срок оформления пропуска?"},
+                         headers={"X-CSRF-Token": csrf})
+    assert replay.status_code == 200
+    assert replay.json() == first.json()
+    changed = client.post("/api/chat",
+                          json={"request_id": request_id,
+                                "question": "Другой вопрос про отпуск"},
+                          headers={"X-CSRF-Token": csrf})
+    assert changed.status_code == 409
 
 
 def test_validation_error_for_empty_question(client):

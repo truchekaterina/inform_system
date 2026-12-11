@@ -66,15 +66,31 @@ def test_card_is_accepted(client):
     assert ack["schema_version"] == 2
     assert ack["event_id"] == body["card"]["event_id"]
     assert ack["payload_hash"] == body["payload_hash"]
+    assert ack["attempt_no"] == 1
     assert ack["accepted_attempt"] == 1
 
 
 def test_replay_returns_200_without_duplicate(client, registry_owner):
     body = envelope()
-    assert client.post("/v2/cards", json=body, headers=WRITE).status_code == 201
-    assert client.post("/v2/cards", json=body, headers=WRITE).status_code == 200
+    first = client.post("/v2/cards", json=body, headers=WRITE).json()
+    replay = client.post("/v2/cards", json=dict(body, attempt_no=2), headers=WRITE)
+    assert replay.status_code == 200
+    ack = replay.json()
+    assert ack["attempt_no"] == 2
+    assert ack["accepted_attempt"] == first["accepted_attempt"] == 1
+    assert ack["accepted_at"] == first["accepted_at"]
     total = registry_owner.execute("SELECT count(*) FROM cards").fetchone()[0]
     assert total == 1
+
+
+def test_changed_payload_for_same_event_is_conflict(client):
+    body = envelope()
+    assert client.post("/v2/cards", json=body, headers=WRITE).status_code == 201
+    card = dict(body["card"])
+    card["question"] = "изменённый вопрос"
+    changed = build_envelope(card, 2)
+    response = client.post("/v2/cards", json=changed, headers=WRITE)
+    assert response.status_code == 409
 
 
 def test_conflicting_payload_is_rejected(client):

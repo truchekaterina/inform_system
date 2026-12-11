@@ -1,18 +1,89 @@
-# Вывод → Реестр
+# ИС «Вывод → Реестр»
 
-Разрабатываемая система проверяет извлечённые фрагменты до передачи модели, сохраняет отказы и отслеживает доставку в отдельную БД. Исходные требования находятся в ТЗ редакции 4.0 в корне проекта.
+Учебная информационная система предгенерационного контроля RAG-ответов: фильтр проверяет
+происхождение документов, согласованность с графом знаний и запрещённые фразы до вызова
+модели, а отклонённые события доставляются в отдельный реестр через транзакционный outbox.
 
-## Проверка доменной логики
+Требования — `ТЗ_Вывод_Реестр_v4_сверенное.md` (редакция 4.0). Принятые решения и
+ограничения — `docs/decisions.md`, состояние испытаний — `docs/traceability.md`.
 
-В среде Python 3.10 установить зависимости и запустить из корня:
+## Состав системы
 
-```console
-python -m pip install -r requirements.txt
-python -m unittest discover -s tests -v
+| Компонент | Точка входа | Назначение |
+|---|---|---|
+| Filter API | `python -m src.filter.api.app` | FastAPI: вход, чат, журнал, администрирование |
+| Worker | `python -m src.filter.worker` | Доставка событий из outbox в реестр (lease + fencing) |
+| Registry | `python -m src.registry.app` | Приём DTO v2, идемпотентность, выгрузка CSV |
+| CLI | `python -m src.filter.cli` | Операторские операции: retry, пользователи, политика |
+| UI | `ui/templates`, `ui/static` | Серверные шаблоны Jinja2, CSP, CSRF-токен |
+
+Слои фильтра: `api` → `services` → `domain`, доступ к PostgreSQL — только в `repositories`,
+внешняя модель — адаптер `src/filter/adapters/model.py` (имитация на синтетических данных).
+
+## Стек
+
+- Python ≥ 3.12, FastAPI/uvicorn, Jinja2, psycopg 3 + psycopg_pool, httpx, argon2, pydantic v2;
+- PostgreSQL 15+ на стенде, две БД (`filter_db`, `registry_db`), TLS и роли БД с минимальными правами;
+- Docker Compose для стенда, pytest для тестов.
+
+## Быстрый старт (Docker)
+
+```powershell
+Copy-Item .env.example .env   # заполнить пароли и пути секретов
+.\scripts\setup.ps1          # сертификаты, служебные ключи, проверка compose
+.\scripts\start.ps1          # postgres, registry, filter, worker + provision, migrate, bootstrap
 ```
 
-## Проверка схемы на чистом тестовом экземпляре
+Интерфейс — https://localhost:8443. Демонстрационные учётные записи создаёт
+`scripts/bootstrap.py`; пароли берутся из `BOOTSTRAP_<LOGIN>_PASSWORD`. Остановка —
+`.\scripts\stop.ps1`.
 
-Администратор запускает psql с ON_ERROR_STOP=1 и кодировкой клиента UTF8. Сначала выполнить sql/bootstrap.sql в базе postgres. Затем в filter_db выполнить файлы sql/filter в порядке номеров, в registry_db — sql/registry/001_core.sql. Bootstrap рассчитан на новый выделенный кластер. Для проверки транзакций выполнить tests/sql/refusal.sql и tests/sql/delivery.sql в пустой тестовой filter_db от учётной записи администратора. Оба сценария откатывают тестовые данные.
+## Проверка
 
-Состояние компонентов и границы проведённых испытаний указаны в [отчёте](docs/traceability.md). В этой версии отсутствует точка запуска пользовательского приложения.
+```powershell
+python -m pip install -r requirements.txt
+python -m pytest tests/unit -q
+.\scripts\setup_local_test.ps1        # создаёт .env.test и тестовые БД (нужен пароль суперпользователя)
+python -m pytest tests/unit tests/integration tests/system -q
+```
+
+Интеграционные и системные тесты требуют PostgreSQL и `.env.test`; без него они
+пропускаются с явным сообщением. `scripts/check.ps1` выполняет компиляцию, тесты и
+`docker compose config`.
+
+## Ключевые правила
+
+- Порядок проверок: контекст → происхождение → граф знаний → запрещённая фраза → выходной контроль.
+- L3/L4 считаются только по отказам `danger_phrase`/`topic_burst` пары «сотрудник + тема»
+  в окне `(t−T, t]`; технические причины серию не увеличивают.
+- Достижение порога N даёт `L4/topic_burst` со снимками до 1000 предыдущих событий и
+  `prior_truncated`; подсчёт при этом не усекается.
+- Сотруднику возвращается нейтральный ответ: `reason_code`, уровень, фраза и фрагмент
+  в пользовательском API не выдаются.
+- Сообщение, событие и задача очереди пишутся одной транзакцией; Worker меняет outbox
+  только при совпадении `lease_token`, просроченные lease восстанавливаются.
+- Повтор `request_id` возвращает сохранённый результат; тот же `request_id` с другим
+  вопросом отклоняется с 409.
+
+## Структура
+
+```text
+src/common/     конфигурация, БД, контракты DTO, доставка, криптография
+src/filter/     api, services, domain, repositories, adapters, worker, cli
+src/registry/   приём и выдача карточек
+sql/            миграции filter_db и registry_db
+scripts/        провижининг, миграции, bootstrap, сертификаты, проверки
+tests/          unit, integration, system
+ui/             шаблоны и статические ресурсы
+docs/           decisions.md, traceability.md
+```
+
+## Ограничения стенда
+
+- Модель и поиск — детерминированная имитация на синтетических документах; реальная LLM
+  не вызывается. Стенд принимает только синтетические данные.
+- Квоты частоты обращений хранятся в памяти процесса: при нескольких экземплярах API
+  нужен общий счётчик.
+- WORM-архив, репликация и fencing СУБД на стенде не развёрнуты; это указано в
+  `docs/traceability.md`.
+

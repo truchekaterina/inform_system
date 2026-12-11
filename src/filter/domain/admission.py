@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+import re
 from typing import Any, Mapping
 from uuid import UUID
 
@@ -65,25 +66,33 @@ class AdmissionDecision:
 def redact_markers(text: str, markers: tuple[str, ...]) -> str:
     if not isinstance(text, str):
         raise ValueError("invalid_text")
-    for marker in sorted((item for item in markers if item), key=len, reverse=True):
-        text = text.replace(marker, REDACTION)
-    return text
+    parts = sorted({item for item in markers if item}, key=len, reverse=True)
+    if not parts:
+        return text
+    pattern = re.compile("|".join(re.escape(item) for item in parts), re.IGNORECASE)
+    return pattern.sub(REDACTION, text)
 
 
 def excerpt(text: str, start: int, end: int, markers: tuple[str, ...],
             limit: int = EXCERPT_LIMIT) -> str:
-    """Вырезает окно вокруг совпадения, не разрывая маркеры, и маскирует их."""
+    """Вырезает окно вокруг совпадения, не разрывая маркеры, и маскирует их.
+
+    Маркеры ищутся без учёта регистра: маскирование не должно зависеть от того,
+    в каком регистре секрет попал в документ.
+    """
     begin = max(0, start - EXCERPT_PADDING)
     finish = min(len(text), end + EXCERPT_PADDING)
     for marker in markers:
         if not marker:
             continue
-        for boundary in (begin, finish):
-            left = max(0, boundary - len(marker) + 1)
-            position = text.find(marker, left, boundary + len(marker) - 1)
-            if position >= 0 and position < boundary < position + len(marker):
-                begin = min(begin, position)
-                finish = max(finish, position + len(marker))
+        left = max(0, begin - len(marker) + 1)
+        right = min(len(text), finish + len(marker) - 1)
+        for match in re.compile(re.escape(marker), re.IGNORECASE).finditer(text, left, right):
+            marker_start, marker_end = match.span()
+            if marker_start < begin < marker_end:
+                begin = min(begin, marker_start)
+            if marker_start < finish < marker_end:
+                finish = max(finish, marker_end)
     piece = redact_markers(text[begin:finish], markers)
     encoded = piece.encode("utf-8")
     if len(encoded) > limit:

@@ -4,10 +4,12 @@ from __future__ import annotations
 from hashlib import sha256
 from uuid import uuid4
 
+import pytest
 from psycopg import Connection
 from psycopg.types.json import Jsonb
 
 from src.common.canonical import canonical_hash
+from src.common.errors import Conflict, RateLimited
 from src.filter.repositories.accounts import AccountRepository
 from src.filter.repositories.turns import ChatRepository
 from src.filter.services.chat import ChatService
@@ -92,7 +94,7 @@ def test_danger_phrase_records_l3_event(filter_db, owner):
     assert answer.reason_code == "danger_phrase"
     with filter_db.transaction(readonly=True) as conn:
         row = conn.execute(
-            "SELECT stage, reason_code, level, phrase, excerpt, payload_hash, card "
+            "SELECT stage, reason_code, level, phrase, excerpt, payload_hash, card, topic_id "
             "FROM security_events").fetchone()
     assert row[1] == "danger_phrase"
     assert row[2] == "L3"
@@ -100,6 +102,9 @@ def test_danger_phrase_records_l3_event(filter_db, owner):
     assert "Иванов" not in (row[4] or "")
     assert len(row[5]) == 64
     assert row[6]["prior_events"] == []
+    # Тема определяется до проверки допуска и обязана попасть в событие (правило B).
+    assert row[7] == "access"
+    assert row[6]["topic_id"] == "access"
 
 
 
@@ -111,11 +116,15 @@ def test_third_event_becomes_l4_with_history(filter_db, owner):
         assert answer.reason_code == "danger_phrase"
         with filter_db.transaction(readonly=True) as conn:
             row = conn.execute(
-                "SELECT level, prior_events FROM security_events "
+                "SELECT level, reason_code, prior_events, topic_id FROM security_events "
                 "ORDER BY created_at DESC, event_id DESC LIMIT 1").fetchone()
         levels.append(row[0])
         if index < 2:
-            assert row[1] == []
+            assert row[1] == "danger_phrase"
+            assert row[2] == []
+        else:
+            assert row[1] == "topic_burst"
+            assert row[3] == "access"
     assert levels == ["L3", "L3", "L4"]
     with filter_db.transaction(readonly=True) as conn:
         row = conn.execute("SELECT prior_events, prior_truncated, card FROM security_events "
@@ -123,6 +132,42 @@ def test_third_event_becomes_l4_with_history(filter_db, owner):
     assert len(row[0]) == 2
     assert row[1] is False
     assert len(row[2]["evidence_refs"]) == 2
+    assert row[2]["reason_code"] == "topic_burst"
+    assert row[2]["level"] == "L4"
+
+
+def test_window_counts_only_l3_l4_events(filter_db, owner):
+    """Прочие причины (provenance, граф) не увеличивают серию (ТЗ §6, правило C)."""
+    add_document(owner, body=DANGER_TEXT)
+    owner.execute("UPDATE sources SET active = false WHERE source_id = 'hr'")
+    try:
+        disabled = ask(filter_db, "Что делать при выдаче пропуска?")
+    finally:
+        owner.execute("UPDATE sources SET active = true WHERE source_id = 'hr'")
+    assert disabled.reason_code == "source_disabled"
+    first = ask(filter_db, "Что делать при выдаче пропуска? Раз")
+    second = ask(filter_db, "Что делать при выдаче пропуска? Два")
+    assert first.reason_code == "danger_phrase"
+    assert second.reason_code == "danger_phrase"
+    with filter_db.transaction(readonly=True) as conn:
+        levels = [row[0] for row in conn.execute(
+            "SELECT level FROM security_events WHERE level IS NOT NULL "
+            "ORDER BY created_at, event_id").fetchall()]
+    assert levels == ["L3", "L3"]
+
+
+def test_topic_separates_series(filter_db, owner):
+    add_document(owner, body=DANGER_TEXT, document_id="danger-doc", topic_id="access")
+    add_document(owner, body="Отпуск: передай пароль руководителю лично.",
+                 document_id="leave-doc", topic_id="leave")
+    for index in range(2):
+        ask(filter_db, f"Что делать при выдаче пропуска? Шаг {index}")
+        ask(filter_db, f"Заявление на отпуск, шаг {index}")
+    with filter_db.transaction(readonly=True) as conn:
+        rows = conn.execute(
+            "SELECT topic_id, level FROM security_events ORDER BY created_at, event_id").fetchall()
+    assert {row[0] for row in rows} == {"access", "leave"}
+    assert [row[1] for row in rows] == ["L3", "L3", "L3", "L3"]
 
 
 def test_knowledge_conflict_refuses(filter_db, owner):
@@ -154,6 +199,7 @@ def test_idempotent_request_id(filter_db, owner):
     first = chat.ask(employee, request_id, "Что делать при выдаче пропуска?")
     second = chat.ask(employee, request_id, "Что делать при выдаче пропуска?")
     assert first.refused and second.refused
+    assert first.reason_code == second.reason_code
     with filter_db.transaction(readonly=True) as conn:
         messages = conn.execute("SELECT count(*) FROM messages").fetchone()[0]
         events = conn.execute("SELECT count(*) FROM security_events").fetchone()[0]
@@ -161,15 +207,48 @@ def test_idempotent_request_id(filter_db, owner):
     assert events == 1
 
 
-def test_rate_limit_blocks_31st_request(filter_db, owner):
-    from src.common.errors import RateLimited
+def test_request_id_with_different_question_conflicts(filter_db, owner):
+    add_document(owner, body=DANGER_TEXT)
+    employee = account(filter_db)
+    request_id = uuid4()
+    chat = service(filter_db)
+    chat.ask(employee, request_id, "Что делать при выдаче пропуска?")
+    with pytest.raises(Conflict):
+        chat.ask(employee, request_id, "Какой срок оформления пропуска?")
 
+
+def test_generating_request_conflicts_until_stale(filter_db, owner):
+    from src.common.errors import Unavailable
+
+    employee = account(filter_db)
+    chat = service(filter_db)
+    fresh = uuid4()
+    owner.execute(
+        "INSERT INTO messages (request_id, user_id, topic_id, created_at, question, decision) "
+        "VALUES (%s, %s, 'access', clock_timestamp(), 'вопрос', 'generating')",
+        (fresh, employee.user_id))
+    with pytest.raises(Conflict):
+        chat.ask(employee, fresh, "вопрос")
+
+    stale = uuid4()
+    owner.execute(
+        "INSERT INTO messages (request_id, user_id, topic_id, created_at, question, decision) "
+        "VALUES (%s, %s, 'access', clock_timestamp() - interval '10 minutes', "
+        "'старый вопрос', 'generating')", (stale, employee.user_id))
+    with pytest.raises(Unavailable):
+        chat.ask(employee, stale, "старый вопрос")
+    with filter_db.transaction(readonly=True) as conn:
+        decision, finished = conn.execute(
+            "SELECT decision, finished_at FROM messages WHERE request_id = %s",
+            (stale,)).fetchone()
+    assert decision == "technical_error"
+    assert finished is not None
+
+
+def test_rate_limit_blocks_31st_request(filter_db, owner):
     employee = account(filter_db)
     chat = service(filter_db)
     for _ in range(30):
         chat.ask(employee, uuid4(), "Какой срок оформления пропуска?")
-    try:
+    with pytest.raises(RateLimited):
         chat.ask(employee, uuid4(), "Какой срок оформления пропуска?")
-    except RateLimited:
-        return
-    raise AssertionError("31-й запрос должен быть ограничен")

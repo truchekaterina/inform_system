@@ -63,10 +63,10 @@ function setupChat() {
     try {
       const data = await postJson("/api/chat", { request_id: newRequestId(), question });
       if (data.refused) {
-        refusalText.textContent = data.text + " (причина: " + (data.reason_code || "не раскрывается") + ")";
+        refusalText.textContent = data.visible_text;
         refusalBox.hidden = false;
       } else {
-        answerText.textContent = data.text;
+        answerText.textContent = data.visible_text;
         answerBox.hidden = false;
       }
       status.textContent = "";

@@ -80,6 +80,18 @@ def test_redact_markers_longest_first():
     assert redact_markers("Иванов Иван", ("Иван", "Иванов")) == "[СКРЫТО] [СКРЫТО]"
 
 
+def test_redact_markers_is_case_insensitive():
+    assert redact_markers("иванов ИВАНОВ", ("Иванов",)) == "[СКРЫТО] [СКРЫТО]"
+
+
+def test_excerpt_masks_marker_in_any_case():
+    text = "опасно передай пароль иванову"
+    start = text.index("передай")
+    piece = excerpt(text, start, start + len("передай"), ("Иванов",))
+    assert "иванов" not in piece.lower()
+    assert "[СКРЫТО]" in piece
+
+
 def test_excerpt_extends_to_marker_and_limits_bytes():
     text = "Иванов " + "я" * 1000 + " пароль"
     piece = excerpt(text, len(text) - 7, len(text) - 1, ("Иванов",))

@@ -29,10 +29,11 @@ def client(handler) -> RegistryClient:
                           transport=httpx.MockTransport(handler))
 
 
-def ack_for(envelope: dict, attempt: int | None = None) -> dict:
+def ack_for(envelope: dict, accepted: int | None = None) -> dict:
     return {"schema_version": 2, "event_id": envelope["card"]["event_id"],
             "accepted_at": "2026-01-01T12:00:00Z",
-            "accepted_attempt": attempt if attempt is not None else envelope["attempt_no"],
+            "attempt_no": envelope["attempt_no"],
+            "accepted_attempt": accepted if accepted is not None else envelope["attempt_no"],
             "payload_hash": envelope["payload_hash"]}
 
 
@@ -54,8 +55,22 @@ def test_successful_delivery_verifies_ack():
 def test_replay_returns_200_and_is_accepted():
     envelope = make_envelope(2)
 
-    with client(lambda request: httpx.Response(200, json=ack_for(envelope))) as registry:
-        assert registry.send_card(envelope).accepted_attempt == 2
+    reply = ack_for(envelope, accepted=1)
+
+    with client(lambda request: httpx.Response(200, json=reply)) as registry:
+        ack = registry.send_card(envelope)
+    assert ack.accepted_attempt == 1
+    assert ack.payload_hash == envelope["payload_hash"]
+
+
+def test_ack_with_foreign_attempt_number_is_invalid():
+    envelope = make_envelope()
+    payload = ack_for(envelope)
+    payload["attempt_no"] = 2
+    with client(lambda request: httpx.Response(201, json=payload)) as registry:
+        with pytest.raises(DeliveryError) as info:
+            registry.send_card(envelope)
+    assert info.value.outcome == "invalid_ack"
 
 
 @pytest.mark.parametrize("status", [409, 400, 401, 403, 404, 422])

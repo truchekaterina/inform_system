@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Callable, Protocol
 from uuid import UUID
 
 from src.common.errors import Conflict, DomainDenial, Unavailable
 from src.common.logging import get_logger
 from src.filter.adapters.model import TemplateModel
-from src.filter.domain.admission import AdmissionDecision, admit
+from src.filter.domain.admission import AdmissionDecision, PolicySnapshot, admit
 from src.filter.domain.matcher import find_phrase
 from src.filter.repositories.accounts import Account
 from src.filter.repositories.snapshot import SnapshotError
@@ -19,6 +20,7 @@ from src.filter.services.ratelimit import RateWindow
 
 
 log = get_logger(__name__)
+STALE_GENERATING_SECONDS = 300
 
 
 @dataclass(frozen=True)
@@ -26,6 +28,7 @@ class Answer:
     text: str
     refused: bool = False
     reason_code: str | None = None
+    created_at: datetime | None = None
 
 
 class Model(Protocol):
@@ -39,7 +42,7 @@ class OutputBlocked(Exception):
 class ChatService:
     def __init__(self, repo: ChatRepository, model: Model | None = None,
                  limiter: RateWindow | None = None,
-                 clock: Callable[[], object] = utcnow) -> None:
+                 clock: Callable[[], datetime] = utcnow) -> None:
         self._repo = repo
         self._model = model or TemplateModel()
         self._limiter = limiter or RateWindow(clock=clock)
@@ -49,6 +52,8 @@ class ChatService:
         self._limiter.hit(str(account.user_id))
         existing = self._repo.existing(request_id, account.user_id)
         if existing is not None:
+            if existing.question.strip() != question.strip():
+                raise Conflict("Идентификатор запроса уже использован с другим вопросом")
             return self._replay(existing)
 
         try:
@@ -56,14 +61,15 @@ class ChatService:
         except SnapshotError as exc:
             log.error("snapshot_failed reason=%s", exc.reason)
             self._record(account, request_id, question, None,
-                         DomainDenial("technical_error", "system"), None)
+                         DomainDenial("technical_error", "system"), topic_id=None)
             raise Unavailable("Проверка контекста недоступна") from None
 
         try:
-            decision = admit(request_id, snapshot, self._clock())  # type: ignore[arg-type]
+            decision = admit(request_id, snapshot, self._clock())
         except DomainDenial as denial:
-            self._record(account, request_id, question, snapshot.policy, denial, None)
-            return Answer(DEFAULT_VISIBLE, True, denial.reason_code)
+            created_at = self._record(account, request_id, question, snapshot.policy, denial,
+                                      topic_id=snapshot.topic_id)
+            return Answer(DEFAULT_VISIBLE, True, denial.reason_code, created_at)
 
         self._repo.mark_generating(decision, account.user_id, question)
         try:
@@ -76,33 +82,41 @@ class ChatService:
                 raise OutputBlocked()
         except OutputBlocked:
             denial = DomainDenial("output_blocked", "output")
-            self._record(account, request_id, question, snapshot.policy, denial, decision)
-            return Answer(DEFAULT_VISIBLE, True, "output_blocked")
+            created_at = self._record(account, request_id, question, snapshot.policy, denial,
+                                      topic_id=decision.topic_id, decision=decision)
+            return Answer(DEFAULT_VISIBLE, True, "output_blocked", created_at)
         except Exception:  # noqa: BLE001 - наружу уходит только факт недоступности
             log.exception("generation_failed")
             denial = DomainDenial("technical_error", "system")
-            self._record(account, request_id, question, snapshot.policy, denial, decision)
+            self._record(account, request_id, question, snapshot.policy, denial,
+                         topic_id=decision.topic_id)
             raise Unavailable("Генерация недоступна") from None
 
-        self._repo.mark_answer(request_id, text)
-        return Answer(text)
+        created_at = self._repo.mark_answer(request_id, text)
+        return Answer(text, created_at=created_at or self._clock())
 
     def _replay(self, message: StoredMessage) -> Answer:
         if message.decision == "pass" and message.visible_text:
-            return Answer(message.visible_text)
+            return Answer(message.visible_text, created_at=message.created_at)
         if message.decision == "refused":
-            return Answer(message.visible_text or DEFAULT_VISIBLE, True, None)
+            return Answer(message.visible_text or DEFAULT_VISIBLE, True, None,
+                          message.created_at)
         if message.decision == "generating":
+            if self._repo.abandon_generating(message.request_id, message.user_id,
+                                             stale_seconds=STALE_GENERATING_SECONDS):
+                raise Unavailable("Предыдущая обработка прервана")
             raise Conflict("Запрос ещё обрабатывается")
         raise Unavailable("Предыдущая обработка завершилась ошибкой")
 
-    def _record(self, account: Account, request_id: UUID, question: str, policy,
-                denial: DomainDenial, decision: AdmissionDecision | None) -> None:
+    def _record(self, account: Account, request_id: UUID, question: str,
+                policy: PolicySnapshot | None, denial: DomainDenial, *,
+                topic_id: str | None,
+                decision: AdmissionDecision | None = None) -> datetime | None:
         record = RefusalRecord(
             request_id=request_id, user_id=account.user_id, question=question,
-            topic_id=decision.topic_id if decision else None, policy=policy,
+            topic_id=topic_id, policy=policy,
             reason_code=denial.reason_code, phrase=denial.phrase, excerpt=denial.excerpt,
             evidence=tuple(denial.evidence),
             context_hash=decision.context_hash if decision else None,
             snapshot_refs=decision.snapshot_refs_json if decision else None)
-        self._repo.record_refusal(record)
+        return self._repo.record_refusal(record)

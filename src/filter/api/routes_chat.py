@@ -1,6 +1,7 @@
 """Обращение к ассистенту: страница и API с предгенерационной проверкой."""
 from __future__ import annotations
 
+from datetime import datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
@@ -23,10 +24,12 @@ class ChatRequest(BaseModel):
 
 
 class ChatResponse(BaseModel):
+    """Ответ сотруднику: без event_id, уровня, причины, фразы и фрагмента (ТЗ §6.1)."""
+
     request_id: UUID
-    text: str
+    visible_text: str
     refused: bool
-    reason_code: str | None = None
+    created_at: datetime | None = None
 
 
 @router.get("/chat", response_class=HTMLResponse)
@@ -44,5 +47,5 @@ def chat(payload: ChatRequest, request: Request,
     require_origin(request, core.settings.app_origin)
     require_csrf(request, session, core.auth)
     answer = core.chat.ask(session.account, payload.request_id, payload.question)
-    return ChatResponse(request_id=payload.request_id, text=answer.text,
-                        refused=answer.refused, reason_code=answer.reason_code)
+    return ChatResponse(request_id=payload.request_id, visible_text=answer.text,
+                        refused=answer.refused, created_at=answer.created_at)

@@ -1,20 +1,43 @@
 # Состояние реализации и испытаний
 
-Среда локальной проверки — Windows, Python 3.10.6 и временный экземпляр PostgreSQL 15 с двумя чистыми базами. Проверенные сценарии приведены отдельно от статуса всей системы.
+Среда разработки: Windows, Python 3.12, локальный PostgreSQL 15 (две БД: `filter_db`,
+`registry_db`). Приёмочная платформа по ТЗ — Astra Linux SE и Postgres Pro Certified;
+на ней испытания не проводились.
 
-| Участок | Код | Проверка | Статус сценария |
+## Выполненные проверки
+
+| Участок | Код | Проверка | Статус |
 |---|---|---|---|
-| Unicode, выбор фразы и границы | src/filter/domain/matcher.py | tests/test_matcher.py | passed |
-| Т-32/33, проверка манифеста и синтетического графа | src/filter/domain/knowledge.py | tests/test_knowledge.py | passed |
-| Т-21, допуск и выходной контроль | src/filter/services/chat.py | tests/test_chat.py, подставные хранилище и модель | passed |
-| Т-16, MAC и свежесть | src/common/delivery.py | tests/test_delivery.py | passed |
-| Т-27, проверка кода TOTP и пароля | src/filter/services/identity.py | tests/test_identity.py | passed |
-| Т-27, атомарное потребление challenge | sql/filter/004_mfa.sql | миграция применена, конкуренция не испытана | implemented_unverified |
-| C/B, серия L3 → L4, снимки и очередь | sql/filter/002_refusal.sql | tests/sql/refusal.sql | passed |
-| Захват и завершение доставки, чужой lease | sql/filter/003_delivery.sql | tests/sql/delivery.sql | passed |
+| Unicode, выбор фразы, границы | `src/filter/domain/matcher.py` | `tests/unit/test_matcher.py` | passed |
+| Проверка манифеста, Т-32/33, граф знаний | `src/filter/domain/{manifest,knowledge}.py` | `tests/unit/test_{manifest,knowledge}.py` | passed |
+| Допуск, маскирование, окно excerpt | `src/filter/domain/admission.py` | `tests/unit/test_admission.py` | passed |
+| Уровни L3/L4 и справочники причин | `src/filter/domain/{levels,reasons}.py` | `tests/unit/test_rules.py` | passed |
+| Карточка DTO v2 и конверт | `src/filter/domain/card.py` | `tests/unit/test_card.py` | passed |
+| ACK, идемпотентность, классификация ошибок | `src/common/delivery.py` | `tests/unit/test_delivery.py` | passed |
+| Пароли, сессии, CSRF | `src/filter/services/auth.py` | `tests/unit/test_auth.py` | passed |
+| Конвейер чата: тема, серия L3→L4, идемпотентность | `src/filter/services/chat.py`, `repositories/turns.py` | `tests/integration/test_chat_repository.py` | подготовлено, нужен `.env.test` |
+| Worker: доставка, fencing, восстановление lease | `src/filter/worker.py` | `tests/integration/test_worker.py` | подготовлено, нужен `.env.test` |
+| HTTP: вход, CSRF, заголовки, отсутствие утечки причины | `src/filter/api/*` | `tests/system/test_http_flow.py` | подготовлено, нужен `.env.test` |
+| Реестр: приём DTO v2, replay, конфликт, CSV | `src/registry/app.py` | `tests/system/test_registry.py` | подготовлено, нужен `.env.test` |
 
-Команда python -m unittest discover -s tests выполнила 19 тестов. Обе SQL-проверки выполнены через psql с ON_ERROR_STOP=1. Отдельный кластер остановлен.
+`python -m pytest tests/unit -q` — 122 теста пройдено. Интеграционные и системные тесты
+в текущей среде не выполнялись: отсутствует `.env.test` с параметрами тестовых БД.
+Порядок запуска: `scripts/setup_local_test.ps1`, затем
+`python -m pytest tests/integration tests/system -q`. Без `.env.test` наборы помечаются
+как пропущенные, а не как успешные.
+
+## Что проверено только статически
+
+- Docker Compose (`docker compose config`), провижининг `deploy/init/provision.sql`,
+  миграции `sql/filter/0001–0006`, `sql/registry/0001`;
+- TLS-конфигурация Filter/Registry, mTLS и проверка сертификатов на реальном контуре;
+- права ролей БД (`filter_api`, `filter_worker`, `filter_operator`, `registry_service`).
 
 ## Незавершённые работы
 
-Открыты интеграция FastAPI и Psycopg 3, аутентификация и восстановление MFA, серверная авторизация маршрутов, согласование политик и источников, версионированное хранилище графа, интеграция чата, HTTP-доставка с идемпотентным приёмом, UI, распределённые квоты, цепочка аудита и мониторинг. До их реализации система не готова к эксплуатации. Предстоят проверка зависимостей поставки, испытания mTLS, репликации, изоляции, независимого архива и восстановления на целевой платформе. Полная матрица Т-1–Т-33, Т-Д1 остаётся открытой.
+Репликация PostgreSQL, fencing СУБД, PITR, независимый WORM-архив и мониторинг на стенде
+не развёрнуты. Квоты частоты обращений хранятся в памяти процесса. Реальная LLM не
+подключена: используется детерминированная имитация на синтетических данных.
+Полная матрица Т-1–Т-33 и Т-Д1 остаётся открытой; часть требований закрыта кодом и
+модульными тестами, но не испытаниями на целевой платформе.
+

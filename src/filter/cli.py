@@ -111,8 +111,10 @@ def cmd_outbox(args: argparse.Namespace) -> int:
         if args.action == "list":
             with db.transaction(readonly=True) as conn:
                 rows = conn.execute(
-                    "SELECT event_id, state, attempt_count, cycle_attempts, last_error "
-                    "FROM outbox ORDER BY created_at DESC LIMIT %s", (args.limit,)).fetchall()
+                    "SELECT o.event_id, o.state, o.attempt_count, o.cycle_attempts, o.last_error "
+                    "FROM outbox o JOIN security_events e ON e.event_id = o.event_id "
+                    "ORDER BY e.created_at DESC, e.event_id DESC LIMIT %s",
+                    (args.limit,)).fetchall()
             for row in rows:
                 print(f"{row[0]}\t{row[1]}\t{row[2]}\t{row[3]}\t{row[4] or ''}")
             return 0
@@ -120,9 +122,10 @@ def cmd_outbox(args: argparse.Namespace) -> int:
             cur = conn.execute(
                 "UPDATE outbox SET state = 'pending', cycle_no = cycle_no + 1, "
                 "cycle_attempts = 0, next_attempt_at = NULL, lease_until = NULL, "
-                "lease_token = NULL WHERE event_id = %s", (UUID(args.event_id),))
+                "lease_token = NULL, last_error = NULL "
+                "WHERE event_id = %s AND state = 'failed'", (UUID(args.event_id),))
         if cur.rowcount == 0:
-            print("событие не найдено", file=sys.stderr)
+            print("событие не найдено или не в состоянии failed", file=sys.stderr)
             return 1
         return 0
     finally:

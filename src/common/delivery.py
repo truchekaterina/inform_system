@@ -76,7 +76,7 @@ class RegistryClient:
         if ack.payload_hash != envelope["payload_hash"]:
             raise DeliveryError("ack с чужим payload_hash", permanent=True,
                                 status=response.status_code, outcome="invalid_ack")
-        if ack.accepted_attempt != envelope["attempt_no"]:
+        if ack.attempt_no != envelope["attempt_no"]:
             raise DeliveryError("ack с чужим attempt_no", permanent=True,
                                 status=response.status_code, outcome="invalid_ack")
         return SentAck(accepted_attempt=ack.accepted_attempt, payload_hash=ack.payload_hash)

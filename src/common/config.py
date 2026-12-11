@@ -57,6 +57,20 @@ class Settings:
     tls_key_file: str | None
     ca_file: str | None
     worker_poll_seconds: float
+    worker_lease_seconds: float = 30.0
+    worker_retry_delay_seconds: float = 5.0
+    worker_max_cycle_attempts: int = 2
+    worker_max_total_attempts: int = 6
+
+    def __post_init__(self) -> None:
+        if not 0 < self.worker_lease_seconds <= 3600:
+            raise ConfigError("WORKER_LEASE_SECONDS вне диапазона 1..3600")
+        if not 0 <= self.worker_retry_delay_seconds <= 3600:
+            raise ConfigError("WORKER_RETRY_DELAY_SECONDS вне диапазона 0..3600")
+        if not 1 <= self.worker_max_cycle_attempts <= 2:
+            raise ConfigError("WORKER_MAX_CYCLE_ATTEMPTS вне диапазона 1..2")
+        if self.worker_max_total_attempts < self.worker_max_cycle_attempts:
+            raise ConfigError("WORKER_MAX_TOTAL_ATTEMPTS меньше попыток цикла")
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -77,6 +91,10 @@ class Settings:
             tls_key_file=_optional("TLS_KEY_FILE"),
             ca_file=_optional("CA_FILE"),
             worker_poll_seconds=float(os.environ.get("WORKER_POLL_SECONDS", "1")),
+            worker_lease_seconds=float(os.environ.get("WORKER_LEASE_SECONDS", "30")),
+            worker_retry_delay_seconds=float(os.environ.get("WORKER_RETRY_DELAY_SECONDS", "5")),
+            worker_max_cycle_attempts=int(os.environ.get("WORKER_MAX_CYCLE_ATTEMPTS", "2")),
+            worker_max_total_attempts=int(os.environ.get("WORKER_MAX_TOTAL_ATTEMPTS", "6")),
         )
 
     def require_filter_db(self) -> str:

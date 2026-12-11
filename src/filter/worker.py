@@ -18,6 +18,7 @@ from src.common.logging import configure, get_logger
 
 LEASE_SECONDS = 30
 MAX_CYCLE_ATTEMPTS = 2
+MAX_TOTAL_ATTEMPTS = 6
 RETRY_DELAY_SECONDS = 5
 
 log = get_logger(__name__)
@@ -28,12 +29,22 @@ class Job:
     event_id: UUID
     cycle_no: int
     cycle_attempts: int
+    attempt_count: int
+    lease_token: UUID
 
 
 class Worker:
-    def __init__(self, db: Database, client: RegistryClient) -> None:
+    def __init__(self, db: Database, client: RegistryClient, *,
+                 lease_seconds: float = LEASE_SECONDS,
+                 retry_delay_seconds: float = RETRY_DELAY_SECONDS,
+                 max_cycle_attempts: int = MAX_CYCLE_ATTEMPTS,
+                 max_total_attempts: int = MAX_TOTAL_ATTEMPTS) -> None:
         self._db = db
         self._client = client
+        self._lease_seconds = lease_seconds
+        self._retry_delay = retry_delay_seconds
+        self._max_cycle = max_cycle_attempts
+        self._max_total = max_total_attempts
 
     def claim(self, limit: int = 10) -> list[Job]:
         token = uuid4()
@@ -53,11 +64,14 @@ class Worker:
                     "  lease_until = clock_timestamp() + make_interval(secs => %s), "
                     "  lease_token = %s "
                     "FROM due WHERE o.event_id = due.event_id "
-                    "RETURNING o.event_id, o.cycle_no, o.cycle_attempts",
-                    (MAX_CYCLE_ATTEMPTS, limit, LEASE_SECONDS, token))
+                    "  RETURNING o.event_id, o.cycle_no, o.cycle_attempts, o.attempt_count, "
+                    "  o.lease_token",
+                    (self._max_cycle, limit, self._lease_seconds, token))
                 rows = cur.fetchall()
         return [Job(event_id=row["event_id"], cycle_no=row["cycle_no"],
-                    cycle_attempts=row["cycle_attempts"]) for row in rows]
+                    cycle_attempts=row["cycle_attempts"],
+                    attempt_count=row["attempt_count"],
+                    lease_token=row["lease_token"]) for row in rows]
 
     def process(self, job: Job) -> bool:
         card = self._load_card(job.event_id)
@@ -81,17 +95,47 @@ class Worker:
             log.exception("delivery_crashed event_id=%s", job.event_id)
             return False
         self._finish_attempt(call_id, outcome="ack_verified", status=200)
-        self._delivered(job, ack.payload_hash)
+        delivered = self._delivered(job, ack.payload_hash)
         log.info("delivery_ok event_id=%s attempt=%s", job.event_id, job.cycle_attempts)
-        return True
+        return delivered
 
     def run_once(self, limit: int = 10) -> int:
+        self.recover_expired()
         jobs = self.claim(limit)
-        done = 0
         for job in jobs:
-            if self.process(job):
-                done += 1
+            self.process(job)
         return len(jobs)
+
+    def recover_expired(self) -> int:
+        """Восстановление задач с истёкшим lease: calls interrupted, pending/failed."""
+        with self._db.transaction() as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    "WITH expired AS ("
+                    "  SELECT event_id FROM outbox "
+                    "  WHERE state = 'sending' AND lease_until < clock_timestamp() "
+                    "  FOR UPDATE SKIP LOCKED) "
+                    "UPDATE outbox o SET "
+                    "  state = CASE WHEN o.attempt_count < %s THEN 'pending' ELSE 'failed' END, "
+                    "  cycle_attempts = 0, lease_until = NULL, lease_token = NULL, "
+                    "  next_attempt_at = CASE WHEN o.attempt_count < %s "
+                    "    THEN clock_timestamp() ELSE NULL END, "
+                    "  last_error = COALESCE(o.last_error, 'lease expired') "
+                    "FROM expired WHERE o.event_id = expired.event_id "
+                    "RETURNING o.event_id, o.state", (self._max_total, self._max_total))
+                rows = cur.fetchall()
+                ids = [row["event_id"] for row in rows]
+                if ids:
+                    cur.execute(
+                        "UPDATE delivery_attempts SET finished_at = clock_timestamp(), "
+                        "outcome = 'interrupted' "
+                        "WHERE event_id = ANY(%s) AND outcome = 'started'", (ids,))
+            for row in rows:
+                self._audit(conn, "delivery.lease_expired", row["event_id"],
+                            {"state": row["state"]})
+        if rows:
+            log.warning("leases_recovered count=%s", len(rows))
+        return len(rows)
 
     def _load_card(self, event_id: UUID) -> dict[str, Any] | None:
         with self._db.transaction(readonly=True) as conn:
@@ -105,7 +149,7 @@ class Worker:
             conn.execute(
                 "INSERT INTO delivery_attempts (call_id, event_id, attempt_no, cycle_no, "
                 "started_at, outcome) VALUES (%s, %s, %s, %s, clock_timestamp(), 'started')",
-                (call_id, job.event_id, job.cycle_attempts, job.cycle_no))
+                (call_id, job.event_id, job.attempt_count, job.cycle_no))
 
     def _finish_attempt(self, call_id: UUID, *, outcome: str, status: int | None) -> None:
         with self._db.transaction() as conn:
@@ -113,27 +157,45 @@ class Worker:
                 "UPDATE delivery_attempts SET finished_at = clock_timestamp(), http_status = %s, "
                 "outcome = %s WHERE call_id = %s", (status, outcome, call_id))
 
-    def _delivered(self, job: Job, payload_hash: str) -> None:
+    def _delivered(self, job: Job, payload_hash: str) -> bool:
         with self._db.transaction() as conn:
-            conn.execute(
+            row = conn.execute(
                 "UPDATE outbox SET state = 'delivered', delivered_at = clock_timestamp(), "
                 "lease_until = NULL, lease_token = NULL, last_error = NULL, next_attempt_at = NULL "
-                "WHERE event_id = %s", (job.event_id,))
+                "WHERE event_id = %s AND lease_token = %s RETURNING event_id",
+                (job.event_id, job.lease_token)).fetchone()
+            if row is None:
+                # Fencing: lease уже перехвачен другим Worker, состояние не меняем.
+                self._audit(conn, "delivery.stale_lease", job.event_id,
+                            {"attempt": job.cycle_attempts, "stage": "ack"})
+                log.warning("stale_lease event_id=%s", job.event_id)
+                return False
             self._audit(conn, "delivery.ack", job.event_id,
                         {"payload_hash": payload_hash, "attempt": job.cycle_attempts})
+        return True
 
     def _fail(self, job: Job, message: str, *, permanent: bool) -> None:
+        exhausted = (permanent or job.cycle_attempts >= self._max_cycle
+                     or job.attempt_count >= self._max_total)
         with self._db.transaction() as conn:
-            if permanent or job.cycle_attempts >= MAX_CYCLE_ATTEMPTS:
-                conn.execute(
+            if exhausted:
+                row = conn.execute(
                     "UPDATE outbox SET state = 'failed', last_error = %s, lease_until = NULL, "
-                    "lease_token = NULL WHERE event_id = %s", (message[:500], job.event_id))
+                    "lease_token = NULL WHERE event_id = %s AND lease_token = %s "
+                    "RETURNING event_id", (message[:500], job.event_id,
+                                           job.lease_token)).fetchone()
             else:
-                conn.execute(
+                row = conn.execute(
                     "UPDATE outbox SET state = 'pending', last_error = %s, lease_until = NULL, "
                     "lease_token = NULL, next_attempt_at = clock_timestamp() "
-                    "+ make_interval(secs => %s) WHERE event_id = %s",
-                    (message[:500], RETRY_DELAY_SECONDS, job.event_id))
+                    "+ make_interval(secs => %s) WHERE event_id = %s AND lease_token = %s "
+                    "RETURNING event_id", (message[:500], self._retry_delay, job.event_id,
+                                           job.lease_token)).fetchone()
+            if row is None:
+                self._audit(conn, "delivery.stale_lease", job.event_id,
+                            {"attempt": job.cycle_attempts, "stage": "fail"})
+                log.warning("stale_lease event_id=%s", job.event_id)
+                return
             self._audit(conn, "delivery.fail", job.event_id,
                         {"error": message[:500], "attempt": job.cycle_attempts})
 
@@ -153,7 +215,11 @@ def run_forever(settings: Settings) -> None:
     db = Database(settings.require_worker_db(), name="worker")
     db.open()
     client = RegistryClient(settings.registry_url, key, ca_file=settings.ca_file)
-    worker = Worker(db, client)
+    worker = Worker(db, client, lease_seconds=settings.worker_lease_seconds,
+                    retry_delay_seconds=settings.worker_retry_delay_seconds,
+                    max_cycle_attempts=settings.worker_max_cycle_attempts,
+                    max_total_attempts=settings.worker_max_total_attempts)
+    worker.recover_expired()
     stopping = {"flag": False}
 
     def stop(signum, frame):  # noqa: ARG001 - обработчик сигнала
