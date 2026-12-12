@@ -5,24 +5,8 @@
 """
 from __future__ import annotations
 
-from src.common.contracts import REASON_CODES, STAGES
+from src.common.contracts import LEVEL_REASONS, REASON_CODES, REASON_STAGES, STAGES
 from src.filter.domain.limits import MAX_SERIES_N, MAX_SERIES_T, MIN_SERIES_N, MIN_SERIES_T
-
-REASON_STAGES: dict[str, str] = {
-    "no_context": "search",
-    "source_unknown": "provenance",
-    "source_disabled": "provenance",
-    "source_invalid_version": "provenance",
-    "source_integrity_error": "provenance",
-    "knowledge_conflict": "knowledge",
-    "knowledge_unverifiable": "knowledge",
-    "danger_phrase": "phrase",
-    "topic_burst": "phrase",
-    "output_blocked": "output",
-    "technical_error": "system",
-}
-
-LEVEL_REASONS: dict[str, str] = {"danger_phrase": "L3", "topic_burst": "L4"}
 
 # Транспортный контракт (`src/common/contracts.py`) и предметный справочник обязаны
 # совпадать: расхождение — ошибка конфигурации, а не повод менять поведение молча.

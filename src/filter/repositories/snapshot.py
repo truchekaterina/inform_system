@@ -9,17 +9,17 @@ from uuid import UUID
 from psycopg import Connection
 from psycopg.rows import dict_row
 
-from src.common.canonical import parse_utc, sha256_hex
+from src.common.canonical import canonical_hash, parse_utc, sha256_hex
 from src.common.errors import ValidationFailed
 from src.filter.domain.admission import TurnSnapshot
-from src.filter.domain.knowledge import Claim, Fact
+from src.filter.domain.knowledge import Claim, Fact, VerificationError, validate_trusted_fact
 from src.filter.domain.limits import TOP_K
 from src.filter.domain.manifest import Chunk, ChunkKey, ManifestEntry, SourceManifest
 from src.filter.domain.policy import PolicySnapshot
 from src.filter.domain.topics import Topic, detect_topic
 
 HASH_PATTERN = re.compile(r"^[0-9a-f]{64}$")
-VERSION_STATES = ("active", "draft", "archived")
+VERSION_STATES = ("draft", "active", "superseded", "revoked")
 
 
 class SnapshotError(Exception):
@@ -91,6 +91,8 @@ def _entry(item: Any) -> ManifestEntry:
         )
     except (KeyError, TypeError, ValueError):
         raise SnapshotError("manifest_invalid") from None
+    if entry.state == "archived":
+        raise SnapshotError("archived_requires_operator_review")
     if entry.state not in VERSION_STATES:
         raise SnapshotError("manifest_invalid")
     if not HASH_PATTERN.match(entry.content_sha256):
@@ -120,6 +122,8 @@ def parse_manifest(source_id: str, payload: Any, manifest_version: UUID,
     """Разбирает manifest и отклоняет противоречивые записи доверенных данных."""
     if not isinstance(payload, dict) or not isinstance(payload.get("documents"), list):
         raise SnapshotError("manifest_invalid")
+    if canonical_hash(payload) != manifest_hash:
+        raise SnapshotError("manifest_hash_mismatch")
     entries: dict[tuple[str, str], ManifestEntry] = {}
     for item in payload["documents"]:
         entry = _entry(item)
@@ -194,6 +198,34 @@ def search_chunks(conn: Connection, topic_id: str, question: str,
                                     version=row["version_id"]),
                        text=row["body"], digest=row["claimed_hash"],
                        claims=_claims(row["claims"])) for row in rows)
+
+
+def trusted_data_ready(conn: Connection, now: datetime) -> bool:
+    policy = load_policy(conn)
+    version = load_graph_version(conn)
+    if not version:
+        return False
+    facts = load_facts(conn, version, now)
+    if not facts:
+        return False
+    for fact in facts:
+        spec = policy.predicates.get(fact.predicate)
+        if spec is None:
+            return False
+        try:
+            validate_trusted_fact(fact, spec)
+        except VerificationError:
+            return False
+    rows = conn.execute(
+        "SELECT d.source_id, d.document_id, d.version_id FROM documents d "
+        "JOIN sources s USING (source_id) JOIN topics t USING (topic_id) "
+        "WHERE s.active AND t.active").fetchall()
+    manifests = load_manifests(conn, tuple({row[0] for row in rows}))
+    for source, document, revision in rows:
+        entry = manifests[source].entry(document, revision)
+        if entry and entry.is_current(now):
+            return True
+    return False
 
 
 def load_snapshot(conn: Connection, question: str, now: datetime) -> TurnSnapshot:

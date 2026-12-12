@@ -82,6 +82,9 @@ class ChatService:
         try:
             decision = admit(request_id, snapshot)
         except DomainDenial as denial:
+            if denial.reason_code == "technical_error":
+                self._technical(account, request_id, safe_question, policy,
+                                topic_id=snapshot.topic_id, message="Проверка контекста недоступна")
             created_at = self._record(account, request_id, safe_question, policy, denial,
                                       topic_id=snapshot.topic_id)
             return Answer(DEFAULT_VISIBLE, created_at)

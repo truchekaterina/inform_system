@@ -179,7 +179,7 @@ def test_expired_lease_is_recovered(filter_db, owner, worker_conninfo):
             outcome = conn.execute(
                 "SELECT outcome FROM delivery_attempts WHERE attempt_no = 99").fetchone()[0]
         assert state == "pending"
-        assert cycle_attempts == 0
+        assert cycle_attempts == 1
         assert outcome == "interrupted"
         assert worker.run_once() == 1
     finally:
@@ -206,7 +206,7 @@ def test_crashed_job_is_claimable_again(filter_db, owner, worker_conninfo):
         assert worker.claim_next() is not None  # вторая попытка цикла
         owner.execute("UPDATE outbox SET lease_until = clock_timestamp() - interval '1 second'")
         assert worker.recover_expired() == 1
-        assert worker.claim_next() is not None  # после аварии задача снова доступна
+        assert worker.claim_next() is None  # обе попытки цикла исчерпаны
     finally:
         db.close()
 
@@ -258,3 +258,31 @@ def test_late_completion_cannot_rewrite_interrupted_attempt(filter_db, owner, wo
     assert outcome == "interrupted"
     assert finished_at == interrupted_at
 
+
+
+def test_retry_keeps_attempt_numbers(filter_db, owner, worker_conninfo, operator_conninfo, monkeypatch):
+    from argparse import Namespace
+
+    from src.common.db import Database
+    from src.filter import cli
+
+    _refusal(filter_db, owner)
+    db = Database(worker_conninfo, name="worker-test")
+    client = FakeClient([DeliveryError("network", permanent=False)] * 3)
+    worker = Worker(db, client, retry_delay_seconds=0)
+    db.open()
+    try:
+        worker.run_once()
+        worker.run_once()
+        operator = Database(operator_conninfo, name="operator-test")
+        operator.open()
+        monkeypatch.setattr(cli, "_db", lambda: operator)
+        event_id = owner.execute("SELECT event_id FROM outbox").fetchone()[0]
+        assert cli.cmd_outbox(Namespace(action="retry", event_id=str(event_id))) == 0
+        assert owner.execute("SELECT 1 FROM audit_events WHERE action='delivery.retry'").fetchone()
+        worker.run_once()
+        worker.run_once()
+    finally:
+        db.close()
+    assert [call["attempt_no"] for call in client.calls] == [1, 2, 3, 4]
+    assert len({call["payload_hash"] for call in client.calls}) == 1

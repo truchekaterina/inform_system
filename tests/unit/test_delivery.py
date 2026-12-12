@@ -1,6 +1,7 @@
 """Клиент доставки: ack, идемпотентность, классификация ошибок."""
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -150,3 +151,21 @@ def test_envelope_for_recomputes_hash():
 def test_client_requires_key():
     with pytest.raises(ValueError):
         RegistryClient("https://registry:8092", b"")
+
+
+def test_total_deadline_cancels_transport():
+    cancelled = []
+
+    async def delayed(request):
+        try:
+            await asyncio.sleep(1)
+        except asyncio.CancelledError:
+            cancelled.append(True)
+            raise
+        return httpx.Response(200)
+
+    with RegistryClient("https://registry", KEY, timeout=0.02,
+                        transport=httpx.MockTransport(delayed)) as registry:
+        with pytest.raises(DeliveryError, match="TimeoutError") as error:
+            registry.send_card(make_envelope())
+    assert cancelled and not error.value.permanent

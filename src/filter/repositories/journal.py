@@ -1,4 +1,4 @@
-"""Журнал обращений и событий ИБ для сотрудника и проверяющего."""
+"""История чата сотрудника и журнал событий ИБ для проверяющих."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -37,36 +37,49 @@ class EventItem:
     delivery_state: str | None
 
 
+@dataclass(frozen=True)
+class EventFilters:
+    user_id: UUID | None = None
+    topic_id: str | None = None
+    phrase: str | None = None
+    reason_code: str | None = None
+    level: str | None = None
+    state: str | None = None
+    date_from: datetime | None = None
+    date_to: datetime | None = None
+    before: datetime | None = None
+
+
+def _event_query(filters: EventFilters) -> tuple[str, list[Any]]:
+    sql = " FROM security_events e LEFT JOIN outbox o ON o.event_id = e.event_id"
+    clauses = []
+    params = []
+    for condition, value in (
+        ("e.user_id = %s", filters.user_id), ("e.topic_id = %s", filters.topic_id),
+        ("e.phrase = %s", filters.phrase), ("e.reason_code = %s", filters.reason_code),
+        ("e.level = %s", filters.level), ("o.state = %s", filters.state),
+        ("e.created_at >= %s", filters.date_from), ("e.created_at <= %s", filters.date_to),
+        ("e.created_at < %s", filters.before),
+    ):
+        if value is not None:
+            clauses.append(condition)
+            params.append(value)
+    if clauses:
+        sql += " WHERE " + " AND ".join(clauses)
+    return sql, params
+
+
 class JournalRepository:
     def __init__(self, db: Database) -> None:
         self._db = db
 
-    def messages(self, user_id: UUID, *, limit: int = 50, before: datetime | None = None,
-                 all_users: bool = False) -> list[JournalItem]:
-        limit = max(1, min(limit, MAX_PAGE))
-        clauses = []
-        params: list[Any] = []
-        if not all_users:
-            clauses.append("user_id = %s")
-            params.append(user_id)
-        if before is not None:
-            clauses.append("created_at < %s")
-            params.append(before)
-        where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
-        params.append(limit)
+    def messages(self, limit: int) -> list[JournalItem]:
         with self._db.transaction(readonly=True) as conn:
             with conn.cursor(row_factory=dict_row) as cur:
-                # Условия WHERE — фиксированные строки модуля, значения передаются параметрами.
                 cur.execute(
                     "SELECT request_id, created_at, topic_id, decision, question, visible_text "
-                    f"FROM messages {where} "  # nosec B608
-                    "ORDER BY created_at DESC, request_id DESC LIMIT %s",
-                    tuple(params))
-                rows = cur.fetchall()
-        return [JournalItem(request_id=row["request_id"], created_at=row["created_at"],
-                            topic_id=row["topic_id"], decision=row["decision"],
-                            question=row["question"], visible_text=row["visible_text"])
-                for row in rows]
+                    "FROM messages ORDER BY created_at DESC, request_id DESC LIMIT %s", (limit,))
+                return [JournalItem(**row) for row in cur.fetchall()]
 
     def own_messages(self, user_id: UUID, *, limit: int = 50,
                      offset: int = 0) -> tuple[list[JournalItem], int]:
@@ -105,33 +118,41 @@ class JournalRepository:
                            question=row["question"], visible_text=row["visible_text"])
 
 
-    def events(self, *, limit: int = 50, before: datetime | None = None,
-               user_id: UUID | None = None, reason_code: str | None = None) -> list[EventItem]:
-        limit = max(1, min(limit, MAX_PAGE))
-        clauses = []
-        params: list[Any] = []
-        if user_id is not None:
-            clauses.append("e.user_id = %s")
-            params.append(user_id)
-        if reason_code is not None:
-            clauses.append("e.reason_code = %s")
-            params.append(reason_code)
-        if before is not None:
-            clauses.append("e.created_at < %s")
-            params.append(before)
-        where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
-        params.append(limit)
-        with self._db.transaction(readonly=True) as conn:
+    def events(self, filters: EventFilters, limit: int, offset: int) -> tuple[list[EventItem], int]:
+        query, params = _event_query(filters)
+        with self._db.transaction(readonly=True, isolation="REPEATABLE READ") as conn:
+            total = conn.execute("SELECT count(*)" + query, params).fetchone()[0]
             with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(
                     "SELECT e.event_id, e.request_id, e.user_id, e.created_at, e.stage, "
-                    "e.reason_code, e.level, e.topic_id, e.payload_hash, o.state AS delivery_state "
-                    "FROM security_events e LEFT JOIN outbox o ON o.event_id = e.event_id "
-                    f"{where} "  # nosec B608
-                    "ORDER BY e.created_at DESC, e.event_id DESC LIMIT %s",
-                    tuple(params))
-                rows = cur.fetchall()
-        return [EventItem(**row) for row in rows]
+                    "e.reason_code, e.level, e.topic_id, e.payload_hash, o.state AS delivery_state"
+                    + query + " ORDER BY e.created_at DESC, e.event_id DESC LIMIT %s OFFSET %s",
+                    [*params, limit, offset])
+                return [EventItem(**row) for row in cur.fetchall()], total
+
+    def summary(self, filters: EventFilters) -> dict:
+        query, params = _event_query(filters)
+        with self._db.transaction(readonly=True) as conn:
+            rows = conn.execute(
+                "SELECT e.reason_code, e.level, o.state, count(*)" + query
+                + " GROUP BY e.reason_code, e.level, o.state", params).fetchall()
+        counts = {"counts_by_reason": {}, "counts_by_level": {}, "counts_by_state": {}}
+        for reason, level, state, total in rows:
+            for name, value in (("counts_by_reason", reason), ("counts_by_level", level),
+                                ("counts_by_state", state)):
+                if value is not None:
+                    group = counts[name]
+                    group[value] = group.get(value, 0) + total
+        return counts
+
+    def calls(self, event_id: UUID, limit: int, offset: int) -> list[dict]:
+        with self._db.transaction(readonly=True) as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    "SELECT call_id, event_id, attempt_no, cycle_no, started_at, finished_at, "
+                    "http_status, outcome FROM delivery_attempts WHERE event_id = %s "
+                    "ORDER BY attempt_no LIMIT %s OFFSET %s", (event_id, limit, offset))
+                return cur.fetchall()
 
     def event_detail(self, event_id: UUID) -> dict[str, Any] | None:
         with self._db.transaction(readonly=True) as conn:
@@ -146,7 +167,7 @@ class JournalRepository:
                     (event_id,))
                 return cur.fetchone()
 
-    def summary(self, since: datetime) -> dict[str, Any]:
+    def monitoring(self, since: datetime) -> dict[str, Any]:
         with self._db.transaction(readonly=True) as conn:
             with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(

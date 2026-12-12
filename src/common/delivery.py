@@ -1,6 +1,8 @@
 """HTTP-клиент доставки карточек в Registry: TLS и служебный ключ."""
 from __future__ import annotations
 
+import asyncio
+import ssl
 from dataclasses import dataclass
 from typing import Any
 
@@ -27,11 +29,24 @@ class SentAck:
     payload_hash: str
 
 
+async def registry_available(base_url: str | None, ca_file: str | None) -> bool:
+    if not base_url:
+        return False
+    try:
+        async with asyncio.timeout(1):
+            async with httpx.AsyncClient(verify=ssl.create_default_context(cafile=ca_file),
+                                         follow_redirects=False) as client:
+                response = await client.get(base_url.rstrip("/") + "/readyz")
+                return response.status_code == 200 and response.json() == {"status": "ready"}
+    except (TimeoutError, httpx.HTTPError, httpx.InvalidURL, OSError, ValueError):
+        return False
+
+
 class RegistryClient:
     """HTTP-клиент доставки. Тайм-аут 2 с — общий дедлайн попытки (ТЗ §11)."""
 
     def __init__(self, base_url: str, service_key: bytes, *, ca_file: str | None = None,
-                 timeout: float = 2.0, transport: httpx.BaseTransport | None = None) -> None:
+                 timeout: float = 2.0, transport: httpx.AsyncBaseTransport | None = None) -> None:
         if not service_key:
             raise ValueError("service_key_required")
         try:
@@ -39,14 +54,19 @@ class RegistryClient:
         except UnicodeDecodeError:
             raise ConfigError(
                 "служебный ключ Registry должен содержать только ASCII-символы") from None
-        self._client = httpx.Client(
+        self._timeout = timeout
+        self._runner = asyncio.Runner()
+        self._client = httpx.AsyncClient(
             base_url=base_url.rstrip("/"), timeout=timeout,
-            verify=ca_file if ca_file else True,
+            verify=ssl.create_default_context(cafile=ca_file), follow_redirects=False,
             headers={"X-Service-Key": header_key},
             transport=transport)
 
     def close(self) -> None:
-        self._client.close()
+        try:
+            self._runner.run(self._client.aclose())
+        finally:
+            self._runner.close()
 
     def __enter__(self) -> RegistryClient:
         return self
@@ -54,10 +74,14 @@ class RegistryClient:
     def __exit__(self, *exc_info) -> None:
         self.close()
 
+    async def _post(self, envelope: dict[str, Any]) -> httpx.Response:
+        async with asyncio.timeout(self._timeout):
+            return await self._client.post("/db/v1/cards", json=envelope)
+
     def send_card(self, envelope: dict[str, Any]) -> SentAck:
         try:
-            response = self._client.post("/db/v1/cards", json=envelope)
-        except httpx.HTTPError as exc:
+            response = self._runner.run(self._post(envelope))
+        except (TimeoutError, httpx.HTTPError) as exc:
             raise DeliveryError(f"transport: {exc.__class__.__name__}", permanent=False) from None
         if response.status_code in (200, 201):
             return self._verify(response, envelope)

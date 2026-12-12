@@ -70,7 +70,7 @@ def build_card(*, event_id: UUID | str, request_id: UUID | str, user_id: UUID | 
 
 
 def build_envelope(card: Mapping[str, Any], attempt_no: int) -> dict[str, Any]:
-    if not 1 <= attempt_no <= 2:
+    if type(attempt_no) is not int or attempt_no < 1:
         raise ValueError("invalid_attempt")
     return {
         "schema_version": SCHEMA_VERSION,

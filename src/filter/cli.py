@@ -125,6 +125,12 @@ def cmd_outbox(args: argparse.Namespace) -> int:
                 "cycle_attempts = 0, next_attempt_at = NULL, lease_until = NULL, "
                 "lease_token = NULL, last_error = NULL "
                 "WHERE event_id = %s AND state = 'failed'", (UUID(args.event_id),))
+            if cur.rowcount:
+                conn.execute(
+                    "INSERT INTO audit_events (audit_id, created_at, actor_type, action, "
+                    "target_id, outcome, details) VALUES (gen_random_uuid(), clock_timestamp(), "
+                    "'operator', 'delivery.retry', %s, 'success', '{}'::jsonb)",
+                    (str(UUID(args.event_id)),))
         if cur.rowcount == 0:
             print("событие не найдено или не в состоянии failed", file=sys.stderr)
             return 1

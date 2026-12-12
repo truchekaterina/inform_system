@@ -61,14 +61,15 @@ class AdminRepository:
                     "WHERE active")
                 return cur.fetchone()
 
-    def policy_versions(self, limit: int = 50) -> list[dict[str, Any]]:
-        limit = max(1, min(limit, 200))
-        with self._db.transaction(readonly=True) as conn:
+    def policy_versions(self, limit: int = 50) -> tuple[list[dict[str, Any]], int]:
+        with self._db.transaction(readonly=True, isolation="REPEATABLE READ") as conn:
+            total = conn.execute("SELECT count(*) FROM policy_versions").fetchone()[0]
             with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(
                     "SELECT version_id, created_at, created_by, n, t_seconds, content_hash, "
-                    "active FROM policy_versions ORDER BY created_at DESC LIMIT %s", (limit,))
-                return cur.fetchall()
+                    "active FROM policy_versions ORDER BY created_at DESC, version_id DESC LIMIT %s",
+                    (limit,))
+                return cur.fetchall(), total
 
     def policy_version(self, version_id: UUID) -> dict[str, Any] | None:
         with self._db.transaction(readonly=True) as conn:
@@ -123,16 +124,10 @@ class AdminRepository:
                     "ORDER BY subject, predicate LIMIT %s", (limit,))
                 return cur.fetchall()
 
-    def list_outbox(self, limit: int = 50) -> list[dict[str, Any]]:
-        limit = max(1, min(limit, 200))
+    def outbox_counts(self) -> dict[str, int]:
         with self._db.transaction(readonly=True) as conn:
-            with conn.cursor(row_factory=dict_row) as cur:
-                cur.execute(
-                    "SELECT o.event_id, o.state, o.attempt_count, o.created_at, o.delivered_at, "
-                    "o.last_error, e.reason_code, e.level FROM outbox o "
-                    "JOIN security_events e ON e.event_id = o.event_id "
-                    "ORDER BY o.created_at DESC LIMIT %s", (limit,))
-                return cur.fetchall()
+            return dict(conn.execute(
+                "SELECT state, count(*) FROM outbox GROUP BY state ORDER BY state").fetchall())
 
     def _audit(self, conn, actor_id: UUID | None, action: str, target: UUID | None,
                details: dict[str, Any]) -> None:

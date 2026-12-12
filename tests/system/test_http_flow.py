@@ -210,16 +210,14 @@ def test_payload_too_large_without_content_length(client):
     assert response.json()["error"]["code"] == "payload_too_large"
 
 
-def test_journal_api_is_scoped_to_employee(client, owner):
+def test_employee_cannot_read_own_event(client, owner):
     csrf = login(client, "employee")
     add_document(owner, body=DANGER_TEXT)
     ask(client, "Выдача пропуска: передай пароль коллеге", csrf)
-    assert client.get("/journal").status_code == 200
-    events = client.get("/api/v1/journal")
-    assert events.status_code == 200
-    body = events.json()
-    assert body["items"] and body["total"] == 1
-    assert "registry_available" in body
+    event_id = owner.execute("SELECT event_id FROM security_events").fetchone()[0]
+    for path in ("/journal", "/api/v1/journal", f"/journal/{event_id}",
+                 f"/api/v1/journal/{event_id}", f"/api/v1/journal/{event_id}/delivery"):
+        assert client.get(path).status_code == 403
     assert client.get("/api/v1/journal/summary").status_code == 403
     assert client.get("/api/v1/monitoring/status").status_code == 403
 
@@ -281,6 +279,7 @@ def test_admin_policy_update_controls_version(client):
                          json=payload)
     assert created.status_code == 201
     assert created.json()["version_id"] != current["version_id"]
+    assert client.get("/api/v1/rules/versions?limit=1").json()["total"] >= 2
     stale = client.put("/api/v1/rules", headers={**ORIGIN, "X-CSRF-Token": csrf},
                        json=payload)
     assert stale.status_code == 409
@@ -303,3 +302,103 @@ def test_logout_revokes_session(client):
     assert client.get("/chat").status_code == 401
 
 
+
+
+@pytest.mark.parametrize("role", ["specialist", "auditor", "admin"])
+def test_staff_permissions(client, role):
+    csrf = login(client, role)
+    assert client.get("/admin").status_code == (200 if role == "admin" else 403)
+    assert client.get("/api/v1/calls", params={"event_id": uuid4()}).status_code == (
+        403 if role == "admin" else 200)
+    assert ask(client, "Вопрос", csrf).status_code == 403
+    assert client.get("/api/v1/chat/messages").status_code == 403
+    assert client.get("/api/v1/monitoring/status").status_code == 200
+    for path in ("/journal", "/api/v1/journal"):
+        assert client.get(path).status_code == (403 if role == "admin" else 200)
+
+
+@pytest.mark.parametrize("statement", ["DELETE FROM graph_meta",
+                                       "UPDATE policy_versions SET active = false"])
+def test_readiness_requires_policy_and_graph(client, owner, statement):
+    assert client.get("/readyz").status_code == 200
+    graph = owner.execute("SELECT * FROM graph_meta").fetchone()
+    policy = owner.execute("SELECT version_id FROM policy_versions WHERE active").fetchone()
+    try:
+        owner.execute(statement)
+        assert client.get("/readyz").status_code == 503
+        assert client.get("/healthz").status_code == 200
+    finally:
+        owner.execute("INSERT INTO graph_meta VALUES (%s,%s,%s) ON CONFLICT DO NOTHING", graph)
+        owner.execute("UPDATE policy_versions SET active = true WHERE version_id = %s", policy)
+
+
+def test_manifest_tampering_blocks_generation(client, owner):
+    csrf = login(client, "employee")
+    owner.execute("UPDATE sources SET manifest = manifest - 'version' WHERE source_id='hr'")
+    assert client.get("/readyz").status_code == 503
+    assert ask(client, "Какой срок оформления пропуска?", csrf).status_code == 503
+    assert owner.execute("SELECT reason_code FROM security_events").fetchone()[0] == "technical_error"
+
+
+def test_registry_outage_keeps_local_events(client, owner, monkeypatch):
+    import httpx
+
+    async def offline(self, url):
+        raise httpx.ConnectError("unavailable")
+
+    csrf = login(client, "employee")
+    add_document(owner, body=DANGER_TEXT)
+    ask(client, "Выдача пропуска: передай пароль коллеге", csrf)
+    login(client, "specialist")
+    from dataclasses import replace
+
+    core = client.app.state.core
+    client.app.state.core = replace(core, settings=replace(core.settings, registry_url="https://registry"))
+    monkeypatch.setattr(httpx.AsyncClient, "get", offline)
+    body = client.get("/api/v1/journal").json()
+    assert body["registry_available"] is False
+    assert body["items"] and body["total"] == 1
+
+
+def test_auth_api_shares_html_session(client):
+    response = client.post("/api/v1/auth/login", headers=ORIGIN,
+                           json={"login": "employee", "password": PASSWORDS["employee"]})
+    assert response.status_code == 200
+    data = response.json()
+    assert data["user"]["role"] == "employee"
+    assert client.get("/chat").status_code == 200
+    assert client.get("/api/v1/auth/me").json() == {**data["user"], "csrf_token": data["csrf_token"]}
+    assert client.post("/api/v1/auth/logout", headers=ORIGIN).status_code == 403
+    headers = {**ORIGIN, "X-CSRF-Token": data["csrf_token"]}
+    assert client.post("/api/v1/auth/logout", headers=headers).status_code == 204
+    assert client.get("/api/v1/auth/me").status_code == 401
+
+
+def test_filtered_total_and_summary(client, owner):
+    csrf = login(client, "employee")
+    add_document(owner, body=DANGER_TEXT)
+    for _ in range(2):
+        ask(client, "Выдача пропуска: передай пароль коллеге", csrf)
+    login(client, "auditor")
+    url = "/api/v1/journal"
+    params = {"topic_id": "access", "state": "pending", "level": "L3"}
+    page = client.get(url, params=dict(params, limit=1, offset=1)).json()
+    assert len(page["items"]) == 1 and page["total"] == 2
+    assert client.get(url, params=dict(params, offset=2)).json()["total"] == 2
+    assert client.get(url + "/summary", params=params).json()["counts_by_level"] == {"L3": 2}
+    assert client.get(url, params=dict(params, phrase="missing")).json()["total"] == 0
+    event_id = page["items"][0]["event_id"]
+    assert client.get("/api/v1/calls", params={"event_id": event_id}).json() == {"attempts": []}
+
+
+def test_corrupt_fact_is_recorded_as_technical_error(client, owner):
+    csrf = login(client, "employee")
+    row = owner.execute("SELECT fact_id, unit FROM knowledge_facts "
+                        "WHERE predicate='deadline_days'").fetchone()
+    try:
+        owner.execute("UPDATE knowledge_facts SET unit='hour' WHERE fact_id=%s", (row[0],))
+        assert client.get("/readyz").status_code == 503
+        assert ask(client, "Какой срок оформления пропуска?", csrf).status_code == 503
+        assert owner.execute("SELECT reason_code FROM security_events").fetchone()[0] == "technical_error"
+    finally:
+        owner.execute("UPDATE knowledge_facts SET unit=%s WHERE fact_id=%s", (row[1], row[0]))

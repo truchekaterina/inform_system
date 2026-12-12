@@ -129,3 +129,11 @@ def test_invalid_fact_datatype_rejected():
     """Некорректный доверенный факт — ошибка данных, а не отказ документа."""
     with pytest.raises(ValueError):
         build_index([make_fact(datatype="float")])
+
+
+@pytest.mark.parametrize("changes", [{"unit": "hour"}, {"value": -1}])
+def test_bad_trusted_fact_is_technical(changes):
+    with pytest.raises(VerificationError) as error:
+        verify_claims([Claim("access", "employee", "deadline_days", 3, "day")],
+                      build_index([make_fact(**changes)]), SPECS)
+    assert error.value.reason == "technical_error"

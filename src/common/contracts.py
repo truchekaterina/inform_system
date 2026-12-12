@@ -1,14 +1,14 @@
 """DTO v2 обмена Filter/Worker -> Registry (раздел 8.1 ТЗ)."""
 from __future__ import annotations
 
-from datetime import datetime
-from typing import Literal, get_args
+from datetime import datetime, timedelta
+from typing import Annotated, Literal, get_args
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
 SCHEMA_VERSION = 2
-MAX_ATTEMPTS = 2
+MAX_CYCLE_ATTEMPTS = 2
 MAX_CARD_BYTES = 2 * 1024 * 1024
 
 Stage = Literal["search", "provenance", "knowledge", "phrase", "output", "system"]
@@ -24,23 +24,48 @@ STAGES: tuple[str, ...] = get_args(Stage)
 REASON_CODES: tuple[str, ...] = get_args(ReasonCode)
 LEVELS: tuple[str, ...] = get_args(Level)
 
+REASON_STAGES: dict[str, str] = {
+    "no_context": "search",
+    "source_unknown": "provenance",
+    "source_disabled": "provenance",
+    "source_invalid_version": "provenance",
+    "source_integrity_error": "provenance",
+    "knowledge_conflict": "knowledge",
+    "knowledge_unverifiable": "knowledge",
+    "danger_phrase": "phrase",
+    "topic_burst": "phrase",
+    "output_blocked": "output",
+    "technical_error": "system",
+}
+
+LEVEL_REASONS: dict[str, str] = {"danger_phrase": "L3", "topic_burst": "L4"}
+
 HASH_PATTERN = r"^[0-9a-f]{64}$"
+
+
+def _date_input(value: object) -> datetime | str:
+    if not isinstance(value, (datetime, str)) or (isinstance(value, str) and "T" not in value):
+        raise ValueError("datetime_required")
+    return value
+
+
+def _utc(value: datetime) -> datetime:
+    if value.utcoffset() != timedelta(0):
+        raise ValueError("utc_required")
+    return value
+
+
+UtcDate = Annotated[datetime, BeforeValidator(_date_input), AfterValidator(_utc)]
+SchemaVersion = Annotated[int, Field(strict=True, ge=SCHEMA_VERSION, le=SCHEMA_VERSION)]
 
 
 class PriorEvent(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     prior_event_id: UUID
-    occurred_at: datetime
+    occurred_at: UtcDate
     phrase: str = Field(min_length=1, max_length=256)
     excerpt: str = Field(min_length=1, max_length=512)
-
-    @field_validator("occurred_at")
-    @classmethod
-    def _aware(cls, value: datetime) -> datetime:
-        if value.tzinfo is None:
-            raise ValueError("timezone_required")
-        return value
 
 
 class Card(BaseModel):
@@ -49,29 +74,24 @@ class Card(BaseModel):
     event_id: UUID
     request_id: UUID
     user_id: UUID
-    topic_id: str | None = Field(default=None, max_length=64)
+    topic_id: str | None = Field(default=None, min_length=1, max_length=64)
     policy_version_id: UUID | None = None
-    created_at: datetime
+    created_at: UtcDate
     stage: Stage
     reason_code: ReasonCode
     level: Level | None = None
     question: str = Field(min_length=1, max_length=4096)
-    phrase: str | None = Field(default=None, max_length=256)
-    excerpt: str | None = Field(default=None, max_length=512)
+    phrase: str | None = Field(default=None, min_length=1, max_length=256)
+    excerpt: str | None = Field(default=None, min_length=1, max_length=512)
     evidence_refs: list[str] = Field(default_factory=list, max_length=100)
     prior_events: list[PriorEvent] = Field(default_factory=list, max_length=1000)
-    prior_truncated: bool = False
-
-    @field_validator("created_at")
-    @classmethod
-    def _aware(cls, value: datetime) -> datetime:
-        if value.tzinfo is None:
-            raise ValueError("timezone_required")
-        return value
+    prior_truncated: bool = Field(False, strict=True)
 
     @model_validator(mode="after")
     def _reason_consistency(self) -> Card:
-        expected = {"danger_phrase": "L3", "topic_burst": "L4"}.get(self.reason_code)
+        if self.stage != REASON_STAGES[self.reason_code]:
+            raise ValueError("stage_mismatch")
+        expected = LEVEL_REASONS.get(self.reason_code)
         if self.level != expected:
             raise ValueError("level_mismatch")
         if expected is None and (self.phrase or self.excerpt):
@@ -80,14 +100,19 @@ class Card(BaseModel):
             raise ValueError("missing_phrase")
         if self.level != "L4" and (self.prior_events or self.prior_truncated):
             raise ValueError("unexpected_history")
+        ids = [item.prior_event_id for item in self.prior_events]
+        if len(set(ids)) != len(ids):
+            raise ValueError("duplicate_prior_event")
+        if self.event_id in ids:
+            raise ValueError("self_reference")
         return self
 
 
 class CardEnvelope(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    schema_version: Literal[2]
-    attempt_no: int = Field(ge=1, le=MAX_ATTEMPTS)
+    schema_version: SchemaVersion
+    attempt_no: int = Field(ge=1, strict=True)
     payload_hash: str = Field(pattern=HASH_PATTERN)
     card: Card
 
@@ -95,9 +120,9 @@ class CardEnvelope(BaseModel):
 class Ack(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    schema_version: Literal[2]
+    schema_version: SchemaVersion
     event_id: UUID
-    accepted_at: datetime
-    attempt_no: int = Field(ge=1, le=MAX_ATTEMPTS)
-    accepted_attempt: int = Field(ge=1, le=MAX_ATTEMPTS)
+    accepted_at: UtcDate
+    attempt_no: int = Field(ge=1, strict=True)
+    accepted_attempt: int = Field(ge=1, strict=True)
     payload_hash: str = Field(pattern=HASH_PATTERN)

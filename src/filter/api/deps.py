@@ -15,7 +15,10 @@ from src.filter.repositories.turns import ChatRepository
 from src.filter.services.auth import AuthService
 from src.filter.services.chat import ChatService
 
-STAFF_ROLES = frozenset({"auditor", "admin"})
+CHAT_ROLES = frozenset({"employee"})
+JOURNAL_ROLES = frozenset({"specialist", "auditor"})
+ADMIN_ROLES = frozenset({"admin"})
+MONITORING_ROLES = JOURNAL_ROLES | ADMIN_ROLES
 
 
 @dataclass(frozen=True)
@@ -42,15 +45,27 @@ def current_session(request: Request, core: Core = Depends(get_core)) -> Session
     return require_session(request, core.auth)
 
 
-def staff_session(session: Session = Depends(current_session),
-                  core: Core = Depends(get_core)) -> Session:
-    core.require_roles(session, STAFF_ROLES)
+def employee_session(session: Session = Depends(current_session),
+                     core: Core = Depends(get_core)) -> Session:
+    core.require_roles(session, CHAT_ROLES)
     return session
 
 
-def admin_session(session: Session = Depends(staff_session),
+def journal_session(session: Session = Depends(current_session),
+                    core: Core = Depends(get_core)) -> Session:
+    core.require_roles(session, JOURNAL_ROLES)
+    return session
+
+
+def monitoring_session(session: Session = Depends(current_session),
+                       core: Core = Depends(get_core)) -> Session:
+    core.require_roles(session, MONITORING_ROLES)
+    return session
+
+
+def admin_session(session: Session = Depends(current_session),
                   core: Core = Depends(get_core)) -> Session:
-    core.require_roles(session, frozenset({"admin"}))
+    core.require_roles(session, ADMIN_ROLES)
     return session
 
 

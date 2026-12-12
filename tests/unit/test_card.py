@@ -66,7 +66,8 @@ def test_envelope_hash_matches_payload_hash():
 def test_envelope_attempt_bounds():
     card = make_card()
     with pytest.raises(ValueError):
-        build_envelope(card, 3)
+        build_envelope(card, 0)
+    assert build_envelope(card, 3)["attempt_no"] == 3
 
 
 def test_prior_event_builder():
@@ -114,3 +115,18 @@ def test_envelope_requires_hex_hash():
     envelope = build_envelope(card, 1)
     with pytest.raises(ValidationError):
         CardEnvelope.model_validate(dict(envelope, payload_hash="nothex"))
+
+
+@pytest.mark.parametrize("self_link", [True, False])
+def test_bad_history_ids(self_link):
+    card = make_card(reason_code="topic_burst")
+    ref = UUID(card["event_id"]) if self_link else uuid4()
+    prior = build_prior_event(ref, "2026-01-01T11:00:00Z", "a", "b")
+    with pytest.raises(ValidationError, match="self_reference" if self_link else "duplicate_prior"):
+        Card.model_validate(dict(card, prior_events=[prior] if self_link else [prior, prior]))
+
+
+@pytest.mark.parametrize("change", [{"attempt_no": True}, {"attempt_no": "1"}, {"schema_version": 2.0}])
+def test_strict_transport_numbers(change):
+    with pytest.raises(ValidationError):
+        CardEnvelope.model_validate(dict(build_envelope(make_card(), 1), **change))

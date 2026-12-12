@@ -51,20 +51,12 @@
 <section class="card">
   <h1>Очередь доставки</h1>
   <table>
-    <thead><tr><th>event_id</th><th>Причина</th><th>Уровень</th><th>Состояние</th>
-               <th>Попыток</th><th>Ошибка</th></tr></thead>
+    <thead><tr><th>Состояние</th><th>Количество</th></tr></thead>
     <tbody>
-    {% for row in outbox %}
-      <tr>
-        <td class="mono">{{ row.event_id }}</td>
-        <td>{{ row.reason_code }}</td>
-        <td>{{ row.level or "—" }}</td>
-        <td>{{ row.state }}</td>
-        <td>{{ row.attempt_count }}</td>
-        <td>{{ row.last_error or "—" }}</td>
-      </tr>
+    {% for state, count in outbox.items() %}
+      <tr><td>{{ state }}</td><td>{{ count }}</td></tr>
     {% else %}
-      <tr><td colspan="6">Очередь пуста.</td></tr>
+      <tr><td colspan="2">Очередь пуста.</td></tr>
     {% endfor %}
     </tbody>
   </table>

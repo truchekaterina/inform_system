@@ -15,6 +15,7 @@ from src.common.canonical import canonical_hash, parse_utc, sha256_hex
 from src.common.db import Database
 from src.common.errors import ValidationFailed
 from src.filter.domain.policy import PolicySnapshot
+from src.filter.repositories.snapshot import parse_manifest
 from src.filter.services.auth import hash_password
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -205,14 +206,21 @@ def _upsert_sources(conn, corpus: dict[str, Any],
             "scope": document["claims"][0]["scope"],
         } for document in by_source.get(source["source_id"], [])]
         manifest = {"version": str(manifest_version), "documents": documents}
-        conn.execute(
+        digest = canonical_hash(manifest)
+        active = bool(source.get("active", True))
+        parse_manifest(source["source_id"], manifest, manifest_version, digest, active)
+        updated = conn.execute(
             "INSERT INTO sources (source_id, name, active, manifest, manifest_version, "
             "updated_at, manifest_hash) VALUES (%s, %s, %s, %s, %s, %s, %s) "
             "ON CONFLICT (source_id) DO UPDATE SET manifest = EXCLUDED.manifest, "
             "manifest_version = EXCLUDED.manifest_version, "
-            "manifest_hash = EXCLUDED.manifest_hash, updated_at = EXCLUDED.updated_at",
-            (source["source_id"], source["name"], bool(source.get("active", True)),
-             Jsonb(manifest), manifest_version, now, canonical_hash(manifest)))
+            "manifest_hash = EXCLUDED.manifest_hash, updated_at = EXCLUDED.updated_at "
+            "WHERE NOT (sources.manifest @> %s)",
+            (source["source_id"], source["name"], active,
+             Jsonb(manifest), manifest_version, now, digest,
+             Jsonb({"documents": [{"state": "archived"}]})))
+        if not updated.rowcount:
+            raise ValidationFailed("Для archived требуется решение оператора о замене или отзыве")
         summary.sources.append(source["source_id"])
 
 

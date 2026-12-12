@@ -1,33 +1,44 @@
 """Страницы входа и выхода."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Form, Request
+from fastapi import APIRouter, Depends, Form, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
+from pydantic import BaseModel, ConfigDict, Field
 
-from src.common.errors import AppError
-from src.filter.api.deps import Core, get_core
+from src.common.errors import AppError, Forbidden
+from src.filter.api.deps import Core, current_session, get_core
 from src.filter.api.security import (
+    CSRF_COOKIE,
+    SESSION_COOKIE,
     accepts_html,
     clear_session_cookies,
     optional_session,
+    require_csrf,
     require_origin,
     set_session_cookies,
 )
+from src.filter.repositories.accounts import Session
 
 router = APIRouter()
+
+
+def _home(role: str) -> str:
+    return {"employee": "/chat", "admin": "/admin",
+            "specialist": "/journal", "auditor": "/journal"}[role]
 
 
 @router.get("/", include_in_schema=False)
 def index(request: Request, core: Core = Depends(get_core)):
     session = optional_session(request, core.auth)
-    return RedirectResponse("/chat" if session else "/login", status_code=303)
+    return RedirectResponse(_home(session.account.role) if session else "/login", status_code=303)
 
 
 @router.get("/login", response_class=HTMLResponse)
 def login_page(request: Request, core: Core = Depends(get_core),
                error: str | None = None):
-    if optional_session(request, core.auth) is not None:
-        return RedirectResponse("/chat", status_code=303)
+    session = optional_session(request, core.auth)
+    if session:
+        return RedirectResponse(_home(session.account.role), status_code=303)
     return request.app.state.templates.TemplateResponse(
         request=request, name="login.html",
         context={"title": "Вход", "error": error})
@@ -36,10 +47,8 @@ def login_page(request: Request, core: Core = Depends(get_core),
 @router.post("/login")
 def login(request: Request, login: str = Form(..., max_length=64),
           password: str = Form(..., max_length=256), core: Core = Depends(get_core)):
-    require_origin(request, core.settings.app_origin)
-    client = request.client.host if request.client else "-"
     try:
-        bundle = core.auth.login(login, password, client)
+        bundle = _login(request, core, login, password)
     except AppError as exc:
         if not accepts_html(request):
             # API-клиент получает единый JSON-формат ошибки через обработчик AppError.
@@ -47,7 +56,7 @@ def login(request: Request, login: str = Form(..., max_length=64),
         return request.app.state.templates.TemplateResponse(
             request=request, name="login.html",
             context={"title": "Вход", "error": str(exc)}, status_code=exc.status_code)
-    response = RedirectResponse("/chat", status_code=303)
+    response = RedirectResponse(_home(bundle.session.account.role), status_code=303)
     set_session_cookies(response, bundle)
     return response
 
@@ -55,7 +64,51 @@ def login(request: Request, login: str = Form(..., max_length=64),
 @router.post("/logout")
 def logout(request: Request, core: Core = Depends(get_core)):
     require_origin(request, core.settings.app_origin)
-    core.auth.logout(request.cookies.get("sid"))
-    response = RedirectResponse("/login", status_code=303)
+    return _logout(request, core, RedirectResponse("/login", status_code=303))
+
+
+class LoginBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    login: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=256)
+
+
+def _login(request: Request, core: Core, login: str, password: str):
+    require_origin(request, core.settings.app_origin)
+    client = request.client.host if request.client else "-"
+    return core.auth.login(login, password, client)
+
+
+def _logout(request: Request, core: Core, response: Response):
+    core.auth.logout(request.cookies.get(SESSION_COOKIE))
     clear_session_cookies(response)
     return response
+
+
+def _user(session: Session) -> dict:
+    account = session.account
+    return {"user_id": account.user_id, "login": account.login, "role": account.role}
+
+
+@router.post("/api/v1/auth/login")
+def login_api(request: Request, body: LoginBody, response: Response, core: Core = Depends(get_core)):
+    bundle = _login(request, core, body.login, body.password)
+    set_session_cookies(response, bundle)
+    return {"user": _user(bundle.session), "csrf_token": bundle.csrf_token}
+
+
+@router.get("/api/v1/auth/me")
+def me_api(request: Request, session: Session = Depends(current_session),
+           core: Core = Depends(get_core)):
+    token = request.cookies.get(CSRF_COOKIE)
+    if not core.auth.csrf_ok(session, token):
+        raise Forbidden("CSRF-токен недействителен")
+    return {**_user(session), "csrf_token": token}
+
+
+@router.post("/api/v1/auth/logout", status_code=204)
+def logout_api(request: Request, session: Session = Depends(current_session),
+               core: Core = Depends(get_core)):
+    require_origin(request, core.settings.app_origin)
+    require_csrf(request, session, core.auth)
+    return _logout(request, core, Response(status_code=204))

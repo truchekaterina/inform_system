@@ -6,7 +6,7 @@
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from psycopg import errors
@@ -59,7 +59,8 @@ class RegistryRepository:
                 first = conn.execute(
                     "SELECT accepted_at, accepted_attempt FROM deliveries WHERE event_id = %s",
                     (card["event_id"],)).fetchone()
-                ack = Ack(schema_version=2, event_id=card["event_id"], accepted_at=first[0],
+                ack = Ack(schema_version=2, event_id=card["event_id"],
+                          accepted_at=first[0].astimezone(UTC),
                           attempt_no=attempt_no, accepted_attempt=first[1],
                           payload_hash=computed)
         except errors.UniqueViolation:

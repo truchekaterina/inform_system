@@ -11,13 +11,12 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from src.common.config import Settings
+from src.common.contracts import MAX_CYCLE_ATTEMPTS
 from src.common.db import Database
 from src.common.delivery import DeliveryError, RegistryClient, SentAck, envelope_for
 from src.common.logging import configure, get_logger
 
 LEASE_SECONDS = 15
-MAX_CYCLE_ATTEMPTS = 2
-MAX_TOTAL_ATTEMPTS = 6
 RETRY_DELAY_SECONDS = 1
 
 log = get_logger(__name__)
@@ -44,14 +43,12 @@ class Worker:
     def __init__(self, db: Database, client: RegistryClient, *,
                  lease_seconds: float = LEASE_SECONDS,
                  retry_delay_seconds: float = RETRY_DELAY_SECONDS,
-                 max_cycle_attempts: int = MAX_CYCLE_ATTEMPTS,
-                 max_total_attempts: int = MAX_TOTAL_ATTEMPTS) -> None:
+                 max_cycle_attempts: int = MAX_CYCLE_ATTEMPTS) -> None:
         self._db = db
         self._client = client
         self._lease_seconds = lease_seconds
         self._retry_delay = retry_delay_seconds
         self._max_cycle = max_cycle_attempts
-        self._max_total = max_total_attempts
 
     def claim_next(self) -> Job | None:
         """Захватывает ровно одну задачу под lease.
@@ -103,12 +100,12 @@ class Worker:
         call_id = uuid4()
         self._start_attempt(call_id, job)
         try:
-            envelope = envelope_for(card, job.cycle_attempts)
+            envelope = envelope_for(card, job.attempt_count)
             ack = self._client.send_card(envelope)
         except DeliveryError as exc:
             self._finish_attempt(call_id, outcome=exc.outcome, status=exc.status)
             log.warning("delivery_failed event_id=%s attempt=%s", job.event_id,
-                        job.cycle_attempts)
+                        job.attempt_count)
             return SendResult(error=exc)
         except Exception:  # noqa: BLE001 - не роняем цикл из-за одной карточки
             self._finish_attempt(call_id, outcome="temporary_error", status=None)
@@ -125,7 +122,7 @@ class Worker:
                                                  permanent=False)
             self._fail(job, str(error), permanent=error.permanent)
             return False
-        log.info("delivery_ok event_id=%s attempt=%s", job.event_id, job.cycle_attempts)
+        log.info("delivery_ok event_id=%s attempt=%s", job.event_id, job.attempt_count)
         return self._delivered(job, result.ack.payload_hash)
 
     def run_once(self) -> int:
@@ -143,13 +140,13 @@ class Worker:
                     "  WHERE state = 'sending' AND lease_until < clock_timestamp() "
                     "  FOR UPDATE SKIP LOCKED) "
                     "UPDATE outbox o SET "
-                    "  state = CASE WHEN o.attempt_count < %s THEN 'pending' ELSE 'failed' END, "
-                    "  cycle_attempts = 0, lease_until = NULL, lease_token = NULL, "
-                    "  next_attempt_at = CASE WHEN o.attempt_count < %s "
+                    "  state = CASE WHEN o.cycle_attempts < %s THEN 'pending' ELSE 'failed' END, "
+                    "  lease_until = NULL, lease_token = NULL, "
+                    "  next_attempt_at = CASE WHEN o.cycle_attempts < %s "
                     "    THEN clock_timestamp() ELSE NULL END, "
                     "  last_error = COALESCE(o.last_error, 'lease expired') "
                     "FROM expired WHERE o.event_id = expired.event_id "
-                    "RETURNING o.event_id, o.state", (self._max_total, self._max_total))
+                    "RETURNING o.event_id, o.state", (self._max_cycle, self._max_cycle))
                 rows = cur.fetchall()
                 ids = [row["event_id"] for row in rows]
                 if ids:
@@ -201,16 +198,15 @@ class Worker:
             if row is None:
                 # Fencing: lease уже перехвачен другим Worker, состояние не меняем.
                 self._audit(conn, "delivery.stale_lease", job.event_id,
-                            {"attempt": job.cycle_attempts, "stage": "ack"})
+                            {"attempt": job.attempt_count, "stage": "ack"})
                 log.warning("stale_lease event_id=%s", job.event_id)
                 return False
             self._audit(conn, "delivery.ack", job.event_id,
-                        {"payload_hash": payload_hash, "attempt": job.cycle_attempts})
+                        {"payload_hash": payload_hash, "attempt": job.attempt_count})
         return True
 
     def _fail(self, job: Job, message: str, *, permanent: bool) -> None:
-        exhausted = (permanent or job.cycle_attempts >= self._max_cycle
-                     or job.attempt_count >= self._max_total)
+        exhausted = permanent or job.cycle_attempts >= self._max_cycle
         with self._db.transaction() as conn:
             if exhausted:
                 row = conn.execute(
@@ -227,11 +223,11 @@ class Worker:
                                            job.lease_token)).fetchone()
             if row is None:
                 self._audit(conn, "delivery.stale_lease", job.event_id,
-                            {"attempt": job.cycle_attempts, "stage": "fail"})
+                            {"attempt": job.attempt_count, "stage": "fail"})
                 log.warning("stale_lease event_id=%s", job.event_id)
                 return
             self._audit(conn, "delivery.fail", job.event_id,
-                        {"error": message[:500], "attempt": job.cycle_attempts})
+                        {"error": message[:500], "attempt": job.attempt_count})
 
     def _audit(self, conn, action: str, event_id: UUID, details: dict[str, Any]) -> None:
         conn.execute(
@@ -251,8 +247,7 @@ def run_forever(settings: Settings) -> None:
     client = RegistryClient(settings.registry_url, key, ca_file=settings.ca_file)
     worker = Worker(db, client, lease_seconds=settings.worker_lease_seconds,
                     retry_delay_seconds=settings.worker_retry_delay_seconds,
-                    max_cycle_attempts=settings.worker_max_cycle_attempts,
-                    max_total_attempts=settings.worker_max_total_attempts)
+                    max_cycle_attempts=settings.worker_max_cycle_attempts)
     worker.recover_expired()
     stopping = {"flag": False}
 

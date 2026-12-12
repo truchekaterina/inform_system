@@ -97,9 +97,18 @@ ui/                      шаблоны Jinja2 и один файл JavaScript
    реестр, `finish_attempt()` фиксирует результат.
 
 Доставка идёт вне транзакции PostgreSQL; состояние outbox меняется только при совпадении
-`lease_token` (fencing). Две попытки на цикл, шесть суммарно, затем `failed`.
+`lease_token` (fencing). До двух попыток на цикл. После `failed` операторский
+`retry` открывает новый цикл с продолжением нумерации и записью в аудит.
 Повторный `POST /db/v1/cards` с тем же `payload_hash` возвращает прежний ACK, конфликт
 нагрузки — 409.
+
+В `api/deps.py` права разделены между `employee_session` (чат), `journal_session`
+(специалист и аудитор), `admin_session` и `monitoring_session`. Вход через
+`/api/v1/auth/login` и HTML использует один сервис.
+
+`repositories/snapshot.py` проверяет SHA-256 всего manifest. Для исторического
+`archived` оператор сохраняет исходную запись и уточняет причину. В новой версии
+manifest указывают `superseded` при замене или `revoked` при отзыве.
 
 ## 7. Где SQL
 

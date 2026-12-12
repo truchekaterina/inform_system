@@ -9,7 +9,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.common.errors import NotFound
-from src.filter.api.deps import Core, current_session, get_core
+from src.filter.api.deps import Core, employee_session, get_core
 from src.filter.api.security import require_csrf, require_origin
 from src.filter.domain.limits import MAX_QUESTION_LENGTH
 from src.filter.repositories.accounts import Session
@@ -40,7 +40,7 @@ def _message_view(item) -> dict[str, object]:
 
 
 @router.get("/chat", response_class=HTMLResponse)
-def chat_page(request: Request, session: Session = Depends(current_session)):
+def chat_page(request: Request, session: Session = Depends(employee_session)):
     return request.app.state.templates.TemplateResponse(
         request=request, name="chat.html",
         context={"title": "Обращения", "account": session.account})
@@ -48,7 +48,7 @@ def chat_page(request: Request, session: Session = Depends(current_session)):
 
 @router.post("/api/v1/chat/messages", response_model=ChatResponse, status_code=201)
 def send_message(payload: ChatRequest, request: Request,
-                 session: Session = Depends(current_session),
+                 session: Session = Depends(employee_session),
                  core: Core = Depends(get_core)) -> ChatResponse:
     require_origin(request, core.settings.app_origin)
     require_csrf(request, session, core.auth)
@@ -61,14 +61,14 @@ def send_message(payload: ChatRequest, request: Request,
 @router.get("/api/v1/chat/messages")
 def list_messages(limit: int = Query(50, ge=1, le=100),
                   offset: int = Query(0, ge=0, le=10000),
-                  session: Session = Depends(current_session),
+                  session: Session = Depends(employee_session),
                   core: Core = Depends(get_core)):
     items, total = core.journal.own_messages(session.account.user_id, limit=limit, offset=offset)
     return {"items": [_message_view(item) for item in items], "total": total}
 
 
 @router.get("/api/v1/chat/messages/{message_id}")
-def get_message(message_id: UUID, session: Session = Depends(current_session),
+def get_message(message_id: UUID, session: Session = Depends(employee_session),
                 core: Core = Depends(get_core)):
     item = core.journal.message(message_id, session.account.user_id)
     if item is None:

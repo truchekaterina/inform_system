@@ -174,7 +174,7 @@ def _spec(specs: Mapping[str, PredicateSpec], predicate: str) -> PredicateSpec:
     return spec
 
 
-def _trusted(index: FactsIndex, claim: Claim) -> list[tuple[Any, str | None]]:
+def _trusted(index: FactsIndex, claim: Claim, spec: PredicateSpec) -> list[tuple[Any, str | None]]:
     """Доверенные значения предиката в области действия вместе с единицей измерения."""
     result: list[tuple[Any, str | None]] = []
     for graph in index.dataset.graphs():
@@ -184,9 +184,13 @@ def _trusted(index: FactsIndex, claim: Claim) -> list[tuple[Any, str | None]]:
             if (node, HAS_PREDICATE, Literal(claim.predicate)) not in graph:
                 continue
             values = list(graph.objects(node, HAS_VALUE))
-            if len(values) != 1:
-                continue
             units = list(graph.objects(node, HAS_UNIT))
+            types = list(graph.objects(node, HAS_DATATYPE))
+            if (len(values) != 1 or not isinstance(values[0], Literal)
+                    or values[0].datatype != DATATYPES[spec.datatype]
+                    or types != [Literal(spec.datatype)] or len(units) > 1
+                    or (units and not isinstance(units[0].toPython(), str))):
+                raise ValueError("invalid_trusted_fact")
             result.append((values[0].toPython(), str(units[0]) if units else None))
     return result
 
@@ -195,6 +199,21 @@ def _in_range(value: Any, spec: PredicateSpec) -> bool:
     if spec.min_value is not None and value < spec.min_value:
         return False
     return not (spec.max_value is not None and value > spec.max_value)
+
+
+def _checked_value(value: Any, unit: str | None, spec: PredicateSpec,
+                   reason: str) -> tuple[str, Any]:
+    kind, value = _normalise(value)
+    if (kind != spec.datatype or unit != spec.unit
+            or (kind == "integer" and not _in_range(value, spec))):
+        raise VerificationError(reason)
+    return kind, value
+
+
+def validate_trusted_fact(fact: Fact, spec: PredicateSpec) -> None:
+    if fact.datatype != spec.datatype:
+        raise VerificationError("technical_error")
+    _checked_value(fact.value, fact.unit, spec, "technical_error")
 
 
 def required_predicates(specs: Mapping[str, PredicateSpec], topic_id: str) -> set[str]:
@@ -214,20 +233,11 @@ def verify_claims(claims: Iterable[Claim], index: FactsIndex,
     """Каждое утверждение должно подтверждаться действующим срезом графа."""
     for claim in claims:
         spec = _spec(specs, claim.predicate)
-        kind, value = _normalise(claim.value)
-        if kind != spec.datatype:
-            raise VerificationError("knowledge_unverifiable")
-        # Единица измерения сравнивается строго: пустая не равна произвольной.
-        if claim.unit != spec.unit:
-            raise VerificationError("knowledge_unverifiable")
-        if spec.datatype == "integer" and not _in_range(value, spec):
-            raise VerificationError("knowledge_unverifiable")
-
-        trusted = {_normalise(item) for item, _unit in
-                   _trusted(index, claim)}
+        expected = _checked_value(claim.value, claim.unit, spec, "knowledge_unverifiable")
+        trusted = {_checked_value(item, unit, spec, "technical_error")
+                   for item, unit in _trusted(index, claim, spec)}
         if not trusted:
             raise VerificationError("knowledge_unverifiable")
-        expected = (kind, value)
         # Функциональный предикат допускает ровно одно доверенное значение.
         conflict = (trusted != {expected} if spec.functional else expected not in trusted)
         if conflict:

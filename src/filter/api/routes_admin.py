@@ -9,7 +9,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.common.errors import NotFound
-from src.filter.api.deps import Core, admin_session, get_core, staff_session
+from src.filter.api.deps import Core, admin_session, get_core
 from src.filter.api.security import require_csrf, require_origin
 from src.filter.domain.limits import (
     MAX_MARKERS,
@@ -39,13 +39,13 @@ class PolicyIn(BaseModel):
 
 
 @router.get("/admin", response_class=HTMLResponse)
-def admin_page(request: Request, session: Session = Depends(staff_session),
+def admin_page(request: Request, session: Session = Depends(admin_session),
                core: Core = Depends(get_core)):
     return request.app.state.templates.TemplateResponse(
         request=request, name="admin.html",
         context={"title": "Администрирование", "account": session.account,
                  "sources": core.admin.list_sources(),
-                 "outbox": core.admin.list_outbox(50),
+                 "outbox": core.admin.outbox_counts(),
                  "policy": core.admin.active_policy()})
 
 
@@ -75,8 +75,8 @@ def update_rules(payload: PolicyIn, request: Request,
 def policy_versions(limit: int = Query(50, ge=1, le=200),
                     session: Session = Depends(admin_session),
                     core: Core = Depends(get_core)):
-    items = core.admin.policy_versions(limit)
-    return {"items": [dict(item) for item in items], "total": len(items)}
+    items, total = core.admin.policy_versions(limit)
+    return {"items": items, "total": total}
 
 
 @router.get("/api/v1/rules/versions/{version_id}")

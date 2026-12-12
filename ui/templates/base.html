@@ -11,9 +11,9 @@
   <span class="brand">ИС «Вывод → Реестр»</span>
   {% if account %}
   <nav>
-    <a href="/chat">Обращения</a>
-    <a href="/journal">Журнал</a>
-    {% if account.role in ("auditor", "admin") %}<a href="/admin">Администрирование</a>{% endif %}
+    {% if account.role == "employee" %}<a href="/chat">Обращения</a>{% endif %}
+    {% if account.role in ("specialist", "auditor") %}<a href="/journal">Журнал</a>{% endif %}
+    {% if account.role == "admin" %}<a href="/admin">Администрирование</a>{% endif %}
   </nav>
   <form method="post" action="/logout" class="logout">
     <button type="submit">Выйти ({{ account.login }})</button>

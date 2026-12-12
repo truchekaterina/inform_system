@@ -7,6 +7,7 @@ from hashlib import sha256
 from uuid import uuid4
 
 import pytest
+from src.common.canonical import canonical_hash
 from src.filter.domain.limits import MAX_CONTEXT_DOCUMENTS, MAX_DOCUMENT_BYTES
 from src.filter.domain.manifest import (
     ManifestEntry,
@@ -162,23 +163,25 @@ def test_manifest_duplicate_entries_rejected():
     """FIX-15: противоречивые записи manifest отклоняются, а не перезаписываются."""
     payload = {"documents": [_entry(), _entry()]}
     with pytest.raises(SnapshotError):
-        parse_manifest("hr", payload, uuid4(), "0" * 64, True)
+        parse_manifest("hr", payload, uuid4(), canonical_hash(payload), True)
 
 
 @pytest.mark.parametrize("broken", [
     _entry(state="unknown"),
+    _entry(state="archived"),
     _entry(content_sha256="not-a-hash"),
     _entry(valid_from="2025-02-01T00:00:00Z", valid_to="2025-01-01T00:00:00Z"),
     _entry(document_id=""),
 ])
 def test_manifest_entry_validation(broken):
     with pytest.raises(SnapshotError):
-        parse_manifest("hr", {"documents": [broken]}, uuid4(), "0" * 64, True)
+        payload = {"documents": [broken]}
+        parse_manifest("hr", payload, uuid4(), canonical_hash(payload), True)
 
 
 def test_manifest_overlapping_active_versions_rejected():
     payload = {"documents": [_entry(version_id="v1"),
                              _entry(version_id="v2", valid_from="2025-06-01T00:00:00Z")]}
     with pytest.raises(SnapshotError):
-        parse_manifest("hr", payload, uuid4(), "0" * 64, True)
+        parse_manifest("hr", payload, uuid4(), canonical_hash(payload), True)
 

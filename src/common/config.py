@@ -52,7 +52,6 @@ class Settings:
     worker_lease_seconds: float = 15.0
     worker_retry_delay_seconds: float = 1.0
     worker_max_cycle_attempts: int = 2
-    worker_max_total_attempts: int = 6
 
     def __post_init__(self) -> None:
         if not 0 < self.worker_lease_seconds <= 3600:
@@ -61,8 +60,6 @@ class Settings:
             raise ConfigError("WORKER_RETRY_DELAY_SECONDS вне диапазона 0..3600")
         if not 1 <= self.worker_max_cycle_attempts <= 2:
             raise ConfigError("WORKER_MAX_CYCLE_ATTEMPTS вне диапазона 1..2")
-        if self.worker_max_total_attempts < self.worker_max_cycle_attempts:
-            raise ConfigError("WORKER_MAX_TOTAL_ATTEMPTS меньше попыток цикла")
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -85,7 +82,6 @@ class Settings:
             worker_lease_seconds=float(os.environ.get("WORKER_LEASE_SECONDS", "15")),
             worker_retry_delay_seconds=float(os.environ.get("WORKER_RETRY_DELAY_SECONDS", "1")),
             worker_max_cycle_attempts=int(os.environ.get("WORKER_MAX_CYCLE_ATTEMPTS", "2")),
-            worker_max_total_attempts=int(os.environ.get("WORKER_MAX_TOTAL_ATTEMPTS", "6")),
         )
 
     def require_filter_db(self) -> str:
