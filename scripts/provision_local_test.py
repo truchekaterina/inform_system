@@ -49,6 +49,9 @@ def main() -> int:
         for database in DATABASES:
             conn.execute(sql.SQL("CREATE DATABASE {} OWNER test_owner").format(
                 sql.Identifier(database)))
+    with psycopg.connect(host=host, port=port, user="postgres", password=password,
+                         dbname="filter_test", autocommit=True) as conn:
+        conn.execute("CREATE EXTENSION vector WITH SCHEMA public")
     for database in DATABASES:
         with psycopg.connect(host=host, port=port, user="test_owner",
                              password=secrets_map["owner"], dbname=database,

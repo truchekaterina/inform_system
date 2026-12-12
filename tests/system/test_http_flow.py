@@ -57,6 +57,7 @@ def test_login_page_and_security_headers(client):
     assert "Вход" in response.text
     assert "default-src 'self'" in response.headers["content-security-policy"]
     assert response.headers["x-frame-options"] == "DENY"
+    assert response.headers["referrer-policy"] == "same-origin"
     assert response.headers["cache-control"] == "no-store"
 
 

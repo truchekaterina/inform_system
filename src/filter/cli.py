@@ -139,6 +139,27 @@ def cmd_outbox(args: argparse.Namespace) -> int:
         db.close()
 
 
+def cmd_vectors(args: argparse.Namespace, model=None) -> int:
+    from src.filter.adapters.e5 import local_model
+    from src.filter.services.vector_search import reindex, search
+
+    if model is None:
+        model = local_model()
+    db = _db()
+    try:
+        if args.command == "reindex-documents":
+            print("Проиндексировано фрагментов:", reindex(db, model))
+        else:
+            hits = search(db, model, args.question, args.threshold)
+            for hit in hits:
+                print(hit.document_version_id, hit.ordinal, f"{hit.similarity:.5f}")
+            if not hits:
+                print("no_context")
+        return 0
+    finally:
+        db.close()
+
+
 def _prepare_console() -> None:
     """Заменяет непечатаемые символы вместо падения на консоли Windows (cp1251).
 
@@ -182,6 +203,14 @@ def build_parser() -> argparse.ArgumentParser:
     outbox.add_argument("--event-id")
     outbox.add_argument("--limit", type=int, default=50)
     outbox.set_defaults(func=cmd_outbox)
+    from src.filter.services.vector_search import THRESHOLD
+
+    index = sub.add_parser("reindex-documents", help="переиндексировать документы E5")
+    index.set_defaults(func=cmd_vectors)
+    search = sub.add_parser("vector-search", help="поиск кандидатов без допуска")
+    search.add_argument("question")
+    search.add_argument("--threshold", type=float, default=THRESHOLD)
+    search.set_defaults(func=cmd_vectors)
     return parser
 
 

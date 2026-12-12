@@ -1,0 +1,26 @@
+"""Смещения в символах исходной строки, правая граница не включается."""
+
+
+def spans(body: str, offsets: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    if not offsets or not body.strip():
+        raise ValueError("Документ без текста")
+    result = []
+    start = 0
+    i = 0
+    while i + 300 < len(offsets):
+        # В последних 40 токенах предпочитаем границу абзаца или предложения.
+        stop = i + 300
+        for j in range(stop, stop - 40, -1):
+            boundary = body[offsets[j - 1][0]:offsets[j][0] + 1]
+            if "\n" in boundary or boundary.rstrip().endswith((".", "!", "?")):
+                stop = j
+                break
+        end = offsets[stop][0]
+        i = stop - 50
+        next_start = offsets[i][0]
+        if not start < next_start <= end:
+            raise ValueError("Некорректные границы токенов")
+        result.append((start, end))
+        start = next_start
+    result.append((start, len(body)))
+    return result

@@ -1,0 +1,97 @@
+"""Локальный E5. Файлы загружаются отдельно от запуска приложения."""
+from functools import lru_cache
+from hashlib import file_digest
+from math import isclose, isfinite
+from pathlib import Path
+
+import httpx
+
+MODEL = "intfloat/multilingual-e5-small"
+REVISION = "614241f622f53c4eeff9890bdc4f31cfecc418b3"
+ROOT = Path(__file__).resolve().parents[3] / "models" / "e5"
+FILES = {
+    "tokenizer.json": "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39",
+    "onnx/model.onnx": "ca456c06b3a9505ddfd9131408916dd79290368331e7d76bb621f1cba6bc8665",
+}
+
+
+def verify_files(*, download: bool = False) -> None:
+    for remote, digest in FILES.items():
+        path = ROOT / Path(remote).name
+        if not path.exists() and download:
+            ROOT.mkdir(parents=True, exist_ok=True)
+            temp = path.with_suffix(".part")
+            url = f"https://huggingface.co/{MODEL}/resolve/{REVISION}/{remote}"
+            with httpx.stream("GET", url, follow_redirects=True, timeout=120) as response:
+                response.raise_for_status()
+                with temp.open("wb") as out:
+                    for block in response.iter_bytes():
+                        out.write(block)
+            with temp.open("rb") as stream:
+                if file_digest(stream, "sha256").hexdigest() != digest:
+                    raise ValueError("Повреждён файл E5")
+            temp.replace(path)
+        else:
+            with path.open("rb") as stream:
+                if file_digest(stream, "sha256").hexdigest() != digest:
+                    raise ValueError("Повреждён файл E5")
+
+
+def validate(vector: list[float]) -> list[float]:
+    if len(vector) != 384 or not all(isfinite(x) for x in vector):
+        raise ValueError("Некорректный вектор E5")
+    if not isclose(sum(x*x for x in vector), 1, abs_tol=1e-5):
+        raise ValueError("Вектор E5 не нормирован")
+    return vector
+
+
+class E5:
+    def __init__(self) -> None:
+        import onnxruntime as ort
+        from tokenizers import Tokenizer
+
+        verify_files()
+        self.tokenizer = Tokenizer.from_file(str(ROOT / "tokenizer.json"))
+        self.tokenizer.no_truncation()
+        self.tokenizer.no_padding()
+        self.session = ort.InferenceSession(str(ROOT / "model.onnx"),
+                                            providers=["CPUExecutionProvider"])
+
+    def offsets(self, text: str) -> list[tuple[int, int]]:
+        return self.tokenizer.encode(text, add_special_tokens=False).offsets
+
+    def _encode(self, texts: list[str], prefix: str) -> list[list[float]]:
+        import numpy as np
+
+        if any(not t.strip() for t in texts):
+            raise ValueError("Пустой текст")
+        batch = self.tokenizer.encode_batch([prefix + t for t in texts])
+        size = max(len(item.ids) for item in batch)
+        if size > 512:
+            raise ValueError("Превышен лимит E5 в 512 токенов")
+        for item in batch:
+            item.pad(size, pad_id=1)
+        ids = np.asarray([item.ids for item in batch], dtype=np.int64)
+        mask = np.asarray([item.attention_mask for item in batch], dtype=np.int64)
+        inputs = {"input_ids": ids, "attention_mask": mask, "token_type_ids": np.zeros_like(ids)}
+        hidden = self.session.run(None, inputs)[0]
+        pooled = (hidden * mask[:, :, None]).sum(axis=1) / mask.sum(axis=1, keepdims=True)
+        norms = np.linalg.norm(pooled, axis=1, keepdims=True)
+        if not np.isfinite(norms).all() or (norms == 0).any():
+            raise ValueError("Ошибка векторизации E5")
+        return [validate(row.tolist()) for row in pooled / norms]
+
+    def query(self, text: str) -> list[float]:
+        return self._encode([text], "query: ")[0]
+
+    def passages(self, texts: list[str]) -> list[list[float]]:
+        return self._encode(texts, "passage: ")
+
+
+@lru_cache(maxsize=1)
+def local_model() -> E5:
+    return E5()
+
+
+if __name__ == "__main__":
+    verify_files(download=True)

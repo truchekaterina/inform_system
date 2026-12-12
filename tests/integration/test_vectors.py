@@ -1,0 +1,61 @@
+import os
+from hashlib import sha256
+
+import pytest
+from src.filter.adapters.e5 import local_model
+from src.filter.repositories import vectors
+from src.filter.services.vector_search import reindex, search
+
+pytestmark = pytest.mark.integration
+
+
+def test_replacement_and_ranking(operator_db, owner):
+    vector = [1.] + [0.] * 383
+    other = [0., 1.] + [0.] * 382
+    with operator_db.transaction() as conn:
+        version, body = vectors.documents(conn)[0]
+        bounds = [(i, i + 5) for i in range(4)]
+        vectors.replace(conn, version, body, bounds, [vector] * 4)
+        hits = vectors.nearest(conn, vector, 0.99)
+        assert [x.ordinal for x in hits] == [0, 1, 2]
+        assert hits[0].chunk_hash == sha256(body[:5].encode()).hexdigest()
+        assert not vectors.nearest(conn, other, 0.99)
+    with pytest.raises(RuntimeError), operator_db.transaction() as conn:
+        vectors.replace(conn, version, body, [(0, 5)], [other])
+        raise RuntimeError("откат")
+    with operator_db.transaction() as conn:
+        assert vectors.nearest(conn, vector, 0.99) == hits
+        vectors.replace(conn, version, body, bounds, [vector] * 4)
+        assert vectors.nearest(conn, vector, 0.99) == hits
+    owner.execute("UPDATE document_chunks SET model_revision = repeat('0',40)")
+    with operator_db.transaction() as conn:
+        assert not vectors.nearest(conn, vector, 0)
+    owner.execute("DELETE FROM document_chunks")
+    assert not owner.execute(
+        "SELECT has_table_privilege('filter_api','document_chunks','SELECT')").fetchone()[0]
+
+
+@pytest.mark.skipif(os.getenv("RUN_E5") != "1", reason="нужна локальная модель E5")
+def test_e5_search(operator_db, owner):
+    model = local_model()
+    assert model is local_model()
+    with pytest.raises(ValueError):
+        model.query("пропуск " * 600)
+    with pytest.raises(ValueError):
+        model.passages(["текст " * 600])
+    docs = dict(owner.execute("SELECT document_version_id, document_id FROM documents"))
+    assert reindex(operator_db, model) == len(docs)
+    for question, expected in [
+        ("Какой срок оформления пропуска?", "access-rules"),
+        ("Сколько ждать разрешение на вход в здание?", "access-rules"),
+        ("Когда мне выдадут пропуск?", "access-rules"),
+        ("Как заранее подать заявление на отпуск?", "leave-rules"),
+        ("За сколько дней нужно предупредить об отпуске?", "leave-rules"),
+    ]:
+        hits = search(operator_db, model, question)
+        assert hits and docs[hits[0].document_version_id] == expected
+    for question in ["Как приготовить пиццу?", "Какая завтра погода?",
+                     "Сколько стоит билет на поезд?", "Как поменять пароль?",
+                     "Когда придёт зарплата?"]:
+        assert not search(operator_db, model, question)
+    owner.execute("DELETE FROM document_chunks")

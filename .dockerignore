@@ -1,0 +1,8 @@
+.env*
+.venv
+models
+backups
+deploy/certs
+secrets
+**/__pycache__
+.git
