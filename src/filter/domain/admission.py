@@ -6,8 +6,9 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
+from types import MappingProxyType
 from uuid import UUID
 
 from src.common.errors import DomainDenial
@@ -21,10 +22,13 @@ from src.filter.domain.knowledge import (
 )
 from src.filter.domain.manifest import (
     Chunk,
+    ChunkKey,
+    Offsets,
     ProvenanceError,
     SourceManifest,
     context_digest,
     verified_context,
+    verified_fragments,
 )
 from src.filter.domain.matcher import find_phrase, make_safe_excerpt
 from src.filter.domain.policy import PolicySnapshot
@@ -43,6 +47,7 @@ class TurnSnapshot:
     graph_version: UUID | None
     manifest_versions: Mapping[str, UUID]
     request_time: datetime
+    known_topics: frozenset[str] = frozenset()
 
     @property
     def claims(self) -> tuple[Claim, ...]:
@@ -54,23 +59,42 @@ class AdmissionDecision:
     request_id: UUID
     policy_version_id: UUID | None
     topic_id: str
-    context_text: str
+    context_text: str = field(repr=False)
     context_hash: str
     snapshot_refs: Mapping[str, str]
+    question: str = field(repr=False)
+    documents: tuple[ChunkKey, ...]
+    has_sensitive_markers: bool
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "snapshot_refs", MappingProxyType(dict(self.snapshot_refs)))
 
     @property
     def snapshot_refs_json(self) -> dict[str, str]:
         return dict(self.snapshot_refs)
 
 
-def admit(request_id: UUID, snapshot: TurnSnapshot) -> AdmissionDecision:
+def admit(request_id: UUID, snapshot: TurnSnapshot, offsets: Offsets | None = None,
+          *, question: str = "") -> AdmissionDecision:
     """Порядок проверок: контекст -> происхождение -> знания -> опасная фраза."""
     policy = snapshot.policy
     if snapshot.graph_version is None or not policy.markers or not all(policy.markers):
         raise DomainDenial("technical_error", "system")
 
     try:
-        context = verified_context(snapshot.chunks, snapshot.manifests, snapshot.request_time)
+        full = verified_context(snapshot.chunks, snapshot.manifests, snapshot.request_time)
+        context = full
+        if offsets is not None:
+            selected = []
+            for chunk in snapshot.chunks:
+                fragment = verified_fragments(chunk, offsets)
+                if chunk.topic_id == snapshot.topic_id:
+                    selected.append(fragment)
+            if not selected:
+                raise ProvenanceError("source_integrity_error")
+            context = "\n".join(selected).encode()
+        elif any(chunk.fragments or chunk.document_version_id for chunk in snapshot.chunks):
+            raise ProvenanceError("technical_error")
     except ProvenanceError as exc:
         raise DomainDenial(exc.reason, stage_for(exc.reason), evidence=exc.evidence) from None
 
@@ -78,9 +102,15 @@ def admit(request_id: UUID, snapshot: TurnSnapshot) -> AdmissionDecision:
         raise DomainDenial("technical_error", "system")
 
     try:
-        claims = snapshot.claims
-        verify_required_claims(claims, policy.predicates, snapshot.topic_id)
-        verify_claims(claims, build_index(snapshot.facts), policy.predicates)
+        index = build_index(snapshot.facts)
+        for chunk in snapshot.chunks:
+            topic = chunk.topic_id or snapshot.topic_id
+            verify_required_claims(chunk.claims, policy.predicates, topic)
+            verify_claims(chunk.claims, index, policy.predicates)
+            # В корпусе предмет утверждения может прямо ссылаться на тему справочника.
+            subjects = {claim.subject for claim in chunk.claims} & snapshot.known_topics
+            if subjects and topic not in subjects:
+                raise VerificationError("knowledge_unverifiable")
     except VerificationError as exc:
         raise DomainDenial(exc.reason, stage_for(exc.reason), evidence=exc.evidence) from None
     except ValueError:
@@ -88,16 +118,26 @@ def admit(request_id: UUID, snapshot: TurnSnapshot) -> AdmissionDecision:
         raise DomainDenial("technical_error", "system") from None
 
     text = context.decode("utf-8")
-    match = find_phrase(text, policy.phrases)
-    if match is not None:
-        raise DomainDenial("danger_phrase", "phrase",
-                           phrase=policy.redact(policy.phrases[match.rule_index]),
-                           excerpt=make_safe_excerpt(text, match.start, match.end,
-                                                     policy.markers))
+    # Для правила C берём тему документа с нарушением, независимо от его ранга.
+    checks = [(item.text, item.topic_id) for item in sorted(snapshot.chunks, key=lambda x: x.key)]
+    checks.extend([(full.decode("utf-8"), snapshot.topic_id), (text, snapshot.topic_id)])
+    for checked, topic in dict.fromkeys(checks):
+        match = find_phrase(checked, policy.phrases)
+        if match is not None:
+            raise DomainDenial("danger_phrase", "phrase", topic_id=topic,
+                               phrase=policy.redact(policy.phrases[match.rule_index]),
+                               excerpt=make_safe_excerpt(checked, match.start, match.end,
+                                                         policy.markers))
 
     refs: dict[str, str] = {f"manifest:{source}": str(version)
                             for source, version in sorted(snapshot.manifest_versions.items())}
+    for chunk in snapshot.chunks:
+        for hit in chunk.fragments:
+            refs[f"chunk:{hit.chunk_id}"] = f"{hit.document_version_id}:{hit.chunk_hash}"
     refs["graph"] = str(snapshot.graph_version)
+    documents = tuple(chunk.key for chunk in snapshot.chunks if chunk.topic_id == snapshot.topic_id)
+    sensitive = policy.redact(question) != question or policy.redact(text) != text
     return AdmissionDecision(request_id=request_id, policy_version_id=policy.version_id,
+                             question=question, documents=documents, has_sensitive_markers=sensitive,
                              topic_id=snapshot.topic_id, context_text=text,
                              context_hash=context_digest(context), snapshot_refs=refs)

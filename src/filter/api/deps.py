@@ -8,6 +8,8 @@ from fastapi import Depends, Request
 from src.common.config import Settings
 from src.common.db import Database
 from src.common.errors import Forbidden
+from src.filter.adapters.deepseek import DeepSeekModel
+from src.filter.adapters.model import TemplateModel
 from src.filter.repositories.accounts import AccountRepository, Session
 from src.filter.repositories.admin import AdminRepository
 from src.filter.repositories.journal import JournalRepository
@@ -72,6 +74,7 @@ def admin_session(session: Session = Depends(current_session),
 def build_core(settings: Settings, filter_db: Database) -> Core:
     accounts = AccountRepository(filter_db)
     auth = AuthService(accounts)
-    chat = ChatService(ChatRepository(filter_db))
+    model = DeepSeekModel(settings) if settings.model_type == "deepseek" else TemplateModel()
+    chat = ChatService(ChatRepository(filter_db), model=model)
     return Core(settings=settings, filter_db=filter_db, accounts=accounts, auth=auth,
                 chat=chat, journal=JournalRepository(filter_db), admin=AdminRepository(filter_db))

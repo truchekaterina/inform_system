@@ -5,11 +5,13 @@
 """
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
+from uuid import UUID
 
+from src.filter.domain.chunking import Candidate, fragment_id, spans
 from src.filter.domain.knowledge import Claim
 from src.filter.domain.limits import (
     MAX_CONTEXT_BYTES,
@@ -71,6 +73,36 @@ class Chunk:
     text: str
     digest: str
     claims: tuple[Claim, ...]
+    document_version_id: UUID | None = None
+    topic_id: str | None = None
+    fragments: tuple[Candidate, ...] = ()
+
+
+Offsets = Callable[[str], list[tuple[int, int]]]
+
+
+def verified_fragments(chunk: Chunk, offsets: Offsets) -> str:
+    """Восстанавливаем границы из проверенного оригинала, независимо от индекса."""
+    bounds = spans(chunk.text, offsets(chunk.text))
+    pieces = []
+    previous_end = 0
+    for hit in sorted(chunk.fragments, key=lambda x: x.ordinal):
+        digest = sha256(hit.body.encode()).hexdigest()
+        version = chunk.document_version_id
+        if (version is None or hit.document_version_id != version
+                or not 0 <= hit.ordinal < len(bounds)
+                or bounds[hit.ordinal] != (hit.start, hit.end)
+                or chunk.text[hit.start:hit.end] != hit.body
+                or digest != hit.chunk_hash
+                or hit.chunk_id != fragment_id(version, hit.ordinal, hit.start, digest)):
+            raise ProvenanceError("source_integrity_error", (str(hit.chunk_id),))
+        if hit.start > previous_end and pieces:
+            pieces.append("\n")
+        pieces.append(chunk.text[max(previous_end, hit.start):hit.end])
+        previous_end = hit.end
+    if not pieces:
+        raise ProvenanceError("source_integrity_error")
+    return "".join(pieces)
 
 
 def verified_context(chunks: Iterable[Chunk], manifests: Mapping[str, SourceManifest],
@@ -91,7 +123,7 @@ def verified_context(chunks: Iterable[Chunk], manifests: Mapping[str, SourceMani
     for chunk in ordered:
         ref = f"{chunk.key.document}@{chunk.key.version}"
         manifest = manifests.get(chunk.key.source)
-        if manifest is None:
+        if manifest is None or manifest.source_id != chunk.key.source:
             raise ProvenanceError("source_unknown", (chunk.key.source,))
         if not manifest.active:
             raise ProvenanceError("source_disabled", (chunk.key.source,))

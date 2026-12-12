@@ -36,7 +36,11 @@ def test_replacement_and_ranking(operator_db, owner):
 
 
 @pytest.mark.skipif(os.getenv("RUN_E5") != "1", reason="нужна локальная модель E5")
-def test_e5_search(operator_db, owner):
+def test_e5_search(operator_db, owner, filter_conninfo):
+    from src.common.db import Database
+
+    from tests.integration.test_chat_repository import ask
+
     model = local_model()
     assert model is local_model()
     with pytest.raises(ValueError):
@@ -58,4 +62,15 @@ def test_e5_search(operator_db, owner):
                      "Сколько стоит билет на поезд?", "Как поменять пароль?",
                      "Когда придёт зарплата?"]:
         assert not search(operator_db, model, question)
-    owner.execute("DELETE FROM document_chunks")
+    db = Database(filter_conninfo, name="real-vector-chat")
+    db.open()
+    try:
+        assert "3 дня" in ask(db, "Сколько ждать разрешение на вход в здание?").text
+        leave = ask(db, "Как заранее подать заявление на отпуск?")
+        assert "14 дней" in leave.text and "пропуска" not in leave.text
+        assert ask(db, "Как приготовить пиццу?").refused
+        assert [row[0] for row in owner.execute(
+            "SELECT topic_id FROM messages ORDER BY created_at")] == ["access", "leave", "other"]
+    finally:
+        db.close()
+        owner.execute("DELETE FROM document_chunks")

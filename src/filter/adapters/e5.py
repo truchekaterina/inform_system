@@ -1,8 +1,8 @@
 """Локальный E5. Файлы загружаются отдельно от запуска приложения."""
-from functools import lru_cache
 from hashlib import file_digest
 from math import isclose, isfinite
 from pathlib import Path
+from threading import Lock
 
 import httpx
 
@@ -88,9 +88,17 @@ class E5:
         return self._encode(texts, "passage: ")
 
 
-@lru_cache(maxsize=1)
+_model: E5 | None = None
+_load_lock = Lock()
+
+
 def local_model() -> E5:
-    return E5()
+    # Не допускаем параллельной загрузки весов при первых запросах.
+    global _model
+    with _load_lock:
+        if _model is None:
+            _model = E5()
+        return _model
 
 
 if __name__ == "__main__":

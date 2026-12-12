@@ -1,23 +1,13 @@
 """Точный поиск кандидатов без вынесения решения о доверии."""
-from dataclasses import dataclass
 from hashlib import sha256
-from uuid import UUID, uuid5
+from uuid import UUID
 
 from psycopg import Connection
 
 from src.filter.adapters.e5 import MODEL, REVISION, validate
+from src.filter.domain.chunking import Candidate, fragment_id
 
-
-@dataclass(frozen=True)
-class Candidate:
-    chunk_id: UUID
-    document_version_id: UUID
-    ordinal: int
-    start: int
-    end: int
-    body: str
-    chunk_hash: str
-    similarity: float
+THRESHOLD = 0.80
 
 
 def documents(conn: Connection) -> list[tuple[UUID, str]]:
@@ -34,7 +24,7 @@ def replace(conn: Connection, version: UUID, body: str, bounds: list[tuple[int, 
     for i, ((start, end), vector) in enumerate(zip(bounds, vectors, strict=True)):
         text = body[start:end]
         digest = sha256(text.encode()).hexdigest()
-        rows.append((uuid5(version, f"{i}:{start}:{digest}"), version, i, start, end,
+        rows.append((fragment_id(version, i, start, digest), version, i, start, end,
                      text, digest, str(validate(vector)), MODEL, REVISION))
     conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (str(version),))
     current = conn.execute("SELECT body FROM documents WHERE document_version_id = %s",
@@ -58,3 +48,14 @@ def nearest(conn: Connection, vector: list[float], threshold: float) -> list[Can
         "ORDER BY similarity DESC, document_version_id, ordinal LIMIT 3",
         (str(validate(vector)), MODEL, REVISION, threshold))
     return [Candidate(*row) for row in rows]
+
+
+def retrieve(conn: Connection, query: list[float], threshold: float = THRESHOLD) -> list[Candidate]:
+    hits = nearest(conn, query, threshold)
+    # На слабом совпадении почти равные оценки разных документов неоднозначны.
+    if hits and hits[0].similarity < threshold + 0.03:
+        for other in hits[1:]:
+            if (other.document_version_id != hits[0].document_version_id
+                    and hits[0].similarity - other.similarity < 0.01):
+                return []
+    return hits

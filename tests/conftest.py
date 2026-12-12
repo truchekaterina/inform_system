@@ -108,6 +108,7 @@ def registry_owner() -> Connection:
 @pytest.fixture
 def clean(owner: Connection, prepared, operator_conninfo: str):
     """Сбрасывает изменяемые данные и возвращает манифест источников к fixtures."""
+    owner.execute("DELETE FROM document_chunks")
     owner.execute("DELETE FROM documents WHERE document_id <> ALL(%s)",
                   (["access-rules", "leave-rules"],))
     from scripts.bootstrap import bootstrap
@@ -124,8 +125,47 @@ def clean(owner: Connection, prepared, operator_conninfo: str):
     yield
 
 
+class TestEmbeddings:
+    """Различимые единичные векторы для проверок конвейера без загрузки ONNX."""
+
+    @staticmethod
+    def offsets(text):
+        return [(i, i + 1) for i in range(len(text))]
+
+    @staticmethod
+    def query(text):
+        text = text.lower()
+        axis = 0
+        if "пароль" in text:
+            axis = 2 if "отпуск" in text else 1
+        elif "отпуск" in text:
+            axis = 3
+        elif "телескоп" in text or "пицц" in text:
+            axis = 4
+        vector = [0.] * 384
+        vector[axis] = 1.
+        return vector
+
+    def passages(self, texts):
+        return [self.query(text) for text in texts]
+
+
 @pytest.fixture
-def filter_db(filter_conninfo, prepared, clean) -> Database:
+def embeddings(monkeypatch):
+    model = TestEmbeddings()
+    monkeypatch.setattr("src.filter.services.chat.local_model", lambda: model)
+    return model
+
+
+@pytest.fixture
+def indexed(operator_db, embeddings):
+    from src.filter.services.vector_search import reindex
+
+    reindex(operator_db, embeddings)
+
+
+@pytest.fixture
+def filter_db(filter_conninfo, prepared, clean, indexed) -> Database:
     db = Database(filter_conninfo, name="filter-test")
     db.open()
     try:

@@ -1,4 +1,22 @@
 """Смещения в символах исходной строки, правая граница не включается."""
+from dataclasses import dataclass
+from uuid import UUID, uuid5
+
+
+@dataclass(frozen=True)
+class Candidate:
+    chunk_id: UUID
+    document_version_id: UUID
+    ordinal: int
+    start: int
+    end: int
+    body: str
+    chunk_hash: str
+    similarity: float
+
+
+def fragment_id(version: UUID, ordinal: int, start: int, digest: str) -> UUID:
+    return uuid5(version, f"{ordinal}:{start}:{digest}")
 
 
 def spans(body: str, offsets: list[tuple[int, int]]) -> list[tuple[int, int]]:

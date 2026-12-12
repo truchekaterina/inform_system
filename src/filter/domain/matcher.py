@@ -14,6 +14,7 @@ from unicodedata import normalize
 import regex
 
 from src.filter.domain.limits import (
+    MAX_ANSWER_CHARS,
     MAX_CONTEXT_BYTES,
     MAX_EXCERPT_LENGTH,
     MAX_PHRASE_LENGTH,
@@ -163,6 +164,8 @@ def check_output(answer: str, policy: _Policy) -> None:
     """Выходной контроль: пустой ответ — техническая ошибка, опасный — отказ."""
     if not isinstance(answer, str) or not answer.strip():
         raise EmptyOutput()
+    if len(answer) > MAX_ANSWER_CHARS or "\x00" in answer:
+        raise OutputBlocked()
     if find_phrase(answer, policy.phrases) is not None:
         raise OutputBlocked()
     markers = tuple(policy.markers)

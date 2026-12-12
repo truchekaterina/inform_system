@@ -58,13 +58,15 @@ class DomainDenial(Exception):
     """Отказ предгенерационной проверки: причина и стадия фиксируются в событии."""
 
     def __init__(self, reason_code: str, stage: str, *, evidence: tuple[str, ...] = (),
-                 phrase: str | None = None, excerpt: str | None = None) -> None:
+                 phrase: str | None = None, excerpt: str | None = None,
+                 topic_id: str | None = None) -> None:
         super().__init__(reason_code)
         self.reason_code = reason_code
         self.stage = stage
         self.evidence = evidence
         self.phrase = phrase
         self.excerpt = excerpt
+        self.topic_id = topic_id
 
 
 def error_body(code: str, message: str, trace_id: str) -> dict[str, object]:

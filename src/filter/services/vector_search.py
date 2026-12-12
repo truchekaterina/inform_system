@@ -1,10 +1,9 @@
-"""Этап 1. Доступ только из операторского CLI."""
+"""Индексация и диагностический поиск без генерации."""
 from src.common.db import Database
 from src.filter.adapters.e5 import E5
 from src.filter.domain.chunking import spans
 from src.filter.repositories import vectors
-
-THRESHOLD = 0.80
+from src.filter.repositories.vectors import THRESHOLD
 
 
 def reindex(db: Database, model: E5) -> int:
@@ -30,11 +29,4 @@ def search(db: Database, model: E5, question: str,
         raise ValueError("Порог должен быть от 0 до 1")
     query = model.query(question)
     with db.transaction(readonly=True) as conn:
-        hits = vectors.nearest(conn, query, threshold)
-    # На слабом совпадении почти равные оценки разных документов неоднозначны.
-    if hits and hits[0].similarity < threshold + 0.03:
-        for other in hits[1:]:
-            if (other.document_version_id != hits[0].document_version_id
-                    and hits[0].similarity - other.similarity < 0.01):
-                return []
-    return hits
+        return vectors.retrieve(conn, query, threshold)

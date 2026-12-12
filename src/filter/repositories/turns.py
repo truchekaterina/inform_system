@@ -88,11 +88,11 @@ class ChatRepository:
 
     # --- Загрузка данных ---------------------------------------------------
 
-    def load(self, question: str) -> TurnSnapshot:
+    def load(self, query: list[float]) -> TurnSnapshot:
         """Согласованный снимок: время запроса фиксируется один раз, внутри транзакции."""
         with self._db.transaction(isolation="REPEATABLE READ", readonly=True) as conn:
             now = conn.execute("SELECT clock_timestamp() AS now").fetchone()[0]
-            return snapshot_repo.load_snapshot(conn, question, now)
+            return snapshot_repo.load_snapshot(conn, query, now)
 
     def existing(self, request_id: UUID, user_id: UUID) -> StoredMessage | None:
         with self._db.transaction(readonly=True) as conn:

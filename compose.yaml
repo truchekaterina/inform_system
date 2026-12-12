@@ -53,6 +53,8 @@ services:
 
   filter:
     <<: *app
+    volumes:
+      - ./models/e5:/app/models/e5:ro
     command:
       - python
       - -m
@@ -71,6 +73,13 @@ services:
     environment:
       APP_ENV: local
       APP_ORIGIN: https://localhost:8443
+      MODEL_TYPE: ${MODEL_TYPE-template}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY-}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL-https://api.deepseek.com}
+      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL-deepseek-flash}
+      DEEPSEEK_TIMEOUT_SECONDS: ${DEEPSEEK_TIMEOUT_SECONDS-30}
+      DEEPSEEK_MAX_TOKENS: ${DEEPSEEK_MAX_TOKENS-512}
+      DEEPSEEK_TEMPERATURE: ${DEEPSEEK_TEMPERATURE-0.1}
       HOST: 0.0.0.0
       PORT: "8443"
       DATABASE_URL_FILTER: host=postgres port=5432 dbname=filter_db user=filter_api sslmode=verify-full sslrootcert=/run/secrets/ca.pem

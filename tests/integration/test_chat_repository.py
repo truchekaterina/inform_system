@@ -33,7 +33,7 @@ def _update_manifest(owner: Connection, source_id: str, document: dict) -> None:
 
 def add_document(owner: Connection, *, body: str, claim_value: int | None = None,
                  document_id: str = "danger-doc", source_id: str = "hr",
-                 topic_id: str = "access") -> None:
+                 topic_id: str = "access", index: bool = True) -> None:
     """Добавляет документ с утверждением, обязательным для его темы.
 
     Политика требует `deadline_days` для темы `access` и `notice_days` для `leave`,
@@ -56,6 +56,18 @@ def add_document(owner: Connection, *, body: str, claim_value: int | None = None
         "indexed_at = EXCLUDED.indexed_at",
         (uuid4(), document_id, source_id, topic_id, "Инструкция", body, Jsonb(claims),
          body_hash))
+    if index:
+        from src.filter.domain.chunking import spans
+        from src.filter.repositories.vectors import replace
+
+        from tests.conftest import TestEmbeddings
+
+        version = owner.execute(
+            "SELECT document_version_id FROM documents WHERE document_id = %s AND source_id = %s",
+            (document_id, source_id)).fetchone()[0]
+        bounds = spans(body, TestEmbeddings.offsets(body))
+        with owner.transaction():
+            replace(owner, version, body, bounds, [TestEmbeddings.query(body)] * len(bounds))
     _update_manifest(owner, source_id, {
         "document_id": document_id, "version_id": "v1", "content_sha256": body_hash,
         "claims": claims, "state": "active", "valid_from": "2025-01-01T00:00:00Z",
@@ -538,7 +550,7 @@ def test_stale_policy_version_is_rejected(operator_db):
 
 def test_equal_rank_orders_by_document_version_id(owner):
     for index, name in enumerate(("doc-b", "doc-a"), start=1):
-        add_document(owner, document_id=name, body="Равнозначность")
+        add_document(owner, document_id=name, body="Равнозначность", index=False)
         owner.execute("UPDATE documents SET document_version_id = %s WHERE document_id = %s",
                       (UUID(int=index), name))
     chunks = search_chunks(owner, "access", "Равнозначность")

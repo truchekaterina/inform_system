@@ -2,8 +2,7 @@
 from __future__ import annotations
 
 from src.filter.domain.admission import AdmissionDecision
-
-MAX_ANSWER_CHARS = 1200
+from src.filter.domain.limits import MAX_ANSWER_CHARS
 
 
 class TemplateModel:

@@ -104,19 +104,33 @@ def test_snapshot_refs_are_json_ready(policy, chunk):
     assert all(isinstance(key, str) and isinstance(value, str) for key, value in refs.items())
 
 
+def indexed_snapshot(snapshot):
+    from uuid import uuid5
+
+    from src.filter.domain.chunking import Candidate
+
+    item = snapshot.chunks[0]
+    version = uuid4()
+    hit = Candidate(uuid5(version, f"0:0:{item.digest}"), version, 0, 0, len(item.text),
+                    item.text, item.digest, 1.0)
+    return replace(snapshot, chunks=(replace(item, topic_id=snapshot.topic_id,
+                       document_version_id=version, fragments=(hit,)),))
+
+
 @pytest.mark.parametrize("changes", [{"graph_version": None}, {"facts": ()}])
-def test_graph_required_even_without_claims(policy, changes):
+def test_graph_required_even_without_claims(policy, changes, embeddings):
     snapshot = build(policy, [make_chunk(claims=())], [make_fact()], topic="other")
     repo, model = Mock(), Mock()
     repo.existing.return_value = None
-    repo.load.return_value = replace(snapshot, **changes)
+    repo.load.return_value = replace(indexed_snapshot(snapshot), **changes)
     with pytest.raises(Unavailable):
         ChatService(repo, model).ask(Mock(user_id=uuid4()), uuid4(), "Вопрос")
     model.generate.assert_not_called()
     assert repo.record_refusal.call_args.args[0].reason_code == "technical_error"
 
 
-def test_generation_error_log_omits_exception_text(snapshot, caplog):
+def test_generation_error_log_omits_exception_text(snapshot, caplog, embeddings):
+    snapshot = indexed_snapshot(snapshot)
     repo, model = Mock(), Mock()
     repo.existing.return_value = None
     repo.load.return_value = snapshot

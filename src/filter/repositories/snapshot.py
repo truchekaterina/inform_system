@@ -16,7 +16,8 @@ from src.filter.domain.knowledge import Claim, Fact, VerificationError, validate
 from src.filter.domain.limits import TOP_K
 from src.filter.domain.manifest import Chunk, ChunkKey, ManifestEntry, SourceManifest
 from src.filter.domain.policy import PolicySnapshot
-from src.filter.domain.topics import Topic, detect_topic
+from src.filter.domain.topics import FALLBACK_TOPIC, Topic
+from src.filter.repositories.vectors import retrieve
 
 HASH_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 VERSION_STATES = ("draft", "active", "superseded", "revoked")
@@ -176,7 +177,7 @@ def load_facts(conn: Connection, graph_version: UUID, now: datetime) -> tuple[Fa
 
 def search_chunks(conn: Connection, topic_id: str, question: str,
                   limit: int = TOP_K) -> tuple[Chunk, ...]:
-    """Поиск по теме: лексемы вопроса объединяются через OR, ранжирование ts_rank.
+    """Только для сравнения с FTS. Поиск по теме: лексемы вопроса объединяются через OR, ранжирование ts_rank.
 
     AND-семантика plainto_tsquery отбрасывала естественные вопросы («какой срок…»),
     поэтому запрос строится из тех же лексем, но с дизъюнкцией.
@@ -228,30 +229,45 @@ def trusted_data_ready(conn: Connection, now: datetime) -> bool:
     return False
 
 
-def load_snapshot(conn: Connection, question: str, now: datetime) -> TurnSnapshot:
-    """Один снимок внутри одной транзакции REPEATABLE READ.
-
-    Все выборки выполняются на момент `now`: версии документов, факты графа и manifest
-    проверяются согласованно, а тема без совпадений получает `other`.
-    """
+def load_snapshot(conn: Connection, query: list[float], now: datetime) -> TurnSnapshot:
+    """Выдача и авторитетные версии читаются в одном REPEATABLE READ."""
     policy = load_policy(conn)
     topics = load_topics(conn)
-    topic_id = detect_topic(question, topics)
-    if all(topic.topic_id != topic_id for topic in topics):
-        # Тема должна существовать в справочнике: на неё ссылаются сообщения и события.
+    active = {topic.topic_id for topic in topics if topic.active}
+    hits = retrieve(conn, query)
+    versions = list(dict.fromkeys(hit.document_version_id for hit in hits))
+    chunks = []
+    if versions:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                "SELECT document_version_id, document_id, version_id, source_id, topic_id, "
+                "body, claimed_hash, claims FROM documents WHERE document_version_id = ANY(%s)",
+                (versions,))
+            rows = {row["document_version_id"]: row for row in cur}
+        for version in versions:
+            row = rows.get(version)
+            if row is None or row["topic_id"] not in active:
+                raise SnapshotError("document_or_topic_missing")
+            chunks.append(Chunk(
+                key=ChunkKey(row["source_id"], row["document_id"], row["version_id"]),
+                text=row["body"], digest=row["claimed_hash"], claims=_claims(row["claims"]),
+                document_version_id=version, topic_id=row["topic_id"],
+                fragments=tuple(hit for hit in hits if hit.document_version_id == version)))
+    # Порядок задаётся точным ранжированием с разрешением равенства по UUID и номеру.
+    topic_id = chunks[0].topic_id if chunks else FALLBACK_TOPIC
+    if topic_id not in active:
         raise SnapshotError("topic_missing")
-    chunks = search_chunks(conn, topic_id, question)
     source_ids = tuple(sorted({chunk.key.source for chunk in chunks}))
     manifests = load_manifests(conn, source_ids)
     graph_version = load_graph_version(conn)
     if graph_version is None:
         raise SnapshotError("graph_missing")
     facts = load_facts(conn, graph_version, now) if chunks else ()
-    return TurnSnapshot(policy=policy, topic_id=topic_id, manifests=manifests, chunks=chunks,
+    return TurnSnapshot(policy=policy, topic_id=topic_id, manifests=manifests, chunks=tuple(chunks),
                         facts=facts, graph_version=graph_version,
                         manifest_versions={source: UUID(manifest.manifest_version)
                                            for source, manifest in manifests.items()},
-                        request_time=now)
+                        request_time=now, known_topics=frozenset(t.topic_id for t in topics))
 
 
 def body_hash(text: str) -> str:

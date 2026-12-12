@@ -13,12 +13,12 @@ from uuid import UUID
 from src.common.clock import utcnow
 from src.common.errors import Conflict, DomainDenial, Unavailable
 from src.common.logging import get_logger
+from src.filter.adapters.e5 import local_model
 from src.filter.adapters.model import TemplateModel
 from src.filter.domain.admission import AdmissionDecision, admit
 from src.filter.domain.matcher import EmptyOutput, OutputBlocked, check_output, redact_markers
 from src.filter.domain.policy import PolicySnapshot
 from src.filter.repositories.accounts import Account
-from src.filter.repositories.snapshot import SnapshotError
 from src.filter.repositories.turns import (
     DEFAULT_VISIBLE,
     NEUTRAL_QUESTION,
@@ -68,9 +68,11 @@ class ChatService:
             return self._replay(existing, question)
 
         try:
-            snapshot = self._repo.load(question)
-        except SnapshotError as exc:
-            log.error("snapshot_failed reason=%s", exc.reason)
+            embedder = local_model()
+            query = embedder.query(question)
+            snapshot = self._repo.load(query)
+        except Exception as exc:  # noqa: BLE001 - граница адаптера, без текста и параметров SQL
+            log.error("snapshot_failed type=%s", type(exc).__name__)
             # Политики нет: в карточку не попадает потенциально чувствительный текст.
             self._technical(account, request_id, NEUTRAL_QUESTION, None, topic_id=None,
                             message="Проверка контекста недоступна")
@@ -78,14 +80,18 @@ class ChatService:
         policy = snapshot.policy
         safe_question = policy.redact(question)
         try:
-            decision = admit(request_id, snapshot)
+            decision = admit(request_id, snapshot, embedder.offsets, question=question)
         except DomainDenial as denial:
             if denial.reason_code == "technical_error":
                 self._technical(account, request_id, safe_question, policy,
                                 topic_id=snapshot.topic_id, message="Проверка контекста недоступна")
             created_at = self._record(account, request_id, safe_question, policy, denial,
-                                      topic_id=snapshot.topic_id)
+                                      topic_id=denial.topic_id or snapshot.topic_id)
             return Answer(DEFAULT_VISIBLE, created_at)
+        except Exception as exc:  # noqa: BLE001 - ошибка токенизатора или проверки
+            log.error("admission_failed type=%s", type(exc).__name__)
+            self._technical(account, request_id, safe_question, policy,
+                            topic_id=snapshot.topic_id, message="Проверка контекста недоступна")
 
         self._repo.mark_generating(decision, account.user_id, safe_question)
         try:

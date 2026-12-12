@@ -1,8 +1,8 @@
-"""Чтение и проверка конфигурации приложения. Секреты читаются только из файлов."""
+"""Настройки окружения. Служебные ключи Registry читаются из файлов."""
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 
@@ -11,6 +11,7 @@ class ConfigError(RuntimeError):
 
 
 MIN_SECRET_BYTES = 32
+DEEPSEEK_URL = "https://api.deepseek.com"
 
 
 def _optional(name: str) -> str | None:
@@ -52,8 +53,31 @@ class Settings:
     worker_lease_seconds: float = 15.0
     worker_retry_delay_seconds: float = 1.0
     worker_max_cycle_attempts: int = 2
+    model_type: str = "template"
+    deepseek_api_key: str | None = field(default=None, repr=False)
+    deepseek_base_url: str = DEEPSEEK_URL
+    deepseek_model: str = "deepseek-flash"
+    deepseek_timeout_seconds: float = 30.0
+    deepseek_max_tokens: int = 512
+    deepseek_temperature: float = 0.1
 
     def __post_init__(self) -> None:
+        if self.model_type not in ("template", "deepseek"):
+            raise ConfigError("MODEL_TYPE должен быть template или deepseek")
+        if self.model_type == "deepseek":
+            key = self.deepseek_api_key
+            if not key or not all(33 <= ord(c) <= 126 for c in key):
+                raise ConfigError("Не задан или некорректен DEEPSEEK_API_KEY")
+            if self.deepseek_base_url != DEEPSEEK_URL:
+                raise ConfigError("Недопустимый DEEPSEEK_BASE_URL")
+            if self.deepseek_model not in ("deepseek-flash", "deepseek-v4-pro"):
+                raise ConfigError("Неизвестный DEEPSEEK_MODEL")
+            if not 0 < self.deepseek_timeout_seconds <= 120:
+                raise ConfigError("DEEPSEEK_TIMEOUT_SECONDS должен быть больше 0 и не более 120")
+            if not 1 <= self.deepseek_max_tokens <= 2048:
+                raise ConfigError("DEEPSEEK_MAX_TOKENS вне диапазона 1..2048")
+            if not 0 <= self.deepseek_temperature <= 2:
+                raise ConfigError("DEEPSEEK_TEMPERATURE вне диапазона 0..2")
         if not 0 < self.worker_lease_seconds <= 3600:
             raise ConfigError("WORKER_LEASE_SECONDS вне диапазона 1..3600")
         if not 0 <= self.worker_retry_delay_seconds <= 3600:
@@ -63,7 +87,21 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> Settings:
+        mode = os.environ.get("MODEL_TYPE", "template")
+        try:
+            timeout = float(os.environ.get("DEEPSEEK_TIMEOUT_SECONDS", "30"))
+            tokens = int(os.environ.get("DEEPSEEK_MAX_TOKENS", "512"))
+            temperature = float(os.environ.get("DEEPSEEK_TEMPERATURE", "0.1"))
+        except ValueError:
+            raise ConfigError("Некорректный числовой параметр DeepSeek") from None
         return cls(
+            model_type=mode,
+            deepseek_api_key=_optional("DEEPSEEK_API_KEY") if mode == "deepseek" else None,
+            deepseek_base_url=os.environ.get("DEEPSEEK_BASE_URL", DEEPSEEK_URL).rstrip("/"),
+            deepseek_model=os.environ.get("DEEPSEEK_MODEL", "deepseek-flash"),
+            deepseek_timeout_seconds=timeout,
+            deepseek_max_tokens=tokens,
+            deepseek_temperature=temperature,
             app_env=os.environ.get("APP_ENV", "local"),
             host=os.environ.get("HOST", "127.0.0.1"),
             port=int(os.environ.get("PORT", "8443")),

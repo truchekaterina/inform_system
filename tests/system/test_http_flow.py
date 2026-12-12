@@ -31,7 +31,7 @@ def make_settings(tmp_path: Path, filter_conninfo: str) -> Settings:
 
 
 @pytest.fixture
-def client(filter_conninfo, owner, prepared, clean, tmp_path):
+def client(filter_conninfo, owner, prepared, clean, tmp_path, indexed):
     app = create_app(make_settings(tmp_path, filter_conninfo))
     with TestClient(app, base_url=BASE, follow_redirects=False) as test_client:
         yield test_client
@@ -163,6 +163,9 @@ def test_chat_rejects_client_request_id(client):
     extra = client.post("/api/v1/chat/messages", headers=headers,
                         json={"question": "вопрос", "request_id": str(uuid4())})
     assert extra.status_code == 422
+    topic = client.post("/api/v1/chat/messages", headers=headers,
+                        json={"question": "вопрос", "topic_id": "leave"})
+    assert topic.status_code == 422
     document = client.post("/api/v1/chat/messages", headers=headers,
                            json={"question": "вопрос", "document_text": "текст"})
     assert document.status_code == 422
