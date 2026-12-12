@@ -12,17 +12,19 @@ from fastapi.templating import Jinja2Templates
 
 from src.common.config import Settings
 from src.common.db import Database
-from src.common.errors import AppError
+from src.common.errors import AppError, error_body
 from src.common.logging import configure, get_logger
+from src.common.middleware import BodyLimitMiddleware, trace_id
 from src.filter.api.deps import build_core
 from src.filter.api.routes_admin import router as admin_router
 from src.filter.api.routes_auth import router as auth_router
 from src.filter.api.routes_chat import router as chat_router
 from src.filter.api.routes_health import router as health_router
 from src.filter.api.routes_journal import router as journal_router
-from src.filter.api.security import BodyLimitMiddleware, SecurityHeadersMiddleware
+from src.filter.api.security import SecurityHeadersMiddleware
 
 BASE_DIR = Path(__file__).resolve().parents[3]
+MAX_API_BODY_BYTES = 256 * 1024
 log = get_logger(__name__)
 
 
@@ -35,6 +37,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         db = Database(settings.require_filter_db(), name="filter")
         db.open()
         app.state.core = build_core(settings, db)
+        # Восстановление до приёма запросов: прерванные сообщения закрываются событием.
+        recovered = app.state.core.chat.recover_interrupted()
+        if recovered:
+            log.warning("interrupted_messages_recovered count=%s", recovered)
         log.info("filter_started env=%s", settings.app_env)
         try:
             yield
@@ -42,12 +48,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             db.close()
             log.info("filter_stopped")
 
-    app = FastAPI(title="Filter", version="2.0.0", lifespan=lifespan,
+    app = FastAPI(title="Filter", version="5.0.0", lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url=None)
     app.state.templates = Jinja2Templates(directory=str(BASE_DIR / "ui" / "templates"))
     app.state.settings = settings
+    app.add_middleware(BodyLimitMiddleware, limit=MAX_API_BODY_BYTES)
+    # Заголовки безопасности должны попасть и на ответ 413 от ограничителя тела.
     app.add_middleware(SecurityHeadersMiddleware)
-    app.add_middleware(BodyLimitMiddleware)
     app.mount("/static", StaticFiles(directory=str(BASE_DIR / "ui" / "static")), name="static")
 
     for router in (health_router, auth_router, chat_router, journal_router, admin_router):
@@ -55,20 +62,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.exception_handler(AppError)
     async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:
-        return JSONResponse({"error": exc.code, "message": str(exc)},
+        return JSONResponse(error_body(exc.code, str(exc), trace_id(request)),
                             status_code=exc.status_code)
 
     @app.exception_handler(RequestValidationError)
     async def handle_validation(request: Request, exc: RequestValidationError) -> JSONResponse:
-        fields = sorted({str(item["loc"][-1]) for item in exc.errors()})
-        return JSONResponse({"error": "validation_error", "message": "Некорректные данные",
-                             "fields": fields}, status_code=422)
+        log.info("validation_failed fields=%s",
+                 sorted({str(item["loc"][-1]) for item in exc.errors()}))
+        return JSONResponse(error_body("validation_error", "Некорректные данные",
+                                       trace_id(request)), status_code=422)
 
     @app.exception_handler(Exception)
     async def handle_unexpected(request: Request, exc: Exception) -> JSONResponse:
         log.exception("unhandled_error path=%s", request.url.path)
-        return JSONResponse({"error": "internal_error", "message": "Внутренняя ошибка"},
-                            status_code=500)
+        return JSONResponse(error_body("internal_error", "Внутренняя ошибка",
+                                       trace_id(request)), status_code=500)
 
     return app
 

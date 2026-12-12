@@ -1,30 +1,34 @@
 "use strict";
 
+const REFUSAL_TEXT = "Ответ отклонён";
+const STATUS_TITLES = {
+  pass: "ответ выдан",
+  refused: "отказ",
+  technical_error: "техническая ошибка",
+  generating: "обработка",
+  pending: "ожидает",
+  sending: "отправка",
+  delivered: "доставлено",
+  failed: "ошибка"
+};
+
 function csrfToken() {
   const match = document.cookie.match(/(?:^|;\s*)csrf=([^;]+)/);
   return match ? decodeURIComponent(match[1]) : "";
 }
 
-function newRequestId() {
-  if (window.crypto && crypto.randomUUID) {
-    return crypto.randomUUID();
+async function apiRequest(url, options = {}) {
+  const method = options.method || "GET";
+  const headers = Object.assign({}, options.headers);
+  let body = options.body;
+  if (body !== undefined && typeof body !== "string") {
+    headers["Content-Type"] = "application/json";
+    body = JSON.stringify(body);
   }
-  const bytes = new Uint8Array(16);
-  crypto.getRandomValues(bytes);
-  bytes[6] = (bytes[6] & 0x0f) | 0x40;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-  return hex.slice(0, 8) + "-" + hex.slice(8, 12) + "-" + hex.slice(12, 16) + "-" +
-    hex.slice(16, 20) + "-" + hex.slice(20);
-}
-
-async function postJson(url, body) {
-  const response = await fetch(url, {
-    method: "POST",
-    credentials: "same-origin",
-    headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken() },
-    body: JSON.stringify(body)
-  });
+  if (method !== "GET" && method !== "HEAD") {
+    headers["X-CSRF-Token"] = csrfToken();
+  }
+  const response = await fetch(url, { method, body, headers, credentials: "same-origin" });
   let data = {};
   try {
     data = await response.json();
@@ -32,9 +36,80 @@ async function postJson(url, body) {
     data = {};
   }
   if (!response.ok) {
-    throw new Error(data.message || "Ошибка " + response.status);
+    const message = data && data.error && data.error.message
+      ? data.error.message
+      : "Ошибка " + response.status;
+    const failure = new Error(message);
+    failure.status = response.status;
+    throw failure;
   }
   return data;
+}
+
+function formatDate(value) {
+  if (!value) {
+    return "—";
+  }
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return String(value);
+  }
+  return date.toLocaleString("ru-RU") + " UTC";
+}
+
+function formatStatus(status) {
+  return STATUS_TITLES[status] || status || "—";
+}
+
+function showError(element, message) {
+  if (!element) {
+    return;
+  }
+  element.textContent = message || "";
+  element.hidden = !message;
+}
+
+function setLoading(button, busy) {
+  if (button) {
+    button.disabled = busy;
+  }
+}
+
+function renderHistory(items) {
+  const body = document.getElementById("history-body");
+  if (!body) {
+    return;
+  }
+  body.replaceChildren();
+  if (!items.length) {
+    const row = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 4;
+    cell.textContent = "Обращений пока нет.";
+    row.appendChild(cell);
+    body.appendChild(row);
+    return;
+  }
+  items.forEach((item) => {
+    const row = document.createElement("tr");
+    const values = [formatDate(item.created_at), item.topic_id || "—",
+      formatStatus(item.decision), item.visible_text || "—"];
+    values.forEach((value) => {
+      const cell = document.createElement("td");
+      cell.textContent = value;
+      row.appendChild(cell);
+    });
+    body.appendChild(row);
+  });
+}
+
+async function loadHistory() {
+  try {
+    const data = await apiRequest("/api/v1/chat/messages");
+    renderHistory(data.items || []);
+  } catch (error) {
+    renderHistory([]);
+  }
 }
 
 function setupChat() {
@@ -45,8 +120,6 @@ function setupChat() {
   const status = document.getElementById("chat-status");
   const answerBox = document.getElementById("chat-answer");
   const answerText = document.getElementById("chat-text");
-  const refusalBox = document.getElementById("chat-refusal");
-  const refusalText = document.getElementById("chat-refusal-text");
   const button = form.querySelector("button");
   const field = document.getElementById("question");
 
@@ -56,50 +129,36 @@ function setupChat() {
     if (!question) {
       return;
     }
-    button.disabled = true;
+    setLoading(button, true);
+    showError(status, "");
     status.textContent = "Проверка контекста и генерация…";
     answerBox.hidden = true;
-    refusalBox.hidden = true;
     try {
-      const data = await postJson("/api/chat", { request_id: newRequestId(), question });
-      if (data.refused) {
-        refusalText.textContent = data.visible_text;
-        refusalBox.hidden = false;
-      } else {
-        answerText.textContent = data.visible_text;
-        answerBox.hidden = false;
-      }
+      const data = await apiRequest("/api/v1/chat/messages", { method: "POST",
+        body: { question } });
+      const refusal = data.visible_text === REFUSAL_TEXT;
+      answerText.textContent = data.visible_text;
+      answerBox.hidden = false;
+      answerBox.classList.toggle("refusal", refusal);
       status.textContent = "";
+      field.value = "";
+      await loadHistory();
     } catch (error) {
-      status.textContent = "Не удалось получить ответ: " + error.message;
+      showError(status, "Не удалось получить ответ: " + error.message);
     } finally {
-      button.disabled = false;
+      setLoading(button, false);
     }
   });
+  loadHistory();
 }
 
 function setupAdmin() {
   const policyForm = document.getElementById("policy-form");
-  const policyStatus = document.getElementById("policy-status");
-  document.querySelectorAll(".toggle-source").forEach((button) => {
-    button.addEventListener("click", async () => {
-      const source = button.dataset.source;
-      const active = button.dataset.active === "true";
-      button.disabled = true;
-      try {
-        await postJson("/api/admin/sources/" + encodeURIComponent(source) + "/state",
-          { active: !active });
-        window.location.reload();
-      } catch (error) {
-        button.disabled = false;
-        window.alert("Не удалось изменить источник: " + error.message);
-      }
-    });
-  });
-
   if (!policyForm) {
     return;
   }
+  const policyStatus = document.getElementById("policy-status");
+  const button = policyForm.querySelector("button");
   policyForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     const lines = (id) => document.getElementById(id).value
@@ -108,10 +167,11 @@ function setupAdmin() {
     try {
       specs = JSON.parse(document.getElementById("specs").value);
     } catch (error) {
-      policyStatus.textContent = "Правила графа должны быть корректным JSON.";
+      showError(policyStatus, "Правила графа должны быть корректным JSON.");
       return;
     }
     const payload = {
+      expected_version_id: document.getElementById("expected_version_id").value,
       phrases: lines("phrases"),
       markers: lines("markers"),
       n: Number(document.getElementById("n").value),
@@ -119,12 +179,22 @@ function setupAdmin() {
       predicate_specs: specs,
       comment: document.getElementById("comment").value || null
     };
+    setLoading(button, true);
+    showError(policyStatus, "");
     policyStatus.textContent = "Публикация…";
     try {
-      const data = await postJson("/api/admin/policy", payload);
+      const data = await apiRequest("/api/v1/rules", { method: "PUT", body: payload });
       policyStatus.textContent = "Опубликована версия " + data.version_id;
+      window.setTimeout(() => window.location.reload(), 800);
     } catch (error) {
-      policyStatus.textContent = "Не удалось опубликовать: " + error.message;
+      if (error.status === 409) {
+        showError(policyStatus,
+          "Политика была изменена. Обновите страницу и повторите изменение");
+      } else {
+        showError(policyStatus, "Не удалось опубликовать: " + error.message);
+      }
+    } finally {
+      setLoading(button, false);
     }
   });
 }
@@ -133,3 +203,4 @@ document.addEventListener("DOMContentLoaded", () => {
   setupChat();
   setupAdmin();
 });
+

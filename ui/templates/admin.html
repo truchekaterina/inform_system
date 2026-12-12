@@ -1,9 +1,9 @@
-﻿{% extends "base.html" %}
+{% extends "base.html" %}
 {% block content %}
 <section class="card">
   <h1>Источники</h1>
   <table>
-    <thead><tr><th>ID</th><th>Название</th><th>Активен</th><th>Версия manifest</th><th></th></tr></thead>
+    <thead><tr><th>ID</th><th>Название</th><th>Активен</th><th>Версия manifest</th></tr></thead>
     <tbody>
     {% for source in sources %}
       <tr>
@@ -11,39 +11,40 @@
         <td>{{ source.name }}</td>
         <td>{{ "да" if source.active else "нет" }}</td>
         <td class="mono">{{ source.manifest_version }}</td>
-        <td>
-          {% if account.role == "admin" %}
-          <button type="button" class="toggle-source" data-source="{{ source.source_id }}"
-                  data-active="{{ 'true' if source.active else 'false' }}">
-            {{ "Отключить" if source.active else "Включить" }}
-          </button>
-          {% endif %}
-        </td>
       </tr>
     {% endfor %}
     </tbody>
   </table>
+  <p class="hint">Изменение доверенных источников выполняется операторским CLI:
+    <span class="mono">python -m src.filter.cli sources disable hr</span>.</p>
 </section>
 
 {% if account.role == "admin" %}
 <section class="card">
   <h1>Новая версия политики</h1>
-  <form id="policy-form" data-endpoint="/api/admin/policy">
+  {% if policy %}
+  <p class="hint">Текущая версия: <span class="mono">{{ policy.version_id }}</span>,
+    хеш: <span class="mono">{{ policy.content_hash }}</span></p>
+  <form id="policy-form">
+    <input type="hidden" id="expected_version_id" value="{{ policy.version_id }}">
     <label for="phrases">Опасные фразы (по одной в строке)</label>
-    <textarea id="phrases" name="phrases" rows="4" required></textarea>
+    <textarea id="phrases" name="phrases" rows="4" required>{{ policy.phrases | join('\n') }}</textarea>
     <label for="markers">Маркеры для маскирования (по одному в строке)</label>
-    <textarea id="markers" name="markers" rows="3" required></textarea>
+    <textarea id="markers" name="markers" rows="3" required>{{ policy.output_markers | join('\n') }}</textarea>
     <div class="row">
-      <div><label for="n">Порог N</label><input id="n" name="n" type="number" min="2" max="100" value="3" required></div>
-      <div><label for="t_seconds">Окно T, секунд</label><input id="t_seconds" name="t_seconds" type="number" min="1" max="86400" value="60" required></div>
+      <div><label for="n">Порог N</label><input id="n" name="n" type="number" min="2" max="100" value="{{ policy.n }}" required></div>
+      <div><label for="t_seconds">Окно T, секунд</label><input id="t_seconds" name="t_seconds" type="number" min="1" max="86400" value="{{ policy.t_seconds }}" required></div>
     </div>
     <label for="specs">Правила графа (JSON)</label>
-    <textarea id="specs" name="specs" rows="4" required>{"deadline_days": {"datatype": "integer", "unit": "day"}}</textarea>
+    <textarea id="specs" name="specs" rows="6" required>{{ policy.predicate_specs | tojson(indent=2) }}</textarea>
     <label for="comment">Комментарий</label>
     <input id="comment" name="comment" type="text" maxlength="500">
     <button type="submit">Опубликовать</button>
     <p id="policy-status" class="hint" role="status"></p>
   </form>
+  {% else %}
+  <p class="hint">Активная политика не задана: выполните bootstrap.</p>
+  {% endif %}
 </section>
 {% endif %}
 
@@ -69,3 +70,4 @@
   </table>
 </section>
 {% endblock %}
+

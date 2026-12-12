@@ -7,6 +7,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from src.common.errors import AppError
 from src.filter.api.deps import Core, get_core
 from src.filter.api.security import (
+    accepts_html,
     clear_session_cookies,
     optional_session,
     require_origin,
@@ -40,6 +41,9 @@ def login(request: Request, login: str = Form(..., max_length=64),
     try:
         bundle = core.auth.login(login, password, client)
     except AppError as exc:
+        if not accepts_html(request):
+            # API-клиент получает единый JSON-формат ошибки через обработчик AppError.
+            raise
         return request.app.state.templates.TemplateResponse(
             request=request, name="login.html",
             context={"title": "Вход", "error": str(exc)}, status_code=exc.status_code)

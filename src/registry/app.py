@@ -1,4 +1,8 @@
-"""Реестр карточек отказов: приём DTO v2 и выгрузка под служебным ключом."""
+"""Реестр карточек отказов: приём DTO v2 и выгрузка под служебным ключом.
+
+Внутренний API реестра — `/db/v1` (раздел 11 ТЗ). Ограничение размера тела и формат
+ошибок общие с Filter.
+"""
 from __future__ import annotations
 
 import csv
@@ -7,14 +11,16 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 
 from fastapi import FastAPI, Header, Query, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse
 
 from src.common.config import ConfigError, Settings
-from src.common.contracts import CardEnvelope
+from src.common.contracts import LEVELS, MAX_CARD_BYTES, REASON_CODES, CardEnvelope
 from src.common.crypto import equal
 from src.common.db import Database
-from src.common.errors import AppError, NotFound, Unauthorized
+from src.common.errors import AppError, NotFound, Unauthorized, error_body
 from src.common.logging import configure, get_logger
+from src.common.middleware import BodyLimitMiddleware, trace_id
 from src.registry.repository import RegistryRepository
 
 CSV_HEADER = ["event_id", "request_id", "user_id", "created_at", "stage", "reason_code",
@@ -60,8 +66,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             db.close()
 
-    app = FastAPI(title="Registry", version="2.0.0", lifespan=lifespan,
+    app = FastAPI(title="Registry", version="5.0.0", lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(BodyLimitMiddleware, limit=MAX_CARD_BYTES)
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
@@ -73,7 +80,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return {"status": "ready"}
         return JSONResponse({"status": "not_ready"}, status_code=503)
 
-    @app.post("/v2/cards")
+    @app.get("/db/v1/health")
+    def health(request: Request):
+        if request.app.state.db.ping():
+            return {"status": "ok"}
+        return JSONResponse({"status": "not_ready"}, status_code=503)
+
+    @app.get("/db/v1/codes")
+    def codes(request: Request, x_service_key: str | None = Header(default=None)):
+        _authorize(request, x_service_key, write=False)
+        return {"items": list(REASON_CODES)}
+
+    @app.get("/db/v1/levels")
+    def levels(request: Request, x_service_key: str | None = Header(default=None)):
+        _authorize(request, x_service_key, write=False)
+        return {"items": list(LEVELS)}
+
+    @app.post("/db/v1/cards")
     def accept(envelope: CardEnvelope, request: Request,
                x_service_key: str | None = Header(default=None)):
         _authorize(request, x_service_key, write=True)
@@ -82,7 +105,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return JSONResponse(content=ack.model_dump(mode="json"),
                             status_code=201 if inserted else 200)
 
-    @app.get("/v2/cards/{event_id}")
+    @app.get("/db/v1/cards/{event_id}")
     def card(event_id: str, request: Request, x_service_key: str | None = Header(default=None)):
         _authorize(request, x_service_key, write=False)
         row = request.app.state.repo.get(event_id)
@@ -91,7 +114,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"card": row["card"], "payload_hash": row["payload_hash"],
                 "received_at": row["received_at"]}
 
-    @app.get("/v2/cards")
+    @app.get("/db/v1/cards")
     def list_cards(request: Request, limit: int = Query(50, ge=1, le=200),
                    reason_code: str | None = Query(None, max_length=64),
                    level: str | None = Query(None, max_length=2),
@@ -99,9 +122,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         _authorize(request, x_service_key, write=False)
         items = request.app.state.repo.list_cards(limit=limit, reason_code=reason_code,
                                                   level=level)
-        return {"items": items}
+        return {"items": items, "total": len(items)}
 
-    @app.get("/v2/cards.csv", response_class=PlainTextResponse)
+    @app.get("/db/v1/cards.csv", response_class=PlainTextResponse)
     def export_csv(request: Request, start: datetime | None = None,
                    end: datetime | None = None,
                    reason_code: str | None = Query(None, max_length=64),
@@ -120,9 +143,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                  headers={"Content-Disposition":
                                           'attachment; filename="cards.csv"'})
 
+    @app.exception_handler(RequestValidationError)
+    async def handle_validation(request: Request, exc: RequestValidationError):
+        log.info("validation_failed path=%s", request.url.path)
+        return JSONResponse(error_body("validation_error", "Некорректные данные",
+                                       trace_id(request)), status_code=422)
+
     @app.exception_handler(AppError)
     async def handle_app_error(request: Request, exc: AppError):
-        return JSONResponse({"error": exc.code, "message": str(exc)},
+        return JSONResponse(error_body(exc.code, str(exc), trace_id(request)),
                             status_code=exc.status_code)
 
     return app
@@ -140,3 +169,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+

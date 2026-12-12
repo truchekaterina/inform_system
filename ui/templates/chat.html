@@ -2,9 +2,9 @@
 {% block content %}
 <section class="card">
   <h1>Вопрос ассистенту</h1>
-  <form id="chat-form" data-endpoint="/api/chat">
+  <form id="chat-form">
     <label for="question">Вопрос</label>
-    <textarea id="question" name="question" rows="4" maxlength="4000" required></textarea>
+    <textarea id="question" name="question" rows="4" maxlength="4096" required></textarea>
     <button type="submit">Отправить</button>
   </form>
   <p id="chat-status" class="hint" role="status"></p>
@@ -12,9 +12,16 @@
     <h2>Ответ</h2>
     <p id="chat-text"></p>
   </article>
-  <article id="chat-refusal" class="refusal" hidden>
-    <h2>Ответ отклонён</h2>
-    <p id="chat-refusal-text"></p>
-  </article>
+</section>
+
+<section class="card">
+  <h1>Мои обращения</h1>
+  <table>
+    <thead><tr><th>Время</th><th>Тема</th><th>Решение</th><th>Текст</th></tr></thead>
+    <tbody id="history-body">
+      <tr><td colspan="4">Загрузка…</td></tr>
+    </tbody>
+  </table>
 </section>
 {% endblock %}
+

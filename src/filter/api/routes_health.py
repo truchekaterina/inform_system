@@ -19,3 +19,11 @@ def readyz(core: Core = Depends(get_core)):
     if core.filter_db.ping():
         return {"status": "ready"}
     return JSONResponse({"status": "not_ready"}, status_code=503)
+
+
+@router.get("/health")
+def health(core: Core = Depends(get_core)):
+    """Минимальная проверка для раздела 11 ТЗ: 200 или 503 без подробностей."""
+    if core.filter_db.ping():
+        return {"status": "ok"}
+    return JSONResponse({"status": "not_ready"}, status_code=503)
