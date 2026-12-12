@@ -1,13 +1,13 @@
 """Сверка утверждений выдачи с действующим срезом графа знаний (RDFLib)."""
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import Any, Iterable, Mapping
+from typing import Any
 from urllib.parse import quote
 
 from rdflib import Dataset, Literal, URIRef
 from rdflib.namespace import XSD
-
 
 SCOPE_PREFIX = "urn:scope:"
 SUBJECT_PREFIX = "urn:subject:"

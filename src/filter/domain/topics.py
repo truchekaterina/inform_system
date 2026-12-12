@@ -1,17 +1,11 @@
 """Определение темы запроса по ключевым словам тематического справочника."""
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Iterable
-from unicodedata import normalize
 
-MAX_TOPICS = 200
-MAX_KEYWORDS = 200
-MAX_KEYWORD_LENGTH = 128
-
-
-def folded(text: str) -> str:
-    return normalize("NFC", text).casefold()
+from src.filter.domain.limits import MAX_KEYWORD_LENGTH, MAX_KEYWORDS, MAX_TOPICS
+from src.filter.domain.matcher import folded
 
 
 @dataclass(frozen=True)

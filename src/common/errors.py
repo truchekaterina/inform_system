@@ -12,12 +12,6 @@ class AppError(Exception):
         self.detail = detail
 
 
-class PayloadTooLarge(AppError):
-    status_code = 413
-    code = "payload_too_large"
-    message = "Размер запроса превышен"
-
-
 class Unauthorized(AppError):
     status_code = 401
     code = "unauthorized"

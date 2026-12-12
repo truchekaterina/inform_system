@@ -5,9 +5,8 @@ from dataclasses import replace
 from datetime import timedelta
 
 import pytest
+from src.filter.domain.manifest import MAX_CHUNKS, ProvenanceError, context_digest, verified_context
 
-from src.filter.domain.manifest import (MAX_CHUNKS, ProvenanceError, context_digest,
-                                        verified_context)
 from tests.unit.conftest import LATER, NOW, TEXT, make_chunk, make_manifest
 
 

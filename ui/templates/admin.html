@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+﻿{% extends "base.html" %}
 {% block content %}
 <section class="card">
   <h1>Источники</h1>
@@ -35,7 +35,7 @@
     <textarea id="markers" name="markers" rows="3" required></textarea>
     <div class="row">
       <div><label for="n">Порог N</label><input id="n" name="n" type="number" min="2" max="100" value="3" required></div>
-      <div><label for="t_seconds">Окно T, секунд</label><input id="t_seconds" name="t_seconds" type="number" min="1" max="86400" value="600" required></div>
+      <div><label for="t_seconds">Окно T, секунд</label><input id="t_seconds" name="t_seconds" type="number" min="1" max="86400" value="60" required></div>
     </div>
     <label for="specs">Правила графа (JSON)</label>
     <textarea id="specs" name="specs" rows="4" required>{"deadline_days": {"datatype": "integer", "unit": "day"}}</textarea>

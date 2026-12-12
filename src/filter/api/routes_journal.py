@@ -1,16 +1,16 @@
 """Журнал обращений и событий ИБ."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import HTMLResponse
 
+from src.common.clock import utcnow
 from src.common.errors import NotFound
 from src.filter.api.deps import STAFF_ROLES, Core, current_session, get_core
 from src.filter.repositories.accounts import Session
-
 
 router = APIRouter()
 
@@ -72,6 +72,6 @@ def summary_api(hours: int = Query(24, ge=1, le=720),
                 session: Session = Depends(current_session),
                 core: Core = Depends(get_core)):
     core.require_roles(session, STAFF_ROLES)
-    from datetime import timedelta, timezone
-    since = datetime.now(timezone.utc) - timedelta(hours=hours)
+    since = utcnow() - timedelta(hours=hours)
     return core.journal.summary(since)
+

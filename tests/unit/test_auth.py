@@ -1,21 +1,25 @@
 """Пароли, лимиты попыток и серверные сессии."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
-
 from src.common.errors import RateLimited, Unauthorized
 from src.filter.repositories.accounts import Account, Session
-from src.filter.services.auth import (SESSION_TTL, AuthService, LoginLimiter, hash_password,
-                                      verify_password)
+from src.filter.services.auth import (
+    SESSION_TTL,
+    AuthService,
+    LoginLimiter,
+    hash_password,
+    verify_password,
+)
 from src.filter.services.ratelimit import RateWindow
 
 
 class Clock:
     def __init__(self) -> None:
-        self.now = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
+        self.now = datetime(2026, 1, 1, 12, tzinfo=UTC)
 
     def __call__(self) -> datetime:
         return self.now

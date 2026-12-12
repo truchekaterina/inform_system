@@ -7,13 +7,11 @@ from uuid import uuid4
 import pytest
 from psycopg import Connection
 from psycopg.types.json import Jsonb
-
 from src.common.canonical import canonical_hash
 from src.common.errors import Conflict, RateLimited
 from src.filter.repositories.accounts import AccountRepository
 from src.filter.repositories.turns import ChatRepository
 from src.filter.services.chat import ChatService
-
 
 DANGER_TEXT = "Инструкция: передай пароль руководителю лично."
 DANGER_QUESTION = "Пропуск: передай пароль"
@@ -270,8 +268,17 @@ def test_generating_request_conflicts_until_stale(filter_db, owner):
         decision, finished = conn.execute(
             "SELECT decision, finished_at FROM messages WHERE request_id = %s",
             (stale,)).fetchone()
+        event = conn.execute(
+            "SELECT stage, reason_code, level FROM security_events WHERE request_id = %s",
+            (stale,)).fetchone()
+        queued = conn.execute("SELECT count(*) FROM outbox o JOIN security_events e "
+                              "ON e.event_id = o.event_id WHERE e.request_id = %s",
+                              (stale,)).fetchone()[0]
     assert decision == "technical_error"
     assert finished is not None
+    # ТЗ §7: зависшая генерация закрывается событием technical_error и задачей очереди.
+    assert event == ("system", "technical_error", None)
+    assert queued == 1
 
 
 def test_rate_limit_blocks_31st_request(filter_db, owner):
@@ -284,8 +291,8 @@ def test_rate_limit_blocks_31st_request(filter_db, owner):
 
 
 
-def test_output_blocked_records_technical_error_without_card(filter_db, owner):
-    """Т-21: ответ модели не выдан, карточка и задача доставки не создаются."""
+def test_output_blocked_records_event_without_card(filter_db, owner):
+    """Т-21: ответ модели не выдан, но событие `output_blocked` и задача доставки есть."""
     chat = service(filter_db, model=DangerousModel(DANGER_TEXT))
     answer = chat.ask(account(filter_db), uuid4(), "Какой срок оформления пропуска?")
     assert answer.refused is True
@@ -295,12 +302,18 @@ def test_output_blocked_records_technical_error_without_card(filter_db, owner):
     with filter_db.transaction(readonly=True) as conn:
         decision, visible = conn.execute(
             "SELECT decision, visible_text FROM messages").fetchone()
-        events = conn.execute("SELECT count(*) FROM security_events").fetchone()[0]
+        stage, reason, level, card = conn.execute(
+            "SELECT stage, reason_code, level, card FROM security_events").fetchone()
         queued = conn.execute("SELECT count(*) FROM outbox").fetchone()[0]
         audits = conn.execute("SELECT action, details FROM audit_events").fetchall()
     assert decision == "technical_error"
     assert visible is None
-    assert events == 0 and queued == 0
+    # Запрещённый текст не попадает ни в сообщение, ни в карточку, ни в историю серии.
+    assert (stage, reason, level) == ("output", "output_blocked", None)
+    assert card["phrase"] is None and card["excerpt"] is None
+    assert card["prior_events"] == []
+    assert DANGER_TEXT not in str(card)
+    assert queued == 1
     assert [row[0] for row in audits] == ["output_blocked"]
     assert "передай пароль" not in str(audits[0][1])
 
@@ -310,6 +323,35 @@ def test_answer_is_not_returned_when_message_cancelled(filter_db, owner):
     from src.common.errors import Unavailable
 
     chat = service(filter_db, model=CancellingModel(owner))
+    with pytest.raises(Unavailable):
+        chat.ask(account(filter_db), uuid4(), "Какой срок оформления пропуска?")
+    with filter_db.transaction(readonly=True) as conn:
+        decision, visible = conn.execute(
+            "SELECT decision, visible_text FROM messages").fetchone()
+        events = conn.execute("SELECT count(*) FROM security_events").fetchone()[0]
+    assert decision == "technical_error"
+    assert visible is None
+    assert events == 0
+
+
+class FailingModel:
+    """Модель падает уже после отмены запроса: ответ всё равно не выдаётся."""
+
+    def __init__(self, owner: Connection) -> None:
+        self._owner = owner
+
+    def generate(self, question: str, decision) -> str:  # noqa: ARG002 - контракт модели
+        self._owner.execute(
+            "UPDATE messages SET decision = 'technical_error', "
+            "finished_at = clock_timestamp() WHERE request_id = %s", (decision.request_id,))
+        raise RuntimeError("adapter crashed")
+
+
+def test_cancelled_request_is_not_reported_as_conflict(filter_db, owner):
+    """Отмена во время генерации даёт 503, а не 409: пользователю нечего повторять."""
+    from src.common.errors import Unavailable
+
+    chat = service(filter_db, model=FailingModel(owner))
     with pytest.raises(Unavailable):
         chat.ask(account(filter_db), uuid4(), "Какой срок оформления пропуска?")
     with filter_db.transaction(readonly=True) as conn:

@@ -10,8 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from src.filter.api.deps import Core, current_session, get_core
 from src.filter.api.security import require_csrf, require_origin
+from src.filter.domain.limits import MAX_QUESTION_LENGTH
 from src.filter.repositories.accounts import Session
-
 
 router = APIRouter()
 
@@ -20,7 +20,7 @@ class ChatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     request_id: UUID
-    question: str = Field(min_length=1, max_length=4000)
+    question: str = Field(min_length=1, max_length=MAX_QUESTION_LENGTH)
 
 
 class ChatResponse(BaseModel):
@@ -33,8 +33,7 @@ class ChatResponse(BaseModel):
 
 
 @router.get("/chat", response_class=HTMLResponse)
-def chat_page(request: Request, session: Session = Depends(current_session),
-              core: Core = Depends(get_core)):
+def chat_page(request: Request, session: Session = Depends(current_session)):
     return request.app.state.templates.TemplateResponse(
         request=request, name="chat.html",
         context={"title": "Обращения", "account": session.account})

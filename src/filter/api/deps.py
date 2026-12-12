@@ -15,7 +15,6 @@ from src.filter.repositories.turns import ChatRepository
 from src.filter.services.auth import AuthService
 from src.filter.services.chat import ChatService
 
-
 STAFF_ROLES = frozenset({"auditor", "admin"})
 
 

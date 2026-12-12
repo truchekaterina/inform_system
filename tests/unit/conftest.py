@@ -1,18 +1,16 @@
 """Общие фабрики доменных объектов для юнит-тестов."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from uuid import uuid4
 
 import pytest
-
 from src.filter.domain.admission import PolicySnapshot, TurnSnapshot
 from src.filter.domain.knowledge import Claim, Fact
 from src.filter.domain.manifest import Chunk, ChunkKey, ManifestEntry, SourceManifest
 
-
-NOW = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 LATER = NOW + timedelta(days=30)
 SPECS = {"deadline_days": {"datatype": "integer", "unit": "day"}}
 TEXT = "Срок оформления пропуска — 3 дня."

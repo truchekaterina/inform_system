@@ -1,17 +1,15 @@
 """Реестр: приём DTO v2, идемпотентность, ключи, выгрузка."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-
 from src.common.config import Settings
 from src.filter.domain.card import build_card, build_envelope
 from src.registry.app import create_app
-
 
 WRITE_KEY = "W" * 32
 READ_KEY = "R" * 32
@@ -23,7 +21,7 @@ def make_settings(tmp_path: Path, registry_conninfo: str) -> Settings:
     write_file = tmp_path / "write.key"
     read_file.write_bytes(READ_KEY.encode())
     write_file.write_bytes(WRITE_KEY.encode())
-    return Settings(app_env="test", host="127.0.0.1", port=8092, public_base_url=BASE,
+    return Settings(app_env="test", host="127.0.0.1", port=8092,
                     app_origin=BASE, registry_url=None, database_url_filter=None,
                     database_url_worker=None, database_url_operator=None,
                     database_url_registry=registry_conninfo, read_key_file=str(read_file),
@@ -39,7 +37,7 @@ def envelope(prior: bool = False) -> dict:
                      ] * (1 if prior else 0))
     card = build_card(event_id=uuid4(), request_id=uuid4(), user_id=uuid4(), topic_id="access",
                       policy_version_id=uuid4(),
-                      created_at=datetime(2026, 1, 1, 12, tzinfo=timezone.utc),
+                      created_at=datetime(2026, 1, 1, 12, tzinfo=UTC),
                       reason_code=reason, question="вопрос?",
                       phrase="передай пароль", excerpt="передай пароль",
                       prior_events=prior_events)

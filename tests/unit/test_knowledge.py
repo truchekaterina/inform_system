@@ -2,9 +2,8 @@
 from __future__ import annotations
 
 import pytest
+from src.filter.domain.knowledge import Claim, Fact, VerificationError, build_index, verify_claims
 
-from src.filter.domain.knowledge import (Claim, Fact, VerificationError, build_index,
-                                         verify_claims)
 from tests.unit.conftest import SPECS, make_fact
 
 

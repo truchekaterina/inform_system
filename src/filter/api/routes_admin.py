@@ -7,12 +7,18 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from src.filter.api.deps import (Core, admin_session, current_session, get_core,
-                                 staff_session)
+from src.filter.api.deps import Core, admin_session, current_session, get_core, staff_session
 from src.filter.api.security import require_csrf, require_origin
+from src.filter.domain.limits import (
+    MAX_MARKERS,
+    MAX_PHRASES,
+    MAX_SERIES_N,
+    MAX_SERIES_T,
+    MIN_SERIES_N,
+    MIN_SERIES_T,
+)
 from src.filter.repositories.accounts import Session
 from src.filter.services.auth import hash_password
-
 
 router = APIRouter()
 
@@ -20,10 +26,10 @@ router = APIRouter()
 class PolicyIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    phrases: list[str] = Field(min_length=1, max_length=100)
-    markers: list[str] = Field(min_length=1, max_length=100)
-    n: int = Field(ge=2, le=100)
-    t_seconds: int = Field(ge=1, le=86400)
+    phrases: list[str] = Field(min_length=1, max_length=MAX_PHRASES)
+    markers: list[str] = Field(min_length=1, max_length=MAX_MARKERS)
+    n: int = Field(ge=MIN_SERIES_N, le=MAX_SERIES_N)
+    t_seconds: int = Field(ge=MIN_SERIES_T, le=MAX_SERIES_T)
     predicate_specs: dict[str, dict[str, Any]]
     comment: str | None = Field(default=None, max_length=500)
 
@@ -81,10 +87,7 @@ def create_user(payload: UserIn, request: Request,
                 core: Core = Depends(get_core)):
     require_origin(request, core.settings.app_origin)
     require_csrf(request, session, core.auth)
-    try:
-        password_hash = hash_password(payload.password)
-    except ValueError:
-        raise
+    password_hash = hash_password(payload.password)
     account = core.accounts.create(payload.login, payload.role, password_hash)
     return {"user_id": str(account.user_id), "login": account.login, "role": account.role}
 

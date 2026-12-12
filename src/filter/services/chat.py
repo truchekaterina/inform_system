@@ -1,11 +1,13 @@
 """Конвейер обращения: снимок -> допуск -> генерация -> фиксация."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Callable, Protocol
+from typing import Protocol
 from uuid import UUID
 
+from src.common.clock import utcnow
 from src.common.errors import Conflict, DomainDenial, Unavailable
 from src.common.logging import get_logger
 from src.filter.adapters.model import TemplateModel
@@ -13,11 +15,13 @@ from src.filter.domain.admission import AdmissionDecision, PolicySnapshot, admit
 from src.filter.domain.matcher import find_phrase
 from src.filter.repositories.accounts import Account
 from src.filter.repositories.snapshot import SnapshotError
-from src.filter.repositories.turns import (DEFAULT_VISIBLE, ChatRepository, RefusalRecord,
-                                           StoredMessage)
-from src.filter.services.auth import utcnow
+from src.filter.repositories.turns import (
+    DEFAULT_VISIBLE,
+    ChatRepository,
+    RefusalRecord,
+    StoredMessage,
+)
 from src.filter.services.ratelimit import RateWindow
-
 
 log = get_logger(__name__)
 STALE_GENERATING_SECONDS = 300
@@ -90,8 +94,12 @@ class ChatService:
         except Exception:  # noqa: BLE001 - наружу уходит только факт недоступности
             log.exception("generation_failed")
             denial = DomainDenial("technical_error", "system")
-            self._record(account, request_id, question, snapshot.policy, denial,
-                         topic_id=decision.topic_id)
+            try:
+                self._record(account, request_id, question, snapshot.policy, denial,
+                             topic_id=decision.topic_id)
+            except Conflict:
+                # Обращение уже закрыто отменой или истёкшим `generating`: ответа нет.
+                raise Unavailable("Обработка запроса прервана") from None
             raise Unavailable("Генерация недоступна") from None
 
         created_at = self._repo.mark_answer(request_id, account.user_id, text)

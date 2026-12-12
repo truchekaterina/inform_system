@@ -3,13 +3,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Sequence
+from typing import Any
 from uuid import UUID
 
 from psycopg.rows import dict_row
 
 from src.common.db import Database
-
 
 MAX_PAGE = 100
 
@@ -57,9 +56,11 @@ class JournalRepository:
         params.append(limit)
         with self._db.transaction(readonly=True) as conn:
             with conn.cursor(row_factory=dict_row) as cur:
+                # Условия WHERE — фиксированные строки модуля, значения передаются параметрами.
                 cur.execute(
                     "SELECT request_id, created_at, topic_id, decision, question, visible_text "
-                    f"FROM messages {where} ORDER BY created_at DESC, request_id DESC LIMIT %s",
+                    f"FROM messages {where} "  # nosec B608
+                    "ORDER BY created_at DESC, request_id DESC LIMIT %s",
                     tuple(params))
                 rows = cur.fetchall()
         return [JournalItem(request_id=row["request_id"], created_at=row["created_at"],
@@ -89,7 +90,8 @@ class JournalRepository:
                     "SELECT e.event_id, e.request_id, e.user_id, e.created_at, e.stage, "
                     "e.reason_code, e.level, e.topic_id, e.payload_hash, o.state AS delivery_state "
                     "FROM security_events e LEFT JOIN outbox o ON o.event_id = e.event_id "
-                    f"{where} ORDER BY e.created_at DESC, e.event_id DESC LIMIT %s",
+                    f"{where} "  # nosec B608
+                    "ORDER BY e.created_at DESC, e.event_id DESC LIMIT %s",
                     tuple(params))
                 rows = cur.fetchall()
         return [EventItem(**row) for row in rows]

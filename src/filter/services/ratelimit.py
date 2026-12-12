@@ -1,15 +1,12 @@
 """Скользящее окно частоты обращений (30 запросов в минуту)."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
 import threading
-from typing import Callable
+from collections.abc import Callable
+from datetime import datetime, timedelta
 
+from src.common.clock import utcnow
 from src.common.errors import RateLimited
-
-
-def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 class RateWindow:

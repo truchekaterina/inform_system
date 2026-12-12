@@ -1,11 +1,10 @@
 """Токены сессий, CSRF и сравнение служебных ключей."""
 from __future__ import annotations
 
-from base64 import urlsafe_b64encode
-from hashlib import sha256
 import hmac
 import secrets
-
+from base64 import urlsafe_b64encode
+from hashlib import sha256
 
 TOKEN_BYTES = 32
 
@@ -24,7 +23,3 @@ def equal(left: bytes | str, right: bytes | str) -> bool:
     if isinstance(right, str):
         right = right.encode("utf-8")
     return hmac.compare_digest(left, right)
-
-
-def new_key() -> bytes:
-    return secrets.token_bytes(32)

@@ -4,7 +4,6 @@ from __future__ import annotations
 import logging
 import sys
 
-
 SENSITIVE_KEYS = ("password", "token", "csrf", "key", "secret", "authorization", "cookie")
 
 

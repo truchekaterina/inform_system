@@ -1,9 +1,9 @@
 """Каноническое представление и хеши контрактов (раздел 8.1 ТЗ)."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from hashlib import sha256
 import json
+from datetime import UTC, datetime
+from hashlib import sha256
 from typing import Any
 from uuid import UUID
 
@@ -25,10 +25,6 @@ def sha256_hex(data: bytes) -> str:
     return sha256(data).hexdigest()
 
 
-def text_hash(text: str) -> str:
-    return sha256_hex(text.encode("utf-8"))
-
-
 def canonical_hash(obj: Any) -> str:
     return sha256_hex(canonical_json(obj))
 
@@ -37,14 +33,14 @@ def utc_iso(value: datetime) -> str:
     """UTC с микросекундами и суффиксом Z."""
     if value.utcoffset() is None:
         raise CanonicalError("timezone_required")
-    return value.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+    return value.astimezone(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
 def parse_utc(text: str) -> datetime:
     value = datetime.fromisoformat(text.replace("Z", "+00:00"))
     if value.utcoffset() is None:
         raise CanonicalError("timezone_required")
-    return value.astimezone(timezone.utc)
+    return value.astimezone(UTC)
 
 
 def _iso(value) -> str:

@@ -6,12 +6,11 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-
 from src.common.config import Settings
 from src.filter.api.app import create_app
+
 from tests.conftest import PASSWORDS
 from tests.integration.test_chat_repository import DANGER_TEXT, add_document
-
 
 BASE = "https://localhost:8443"
 
@@ -22,7 +21,7 @@ def make_settings(tmp_path: Path, filter_conninfo: str) -> Settings:
     read_key.write_bytes(b"R" * 32)
     write_key.write_bytes(b"W" * 32)
     return Settings(app_env="test", host="127.0.0.1", port=8443,
-                    public_base_url=BASE, app_origin=BASE, registry_url=None,
+                    app_origin=BASE, registry_url=None,
                     database_url_filter=filter_conninfo, database_url_worker=None,
                     database_url_operator=None, database_url_registry=None,
                     read_key_file=str(read_key), write_key_file=str(write_key),

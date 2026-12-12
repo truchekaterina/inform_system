@@ -6,11 +6,9 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from psycopg import Connection
 from psycopg.rows import dict_row
 
 from src.common.db import Database
-
 
 ROLES = ("employee", "specialist", "auditor", "admin")
 
@@ -105,8 +103,3 @@ class AccountRepository:
         with self._db.transaction() as conn:
             conn.execute("UPDATE sessions SET revoked_at = clock_timestamp() "
                          "WHERE token_hash = %s AND revoked_at IS NULL", (token_hash,))
-
-    def purge_expired(self, conn: Connection) -> int:
-        cur = conn.execute("UPDATE sessions SET revoked_at = clock_timestamp() "
-                           "WHERE revoked_at IS NULL AND expires_at <= clock_timestamp()")
-        return cur.rowcount

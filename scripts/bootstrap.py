@@ -1,25 +1,24 @@
 """Наполнение filter_db эталонными темами, политикой, источниками и пользователями."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
 import json
 import os
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from psycopg.types.json import Jsonb
-
 from src.common.canonical import canonical_hash, parse_utc, sha256_hex
 from src.common.db import Database
 from src.common.errors import ValidationFailed
 from src.filter.services.auth import hash_password
 
-
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "fixtures"
-PASSWORD_ENV_PREFIX = "BOOTSTRAP_"
+PASSWORD_ENV_PREFIX = "BOOTSTRAP_"  # nosec B105 - префикс имён переменных, не пароль
 
 
 @dataclass
@@ -209,7 +208,7 @@ def bootstrap(db: Database, *, directory: Path = FIXTURES,
     corpus = _read("corpus.json", directory)
     users = _read("users.json", directory)
     summary = Summary()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     with db.transaction() as conn:
         summary.topics = _upsert_topics(conn, topics)
         admin_id = _upsert_users(conn, users, passwords, now, summary)

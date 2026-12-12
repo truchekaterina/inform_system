@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 import secrets
 import sys
+from pathlib import Path
 
 import psycopg
 from psycopg import sql

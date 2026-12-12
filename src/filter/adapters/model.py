@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from src.filter.domain.admission import AdmissionDecision
 
-
 MAX_ANSWER_CHARS = 1200
 
 

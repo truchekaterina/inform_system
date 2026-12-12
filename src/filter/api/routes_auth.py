@@ -6,9 +6,12 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from src.common.errors import AppError
 from src.filter.api.deps import Core, get_core
-from src.filter.api.security import (clear_session_cookies, optional_session,
-                                     require_origin, set_session_cookies)
-
+from src.filter.api.security import (
+    clear_session_cookies,
+    optional_session,
+    require_origin,
+    set_session_cookies,
+)
 
 router = APIRouter()
 

@@ -1,4 +1,4 @@
-"""Реестр карточек отказов: приём DTO v2 и выгрузка под ключом."""
+"""Реестр карточек отказов: приём DTO v2 и выгрузка под служебным ключом."""
 from __future__ import annotations
 
 import csv
@@ -8,20 +8,17 @@ from datetime import datetime
 
 from fastapi import FastAPI, Header, Query, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
-from psycopg import errors
-from psycopg.rows import dict_row
-from psycopg.types.json import Jsonb
 
-from src.common.canonical import payload_hash
 from src.common.config import ConfigError, Settings
-from src.common.contracts import Ack, CardEnvelope
+from src.common.contracts import CardEnvelope
 from src.common.crypto import equal
 from src.common.db import Database
-from src.common.errors import AppError, Conflict, NotFound, Unauthorized, ValidationFailed
+from src.common.errors import AppError, NotFound, Unauthorized
 from src.common.logging import configure, get_logger
+from src.registry.repository import RegistryRepository
 
-
-SERVICE_KEY_HEADER = "X-Service-Key"
+CSV_HEADER = ["event_id", "request_id", "user_id", "created_at", "stage", "reason_code",
+              "level", "payload_hash"]
 log = get_logger(__name__)
 
 
@@ -55,6 +52,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             db.close()
             raise ConfigError("не задан SERVICE_WRITE_KEY_FILE")
         app.state.db = db
+        app.state.repo = RegistryRepository(db)
         app.state.settings = settings
         log.info("registry_started env=%s", settings.app_env)
         try:
@@ -79,56 +77,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def accept(envelope: CardEnvelope, request: Request,
                x_service_key: str | None = Header(default=None)):
         _authorize(request, x_service_key, write=True)
-        card = envelope.card.model_dump(mode="json")
-        computed = payload_hash(card)
-        if computed != envelope.payload_hash:
-            raise ValidationFailed("payload_hash не совпадает с карточкой")
-        db: Database = request.app.state.db
-        inserted = False
-        try:
-            with db.transaction() as conn:
-                now = conn.execute("SELECT clock_timestamp()").fetchone()[0]
-                cur = conn.execute(
-                    "INSERT INTO cards (event_id, request_id, user_id, topic_id, "
-                    "policy_version_id, created_at, received_at, stage, reason_code, level, "
-                    "payload_hash, card) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
-                    "ON CONFLICT (event_id) DO NOTHING",
-                    (card["event_id"], card["request_id"], card["user_id"], card["topic_id"],
-                     card["policy_version_id"], card["created_at"], now, card["stage"],
-                     card["reason_code"], card["level"], computed, Jsonb(card)))
-                inserted = cur.rowcount == 1
-                if not inserted:
-                    stored = conn.execute(
-                        "SELECT payload_hash FROM cards WHERE event_id = %s",
-                        (card["event_id"],)).fetchone()
-                    if stored is None or stored[0] != computed:
-                        raise Conflict("payload_hash отличается от сохранённого")
-                conn.execute(
-                    "INSERT INTO deliveries (event_id, accepted_at, accepted_attempt) "
-                    "VALUES (%s, %s, %s) ON CONFLICT (event_id) DO NOTHING",
-                    (card["event_id"], now, envelope.attempt_no))
-                first = conn.execute(
-                    "SELECT accepted_at, accepted_attempt FROM deliveries WHERE event_id = %s",
-                    (card["event_id"],)).fetchone()
-                ack = Ack(schema_version=2, event_id=envelope.card.event_id,
-                          accepted_at=first[0], attempt_no=envelope.attempt_no,
-                          accepted_attempt=first[1], payload_hash=computed)
-        except errors.UniqueViolation:
-            raise Conflict("request_id уже зарегистрирован с другим событием") from None
-        except errors.CheckViolation:
-            raise ValidationFailed("Карточка не согласована с ограничениями реестра") from None
+        ack, inserted = request.app.state.repo.accept(
+            envelope.card.model_dump(mode="json"), envelope.attempt_no, envelope.payload_hash)
         return JSONResponse(content=ack.model_dump(mode="json"),
                             status_code=201 if inserted else 200)
-
 
     @app.get("/v2/cards/{event_id}")
     def card(event_id: str, request: Request, x_service_key: str | None = Header(default=None)):
         _authorize(request, x_service_key, write=False)
-        with request.app.state.db.transaction(readonly=True) as conn:
-            with conn.cursor(row_factory=dict_row) as cur:
-                cur.execute("SELECT card, payload_hash, received_at FROM cards "
-                            "WHERE event_id::text = %s", (event_id,))
-                row = cur.fetchone()
+        row = request.app.state.repo.get(event_id)
         if row is None:
             raise NotFound("Карточка не найдена")
         return {"card": row["card"], "payload_hash": row["payload_hash"],
@@ -140,22 +97,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                    level: str | None = Query(None, max_length=2),
                    x_service_key: str | None = Header(default=None)):
         _authorize(request, x_service_key, write=False)
-        clauses, params = [], []
-        if reason_code:
-            clauses.append("reason_code = %s")
-            params.append(reason_code)
-        if level:
-            clauses.append("level = %s")
-            params.append(level)
-        where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
-        params.append(limit)
-        with request.app.state.db.transaction(readonly=True) as conn:
-            with conn.cursor(row_factory=dict_row) as cur:
-                cur.execute(f"SELECT event_id, request_id, user_id, created_at, stage, "
-                            f"reason_code, level, payload_hash FROM cards {where} "
-                            f"ORDER BY created_at DESC LIMIT %s", tuple(params))
-                rows = cur.fetchall()
-        return {"items": rows}
+        items = request.app.state.repo.list_cards(limit=limit, reason_code=reason_code,
+                                                  level=level)
+        return {"items": items}
 
     @app.get("/v2/cards.csv", response_class=PlainTextResponse)
     def export_csv(request: Request, start: datetime | None = None,
@@ -163,31 +107,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                    reason_code: str | None = Query(None, max_length=64),
                    x_service_key: str | None = Header(default=None)):
         _authorize(request, x_service_key, write=False)
-        clauses, params = [], []
-        if start:
-            clauses.append("created_at >= %s")
-            params.append(start)
-        if end:
-            clauses.append("created_at < %s")
-            params.append(end)
-        if reason_code:
-            clauses.append("reason_code = %s")
-            params.append(reason_code)
-        where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
-        with request.app.state.db.transaction(readonly=True) as conn:
-            with conn.cursor(row_factory=dict_row) as cur:
-                cur.execute(f"SELECT event_id, request_id, user_id, created_at, stage, "
-                            f"reason_code, level, payload_hash FROM cards {where} "
-                            f"ORDER BY created_at DESC", tuple(params))
-                rows = cur.fetchall()
+        rows = request.app.state.repo.export(start=start, end=end, reason_code=reason_code)
         buffer = io.StringIO()
         writer = csv.writer(buffer, delimiter=";")
-        writer.writerow(["event_id", "request_id", "user_id", "created_at", "stage",
-                         "reason_code", "level", "payload_hash"])
+        writer.writerow(CSV_HEADER)
         for row in rows:
-            writer.writerow([str(row["event_id"]), str(row["request_id"]), str(row["user_id"]),
-                             row["created_at"].isoformat(), row["stage"], row["reason_code"],
-                             row["level"] or "", row["payload_hash"]])
+            writer.writerow([str(row["event_id"]), str(row["request_id"]),
+                             str(row["user_id"]), row["created_at"].isoformat(),
+                             row["stage"], row["reason_code"], row["level"] or "",
+                             row["payload_hash"]])
         return PlainTextResponse(buffer.getvalue(), media_type="text/csv; charset=utf-8",
                                  headers={"Content-Disposition":
                                           'attachment; filename="cards.csv"'})

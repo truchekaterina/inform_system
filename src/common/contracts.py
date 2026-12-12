@@ -7,7 +7,6 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-
 SCHEMA_VERSION = 2
 MAX_ATTEMPTS = 2
 
@@ -65,7 +64,7 @@ class Card(BaseModel):
         return value
 
     @model_validator(mode="after")
-    def _reason_consistency(self) -> "Card":
+    def _reason_consistency(self) -> Card:
         expected = {"danger_phrase": "L3", "topic_burst": "L4"}.get(self.reason_code)
         if self.level != expected:
             raise ValueError("level_mismatch")

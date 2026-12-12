@@ -73,7 +73,6 @@ services:
       APP_ORIGIN: https://localhost:8443
       HOST: 0.0.0.0
       PORT: "8443"
-      PUBLIC_BASE_URL: https://localhost:8443
       DATABASE_URL_FILTER: host=postgres port=5432 dbname=filter_db user=filter_api sslmode=verify-full sslrootcert=/run/secrets/ca.pem
       PGPASSWORD: ${FILTER_API_PASSWORD:?}
       REGISTRY_URL: https://registry:8092

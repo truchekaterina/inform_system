@@ -28,14 +28,17 @@ class SentAck:
 
 
 class RegistryClient:
+    """HTTP-клиент доставки. Тайм-аут 2 с — общий дедлайн попытки (ТЗ §11)."""
+
     def __init__(self, base_url: str, service_key: bytes, *, ca_file: str | None = None,
-                 timeout: float = 10.0, transport: httpx.BaseTransport | None = None) -> None:
+                 timeout: float = 2.0, transport: httpx.BaseTransport | None = None) -> None:
         if not service_key:
             raise ValueError("service_key_required")
         try:
             header_key = service_key.decode("ascii")
         except UnicodeDecodeError:
-            raise ConfigError("служебный ключ Registry должен содержать только ASCII-символы") from None
+            raise ConfigError(
+                "служебный ключ Registry должен содержать только ASCII-символы") from None
         self._client = httpx.Client(
             base_url=base_url.rstrip("/"), timeout=timeout,
             verify=ca_file if ca_file else True,
@@ -45,7 +48,7 @@ class RegistryClient:
     def close(self) -> None:
         self._client.close()
 
-    def __enter__(self) -> "RegistryClient":
+    def __enter__(self) -> RegistryClient:
         return self
 
     def __exit__(self, *exc_info) -> None:

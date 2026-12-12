@@ -2,12 +2,17 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
-
-from src.common.canonical import (CanonicalError, canonical_hash, canonical_json, parse_utc,
-                                  payload_hash, sha256_hex, utc_iso)
+from src.common.canonical import (
+    CanonicalError,
+    canonical_json,
+    parse_utc,
+    payload_hash,
+    sha256_hex,
+    utc_iso,
+)
 
 
 def test_canonical_json_is_order_independent():

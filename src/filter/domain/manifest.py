@@ -1,13 +1,12 @@
 """Доверенный manifest источников и проверка выдачи (раздел 7, правило A)."""
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
-from typing import Iterable, Mapping
 
 from src.filter.domain.knowledge import Claim
-
 
 MAX_CHUNKS = 1024
 MAX_CONTEXT_BYTES = 65536

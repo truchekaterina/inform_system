@@ -14,7 +14,6 @@ from src.filter.domain.knowledge import Claim, Fact
 from src.filter.domain.manifest import Chunk, ChunkKey, ManifestEntry, SourceManifest
 from src.filter.domain.topics import Topic, detect_topic
 
-
 TOP_K = 3
 
 

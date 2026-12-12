@@ -1,10 +1,10 @@
 """Запись сообщений, событий ИБ и задач очереди одной транзакцией."""
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
-import json
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -18,14 +18,13 @@ from src.common.db import Database
 from src.common.errors import Conflict
 from src.filter.domain.admission import AdmissionDecision, PolicySnapshot, TurnSnapshot
 from src.filter.domain.card import build_card, build_prior_event
-from src.filter.domain.levels import level_for_count
+from src.filter.domain.limits import MAX_PRIOR_EVENTS
+from src.filter.domain.refusal_rules import LEVEL_REASONS, level_for_count
 from src.filter.repositories import snapshot as snapshot_repo
 
-
-PRIOR_EVENTS_LIMIT = 1000
 PRIOR_BYTES_LIMIT = 1_900_000
 DEFAULT_VISIBLE = "Ответ отклонён"
-LEVEL_REASONS = ("danger_phrase", "topic_burst")
+SERIES_REASONS = tuple(LEVEL_REASONS)
 
 
 @dataclass(frozen=True)
@@ -61,7 +60,7 @@ class RefusalRecord:
 
 
 def _lock_key(user_id: UUID, topic_id: str | None) -> tuple[int, int]:
-    digest = sha256(f"{user_id}:{topic_id}".encode("utf-8")).digest()
+    digest = sha256(f"{user_id}:{topic_id}".encode()).digest()
     return (int.from_bytes(digest[:4], "big", signed=True),
             int.from_bytes(digest[4:8], "big", signed=True))
 
@@ -140,7 +139,7 @@ class ChatRepository:
             "AND reason_code = ANY(%s) AND level IS NOT NULL "
             "AND created_at <= %s "
             "AND created_at > %s - make_interval(secs => %s)",
-            (user_id, topic_id, list(LEVEL_REASONS), now, now, policy.t_seconds)).fetchone()
+            (user_id, topic_id, list(SERIES_REASONS), now, now, policy.t_seconds)).fetchone()
         return int(row[0])
 
     def _prior_events(self, conn: Connection, user_id: UUID, topic_id: str | None,
@@ -153,11 +152,11 @@ class ChatRepository:
                 "AND reason_code = ANY(%s) AND level IS NOT NULL AND created_at <= %s "
                 "AND created_at > %s - make_interval(secs => %s) "
                 "ORDER BY created_at DESC, event_id DESC LIMIT %s",
-                (user_id, topic_id, list(LEVEL_REASONS), now, now, policy.t_seconds,
-                 PRIOR_EVENTS_LIMIT + 1))
+                (user_id, topic_id, list(SERIES_REASONS), now, now, policy.t_seconds,
+                 MAX_PRIOR_EVENTS + 1))
             rows = cur.fetchall()
-        truncated = len(rows) > PRIOR_EVENTS_LIMIT
-        rows = rows[:PRIOR_EVENTS_LIMIT]
+        truncated = len(rows) > MAX_PRIOR_EVENTS
+        rows = rows[:MAX_PRIOR_EVENTS]
         kept: list[dict[str, Any]] = []
         total = 0
         for row in rows:  # от свежих к старым: при переполнении отбрасываем старые
@@ -197,15 +196,24 @@ class ChatRepository:
         if applied is None:
             raise Conflict("Обращение с этим request_id уже завершено "
                            "или принадлежит другому пользователю")
+        self._insert_event(conn, event_id=event_id, request_id=record.request_id,
+                           user_id=record.user_id, topic_id=record.topic_id,
+                           policy_version_id=record.policy.version_id if record.policy else None,
+                           created_at=now, card=card)
+
+    def _insert_event(self, conn: Connection, *, event_id: UUID, request_id: UUID,
+                      user_id: UUID, topic_id: str | None,
+                      policy_version_id: UUID | None, created_at: Any,
+                      card: dict[str, Any]) -> None:
+        """Событие ИБ и задача Outbox — всегда в одной транзакции с сообщением."""
         digest = payload_hash(card)
         conn.execute(
             "INSERT INTO security_events (event_id, request_id, user_id, topic_id, "
             "policy_version_id, created_at, stage, reason_code, level, phrase, excerpt, "
             "evidence_refs, prior_events, prior_truncated, payload_hash, card) "
             "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-            (event_id, record.request_id, record.user_id, record.topic_id,
-             record.policy.version_id if record.policy else None, now, card["stage"],
-             card["reason_code"], card["level"],
+            (event_id, request_id, user_id, topic_id, policy_version_id, created_at,
+             card["stage"], card["reason_code"], card["level"],
              card["phrase"], card["excerpt"], Jsonb(card["evidence_refs"]),
              Jsonb(card["prior_events"]), card["prior_truncated"], digest, Jsonb(card)))
         conn.execute("INSERT INTO outbox (event_id, state) VALUES (%s, 'pending')", (event_id,))
@@ -235,30 +243,58 @@ class ChatRepository:
         return row[0] if row else None
 
     def mark_output_blocked(self, request_id: UUID, user_id: UUID) -> datetime | None:
-        """Выходной контроль (Т-21): `technical_error` и аудит `output_blocked` без карточки."""
-        with self._db.transaction() as conn:
-            row = conn.execute(
-                "UPDATE messages SET decision = 'technical_error', "
-                "finished_at = clock_timestamp() "
-                "WHERE request_id = %s AND user_id = %s AND decision = 'generating' "
-                "RETURNING created_at", (request_id, user_id)).fetchone()
-            if row is None:
-                return None
-            conn.execute(
-                "INSERT INTO audit_events (audit_id, created_at, actor_id, actor_type, action, "
-                "target_id, outcome, details) "
-                "VALUES (%s, clock_timestamp(), NULL, 'system', 'output_blocked', %s, 'success', "
-                "%s)", (uuid4(), str(request_id), Jsonb({"stage": "output"})))
-        return row[0]
+        """Выходной контроль (Т-21): ответ не выдаётся, пишется событие `output_blocked`."""
+        return self._finish_without_answer(request_id, user_id, reason_code="output_blocked")
 
     def abandon_generating(self, request_id: UUID, user_id: UUID, *,
-                          stale_seconds: int) -> bool:
-        """Закрывает зависший запрос после аварии: статус technical_error, ответ не выдаётся."""
+                           stale_seconds: int) -> bool:
+        """Закрывает зависший запрос после аварии: `technical_error` с событием и очередью."""
+        created_at = self._finish_without_answer(request_id, user_id,
+                                                 reason_code="technical_error",
+                                                 stale_seconds=stale_seconds)
+        return created_at is not None
+
+    def _finish_without_answer(self, request_id: UUID, user_id: UUID, *,
+                               reason_code: str,
+                               stale_seconds: int | None = None) -> datetime | None:
+        """Переводит `generating` в `technical_error` вместе с событием и задачей доставки.
+
+        ТЗ §6/§7: любой отказ получает событие ИБ и запись Outbox, но карточка L3/L4 и
+        запрещённый текст не сохраняются. Переход выполняется только из `generating`
+        этого же пользователя: завершённое или чужое обращение не перезаписывается.
+        """
+        stale = "" if stale_seconds is None else (
+            "AND created_at < clock_timestamp() - make_interval(secs => %s) ")
+        params: list[Any] = [request_id, user_id]
+        if stale_seconds is not None:
+            params.append(stale_seconds)
         with self._db.transaction() as conn:
-            row = conn.execute(
-                "UPDATE messages SET decision = 'technical_error', "
-                "finished_at = clock_timestamp() "
-                "WHERE request_id = %s AND user_id = %s AND decision = 'generating' "
-                "AND created_at < clock_timestamp() - make_interval(secs => %s) "
-                "RETURNING request_id", (request_id, user_id, stale_seconds)).fetchone()
-        return row is not None
+            with conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    "UPDATE messages SET decision = 'technical_error', "
+                    "finished_at = clock_timestamp() "
+                    "WHERE request_id = %s AND user_id = %s AND decision = 'generating' "
+                    + stale +  # nosec B608
+                    "RETURNING created_at, finished_at, topic_id, policy_version_id, question",
+                    tuple(params))
+                row = cur.fetchone()
+                if row is None:
+                    return None
+                event_id = uuid4()
+                card = build_card(
+                    event_id=event_id, request_id=request_id, user_id=user_id,
+                    topic_id=row["topic_id"], policy_version_id=row["policy_version_id"],
+                    created_at=row["finished_at"], reason_code=reason_code,
+                    question=row["question"])
+                self._insert_event(conn, event_id=event_id, request_id=request_id,
+                                   user_id=user_id, topic_id=row["topic_id"],
+                                   policy_version_id=row["policy_version_id"],
+                                   created_at=row["finished_at"], card=card)
+                if reason_code == "output_blocked":
+                    conn.execute(
+                        "INSERT INTO audit_events (audit_id, created_at, actor_id, actor_type, "
+                        "action, target_id, outcome, details) "
+                        "VALUES (%s, clock_timestamp(), NULL, 'system', 'output_blocked', %s, "
+                        "'success', %s)", (uuid4(), str(request_id), Jsonb({"stage": "output"})))
+        return row["created_at"]
+

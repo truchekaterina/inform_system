@@ -6,9 +6,7 @@ from pathlib import Path
 
 import pytest
 from psycopg import Connection
-
 from src.common.db import Database
-
 
 ROOT = Path(__file__).resolve().parents[1]
 PASSWORDS = {"admin": "Test-admin-password-1", "auditor": "Test-auditor-password-1",

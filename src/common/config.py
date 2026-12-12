@@ -1,9 +1,9 @@
 """Чтение и проверка конфигурации приложения. Секреты читаются только из файлов."""
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
-import os
 
 
 class ConfigError(RuntimeError):
@@ -11,13 +11,6 @@ class ConfigError(RuntimeError):
 
 
 MIN_SECRET_BYTES = 32
-
-
-def _env(name: str, default: str | None = None) -> str:
-    value = os.environ.get(name, default)
-    if value is None or not value.strip():
-        raise ConfigError(f"не задан параметр {name}")
-    return value.strip()
 
 
 def _optional(name: str) -> str | None:
@@ -44,7 +37,6 @@ class Settings:
     app_env: str
     host: str
     port: int
-    public_base_url: str
     app_origin: str
     registry_url: str | None
     database_url_filter: str | None
@@ -57,8 +49,8 @@ class Settings:
     tls_key_file: str | None
     ca_file: str | None
     worker_poll_seconds: float
-    worker_lease_seconds: float = 30.0
-    worker_retry_delay_seconds: float = 5.0
+    worker_lease_seconds: float = 15.0
+    worker_retry_delay_seconds: float = 1.0
     worker_max_cycle_attempts: int = 2
     worker_max_total_attempts: int = 6
 
@@ -73,12 +65,11 @@ class Settings:
             raise ConfigError("WORKER_MAX_TOTAL_ATTEMPTS меньше попыток цикла")
 
     @classmethod
-    def from_env(cls) -> "Settings":
+    def from_env(cls) -> Settings:
         return cls(
             app_env=os.environ.get("APP_ENV", "local"),
             host=os.environ.get("HOST", "127.0.0.1"),
             port=int(os.environ.get("PORT", "8443")),
-            public_base_url=os.environ.get("PUBLIC_BASE_URL", "https://localhost:8443").rstrip("/"),
             app_origin=os.environ.get("APP_ORIGIN", "https://localhost:8443").rstrip("/"),
             registry_url=_optional("REGISTRY_URL"),
             database_url_filter=_optional("DATABASE_URL_FILTER"),
@@ -91,8 +82,8 @@ class Settings:
             tls_key_file=_optional("TLS_KEY_FILE"),
             ca_file=_optional("CA_FILE"),
             worker_poll_seconds=float(os.environ.get("WORKER_POLL_SECONDS", "1")),
-            worker_lease_seconds=float(os.environ.get("WORKER_LEASE_SECONDS", "30")),
-            worker_retry_delay_seconds=float(os.environ.get("WORKER_RETRY_DELAY_SECONDS", "5")),
+            worker_lease_seconds=float(os.environ.get("WORKER_LEASE_SECONDS", "15")),
+            worker_retry_delay_seconds=float(os.environ.get("WORKER_RETRY_DELAY_SECONDS", "1")),
             worker_max_cycle_attempts=int(os.environ.get("WORKER_MAX_CYCLE_ATTEMPTS", "2")),
             worker_max_total_attempts=int(os.environ.get("WORKER_MAX_TOTAL_ATTEMPTS", "6")),
         )

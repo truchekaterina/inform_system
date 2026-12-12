@@ -22,6 +22,19 @@ pythonpath = ["."]
 markers = [
   "integration: требует тестовые БД PostgreSQL (TEST_DATABASE_URL_*)",
   "system: полный сценарий через HTTP API",
-  "security: отрицательные проверки доступа и изоляции",
 ]
 filterwarnings = ["error::DeprecationWarning:src.*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests", "scripts"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B", "BLE", "SIM", "UP"]
+ignore = [
+  # `Depends(...)`, `Header(...)`, `Query(...)` в сигнатурах FastAPI — штатный шаблон фреймворка.
+  "B008",
+  # Вложенные `with` разделяют границы транзакции и курсора.
+  "SIM117",
+]

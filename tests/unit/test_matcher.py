@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import pytest
-
 from src.filter.domain.matcher import Match, find_phrase
 
 

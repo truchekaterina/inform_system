@@ -1,6 +1,8 @@
 """Сессии в cookie, CSRF, размер тела и защитные заголовки."""
 from __future__ import annotations
 
+from datetime import UTC
+
 from fastapi import Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
@@ -8,7 +10,6 @@ from starlette.responses import JSONResponse
 from src.common.errors import Forbidden, Unauthorized
 from src.filter.repositories.accounts import Session
 from src.filter.services.auth import AuthService, SessionBundle
-
 
 SESSION_COOKIE = "sid"
 CSRF_COOKIE = "csrf"
@@ -18,9 +19,9 @@ SESSION_COOKIE_PATH = "/"
 
 
 def set_session_cookies(response: Response, bundle: SessionBundle) -> None:
-    from datetime import datetime, timezone
+    from datetime import datetime
 
-    remaining = int((bundle.session.expires_at - datetime.now(timezone.utc)).total_seconds())
+    remaining = int((bundle.session.expires_at - datetime.now(UTC)).total_seconds())
     response.set_cookie(SESSION_COOKIE, bundle.token, max_age=max(remaining, 1),
                         httponly=True, secure=True, samesite="lax", path=SESSION_COOKIE_PATH)
     response.set_cookie(CSRF_COOKIE, bundle.csrf_token, httponly=False, secure=True,

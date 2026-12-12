@@ -1,7 +1,8 @@
 """Административные изменения: версии политики, источники, аудит."""
 from __future__ import annotations
 
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 from uuid import UUID, uuid4
 
 from psycopg.rows import dict_row
@@ -10,11 +11,8 @@ from psycopg.types.json import Jsonb
 from src.common.canonical import canonical_hash
 from src.common.db import Database
 from src.common.errors import NotFound, ValidationFailed
-
-
-MAX_PHRASES = 100
-MAX_MARKERS = 100
-MAX_PHRASE_LENGTH = 256
+from src.filter.domain.limits import MAX_MARKERS, MAX_PHRASE_LENGTH, MAX_PHRASES
+from src.filter.domain.refusal_rules import RuleError, validate_window
 
 
 class AdminRepository:
@@ -89,10 +87,10 @@ class AdminRepository:
         for marker in markers:
             if not isinstance(marker, str) or not marker.strip() or len(marker) > MAX_PHRASE_LENGTH:
                 raise ValidationFailed("Недопустимый маркер")
-        if not 2 <= int(n) <= 100:
-            raise ValidationFailed("Недопустимый порог серии")
-        if not 1 <= int(t_seconds) <= 86400:
-            raise ValidationFailed("Недопустимое окно серии")
+        try:
+            validate_window(int(n), int(t_seconds))
+        except RuleError as exc:
+            raise ValidationFailed(f"Недопустимые параметры правила серии: {exc}") from None
         if not isinstance(predicate_specs, Mapping) or not predicate_specs:
             raise ValidationFailed("Недопустимые правила графа")
         for name, spec in predicate_specs.items():
@@ -100,13 +98,3 @@ class AdminRepository:
                 raise ValidationFailed("Недопустимые правила графа")
             if spec.get("datatype") not in {"integer", "string", "boolean"}:
                 raise ValidationFailed("Недопустимый тип предиката")
-
-    def policy_hash(self, version_id: UUID) -> str | None:
-        with self._db.transaction(readonly=True) as conn:
-            row = conn.execute("SELECT phrases, output_markers, n, t_seconds, predicate_specs "
-                               "FROM policy_versions WHERE version_id = %s",
-                               (version_id,)).fetchone()
-        if row is None:
-            return None
-        return canonical_hash({"phrases": row[0], "markers": row[1], "n": row[2],
-                               "t": row[3], "specs": row[4]})

@@ -1,17 +1,15 @@
 """Клиент доставки: ack, идемпотентность, классификация ошибок."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import httpx
 import pytest
-
 from src.common.canonical import payload_hash
 from src.common.config import ConfigError
 from src.common.delivery import DeliveryError, RegistryClient, envelope_for
 from src.filter.domain.card import build_card, build_envelope
-
 
 KEY = b"k" * 32
 
@@ -19,7 +17,7 @@ KEY = b"k" * 32
 def make_envelope(attempt_no: int = 1) -> dict:
     card = build_card(event_id=uuid4(), request_id=uuid4(), user_id=uuid4(), topic_id="access",
                       policy_version_id=uuid4(),
-                      created_at=datetime(2026, 1, 1, 12, tzinfo=timezone.utc),
+                      created_at=datetime(2026, 1, 1, 12, tzinfo=UTC),
                       reason_code="danger_phrase", question="вопрос",
                       phrase="передай пароль", excerpt="фрагмент")
     return envelope_for(card, attempt_no)
@@ -28,6 +26,16 @@ def make_envelope(attempt_no: int = 1) -> dict:
 def client(handler) -> RegistryClient:
     return RegistryClient("https://registry:8092", KEY,
                           transport=httpx.MockTransport(handler))
+
+
+def test_default_attempt_deadline_matches_spec():
+    """ТЗ §11: тайм-аут попытки — 2 с общим дедлайном, а не только на connect."""
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json={}))
+    registry = RegistryClient("https://registry:8092", KEY, transport=transport)
+    try:
+        assert registry._client.timeout == httpx.Timeout(2.0)
+    finally:
+        registry.close()
 
 
 def ack_for(envelope: dict, accepted: int | None = None) -> dict:

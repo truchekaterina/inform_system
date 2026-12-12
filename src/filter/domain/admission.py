@@ -1,23 +1,27 @@
 """Предгенерационная проверка: сборка AdmissionDecision по снимкам БД."""
 from __future__ import annotations
 
+import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
-import re
-from typing import Any, Mapping
+from typing import Any
 from uuid import UUID
 
 from src.common.errors import DomainDenial
-from src.filter.domain.knowledge import (Claim, Fact, VerificationError, build_index,
-                                         verify_claims)
-from src.filter.domain.manifest import (Chunk, ProvenanceError, SourceManifest,
-                                        context_digest, verified_context)
+from src.filter.domain.knowledge import Claim, Fact, VerificationError, build_index, verify_claims
+from src.filter.domain.limits import MAX_EXCERPT_LENGTH
+from src.filter.domain.manifest import (
+    Chunk,
+    ProvenanceError,
+    SourceManifest,
+    context_digest,
+    verified_context,
+)
 from src.filter.domain.matcher import find_phrase
-from src.filter.domain.reasons import stage_for
-
+from src.filter.domain.refusal_rules import stage_for
 
 REDACTION = "[СКРЫТО]"
-EXCERPT_LIMIT = 512
 EXCERPT_PADDING = 24
 
 
@@ -74,7 +78,7 @@ def redact_markers(text: str, markers: tuple[str, ...]) -> str:
 
 
 def excerpt(text: str, start: int, end: int, markers: tuple[str, ...],
-            limit: int = EXCERPT_LIMIT) -> str:
+            limit: int = MAX_EXCERPT_LENGTH) -> str:
     """Вырезает окно вокруг совпадения, не разрывая маркеры, и маскирует их.
 
     Маркеры ищутся без учёта регистра: маскирование не должно зависеть от того,

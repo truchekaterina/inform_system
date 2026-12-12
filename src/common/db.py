@@ -1,15 +1,14 @@
 """Пул соединений PostgreSQL. Пароль приходит из PGPASSWORD, conninfo его не содержит."""
 from __future__ import annotations
 
+from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Iterator
 
 import psycopg
 from psycopg import Connection, IsolationLevel
 from psycopg_pool import ConnectionPool
 
 from src.common.errors import Unavailable
-
 
 _LEVELS = {
     "SERIALIZABLE": IsolationLevel.SERIALIZABLE,

@@ -22,7 +22,6 @@ from src.filter.api.routes_health import router as health_router
 from src.filter.api.routes_journal import router as journal_router
 from src.filter.api.security import BodyLimitMiddleware, SecurityHeadersMiddleware
 
-
 BASE_DIR = Path(__file__).resolve().parents[3]
 log = get_logger(__name__)
 

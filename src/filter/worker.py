@@ -15,11 +15,10 @@ from src.common.db import Database
 from src.common.delivery import DeliveryError, RegistryClient, envelope_for
 from src.common.logging import configure, get_logger
 
-
-LEASE_SECONDS = 30
+LEASE_SECONDS = 15
 MAX_CYCLE_ATTEMPTS = 2
 MAX_TOTAL_ATTEMPTS = 6
-RETRY_DELAY_SECONDS = 5
+RETRY_DELAY_SECONDS = 1
 
 log = get_logger(__name__)
 
@@ -46,8 +45,12 @@ class Worker:
         self._max_cycle = max_cycle_attempts
         self._max_total = max_total_attempts
 
-    def claim(self, limit: int = 1) -> list[Job]:
-        """Захватывает задачи под один lease. По умолчанию одна: lease короткий (ТЗ D.5)."""
+    def claim(self) -> list[Job]:
+        """Захватывает ровно одну задачу под lease.
+
+        Больше одной задачи на цикл захватывать нельзя: пока Worker обрабатывает
+        первую, lease остальных успевает истечь (ТЗ §11: lease 15 с).
+        """
         token = uuid4()
         with self._db.transaction() as conn:
             with conn.cursor(row_factory=dict_row) as cur:
@@ -58,7 +61,7 @@ class Worker:
                     "    AND (next_attempt_at IS NULL OR next_attempt_at <= clock_timestamp()) "
                     "    AND (lease_until IS NULL OR lease_until < clock_timestamp()) "
                     "  ORDER BY next_attempt_at NULLS FIRST, event_id "
-                    "  LIMIT %s FOR UPDATE SKIP LOCKED) "
+                    "  LIMIT 1 FOR UPDATE SKIP LOCKED) "
                     "UPDATE outbox o SET state = 'sending', "
                     "  cycle_attempts = o.cycle_attempts + 1, "
                     "  attempt_count = o.attempt_count + 1, "
@@ -67,7 +70,7 @@ class Worker:
                     "FROM due WHERE o.event_id = due.event_id "
                     "  RETURNING o.event_id, o.cycle_no, o.cycle_attempts, o.attempt_count, "
                     "  o.lease_token",
-                    (self._max_cycle, limit, self._lease_seconds, token))
+                    (self._max_cycle, self._lease_seconds, token))
                 rows = cur.fetchall()
         return [Job(event_id=row["event_id"], cycle_no=row["cycle_no"],
                     cycle_attempts=row["cycle_attempts"],
@@ -100,14 +103,10 @@ class Worker:
         log.info("delivery_ok event_id=%s attempt=%s", job.event_id, job.cycle_attempts)
         return delivered
 
-    def run_once(self, limit: int = 1) -> int:
-        """Один цикл: восстановление, захват и последовательная обработка задач.
-
-        Захват ограничен одной задачей, чтобы срок владения не истекал до начала сетевого
-        запроса: иначе соседний Worker восстановит задачу и потратит попытки впустую.
-        """
+    def run_once(self) -> int:
+        """Один цикл: восстановление просроченных lease, захват и обработка одной задачи."""
         self.recover_expired()
-        jobs = self.claim(limit)
+        jobs = self.claim()
         for job in jobs:
             self.process(job)
         return len(jobs)

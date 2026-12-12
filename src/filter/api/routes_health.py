@@ -6,7 +6,6 @@ from fastapi.responses import JSONResponse
 
 from src.filter.api.deps import Core, get_core
 
-
 router = APIRouter()
 
 

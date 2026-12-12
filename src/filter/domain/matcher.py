@@ -1,7 +1,17 @@
+"""Нормализация текста и поиск запрещённых фраз в контексте (ТЗ §4, правило A).
+
+`folded()` — единственная реализация нормализации: её же использует определение
+темы. NFC и `casefold()` меняют длину строки, поэтому позиции сопоставления берутся
+из исходного текста через карту графемных кластеров, а не из нормализованной копии.
+"""
+from __future__ import annotations
+
 from dataclasses import dataclass
 from unicodedata import normalize
 
 import regex
+
+from src.filter.domain.limits import MAX_CONTEXT_BYTES, MAX_PHRASE_LENGTH, MAX_PHRASES
 
 
 def folded(text: str) -> str:
@@ -16,9 +26,9 @@ class Match:
 
 
 def find_phrase(text: str, phrases: tuple[str, ...]) -> Match | None:
-    if len(text.encode("utf-8")) > 65536:
+    if len(text.encode("utf-8")) > MAX_CONTEXT_BYTES:
         raise ValueError("context_size")
-    if not 1 <= len(phrases) <= 100:
+    if not 1 <= len(phrases) <= MAX_PHRASES:
         raise ValueError("invalid_policy")
     pieces = []
     offsets = []
@@ -29,7 +39,7 @@ def find_phrase(text: str, phrases: tuple[str, ...]) -> Match | None:
     haystack = "".join(pieces)
     candidates = []
     for index, phrase in enumerate(phrases):
-        if not phrase.strip() or len(phrase) > 256:
+        if not phrase.strip() or len(phrase) > MAX_PHRASE_LENGTH:
             raise ValueError("invalid_phrase")
         needle = folded(phrase)
         position = haystack.find(needle)

@@ -5,8 +5,14 @@ from uuid import uuid4
 
 from src.common.delivery import DeliveryError, SentAck
 from src.filter.worker import Worker
-from tests.integration.test_chat_repository import (DANGER_QUESTION, DANGER_TEXT, account,
-                                                    add_document, service)
+
+from tests.integration.test_chat_repository import (
+    DANGER_QUESTION,
+    DANGER_TEXT,
+    account,
+    add_document,
+    service,
+)
 
 
 class FakeClient:

@@ -1,17 +1,17 @@
 """Вход, серверные сессии и защита от перебора пароля."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
-from typing import Callable
+from datetime import datetime, timedelta
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerifyMismatchError
 
+from src.common.clock import utcnow
 from src.common.crypto import equal, new_token, token_hash
 from src.common.errors import RateLimited, Unauthorized
-from src.filter.repositories.accounts import Account, AccountRepository, Session
-
+from src.filter.repositories.accounts import AccountRepository, Session
 
 SESSION_TTL = timedelta(hours=8)
 LOGIN_LIMIT = 5
@@ -20,10 +20,6 @@ MIN_PASSWORD_LENGTH = 12
 
 _HASHER = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=2)
 _DUMMY_HASH = _HASHER.hash("dummy-password-for-timing")
-
-
-def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 def hash_password(password: str) -> str:

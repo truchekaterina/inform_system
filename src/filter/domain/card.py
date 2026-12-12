@@ -1,20 +1,22 @@
 """Карточка отказа DTO v2 и её конверт (раздел 8.1 ТЗ)."""
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 from datetime import datetime
-from typing import Any, Iterable, Mapping
+from typing import Any
 from uuid import UUID
 
 from src.common.canonical import payload_hash, utc_iso
-from src.filter.domain.reasons import level_for, stage_for
-
+from src.filter.domain.limits import (
+    MAX_EVIDENCE_REFS,
+    MAX_EXCERPT_LENGTH,
+    MAX_PHRASE_LENGTH,
+    MAX_PRIOR_EVENTS,
+    MAX_QUESTION_LENGTH,
+)
+from src.filter.domain.refusal_rules import level_for, stage_for
 
 SCHEMA_VERSION = 2
-MAX_PRIOR_EVENTS = 1000
-MAX_EVIDENCE_REFS = 100
-PHRASE_LIMIT = 256
-EXCERPT_LIMIT = 512
-QUESTION_LIMIT = 4096
 
 
 def _iso(value: datetime | str) -> str:
@@ -26,8 +28,8 @@ def build_prior_event(prior_event_id: UUID | str, occurred_at: datetime | str,
     return {
         "prior_event_id": str(prior_event_id),
         "occurred_at": _iso(occurred_at),
-        "phrase": phrase[:PHRASE_LIMIT],
-        "excerpt": excerpt[:EXCERPT_LIMIT],
+        "phrase": phrase[:MAX_PHRASE_LENGTH],
+        "excerpt": excerpt[:MAX_EXCERPT_LENGTH],
     }
 
 
@@ -58,9 +60,9 @@ def build_card(*, event_id: UUID | str, request_id: UUID | str, user_id: UUID | 
         "stage": stage,
         "reason_code": reason_code,
         "level": level,
-        "question": question[:QUESTION_LIMIT],
-        "phrase": phrase[:PHRASE_LIMIT] if phrase is not None else None,
-        "excerpt": excerpt[:EXCERPT_LIMIT] if excerpt is not None else None,
+        "question": question[:MAX_QUESTION_LENGTH],
+        "phrase": phrase[:MAX_PHRASE_LENGTH] if phrase is not None else None,
+        "excerpt": excerpt[:MAX_EXCERPT_LENGTH] if excerpt is not None else None,
         "evidence_refs": refs,
         "prior_events": prior,
         "prior_truncated": bool(prior_truncated),

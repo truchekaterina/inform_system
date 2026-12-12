@@ -2,30 +2,30 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timedelta, timezone
+import contextlib
+import secrets
+from datetime import UTC, datetime, timedelta
 from ipaddress import ip_address
 from pathlib import Path
-import secrets
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-
 DEFAULT_DIR = Path("deploy/certs")
 CA_DAYS = 3650
 CERT_DAYS = 825
 SERVICES = ("filter", "registry", "postgres")
 KEY_BYTES = 32
+ARTIFACTS = ("ca.key", "ca.pem", "filter.pem", "filter.key", "registry.pem", "registry.key",
+             "postgres.pem", "postgres.key", "service_read.key", "service_write.key")
 
 
 def _write(path: Path, data: bytes) -> None:
     path.write_bytes(data)
-    try:
+    with contextlib.suppress(OSError):  # Windows: права выставляет entrypoint контейнера
         path.chmod(0o600)
-    except OSError:  # Windows: права выставляет entrypoint контейнера
-        pass
 
 
 def _key() -> rsa.RSAPrivateKey:
@@ -38,7 +38,7 @@ def _name(common_name: str) -> x509.Name:
 
 def create_ca() -> tuple[x509.Certificate, rsa.RSAPrivateKey]:
     key = _key()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     certificate = (
         x509.CertificateBuilder()
         .subject_name(_name("Vyvod-Reestr Local CA"))
@@ -62,7 +62,7 @@ def create_ca() -> tuple[x509.Certificate, rsa.RSAPrivateKey]:
 def create_certificate(service: str, ca: x509.Certificate,
                        ca_key: rsa.RSAPrivateKey) -> tuple[x509.Certificate, rsa.RSAPrivateKey]:
     key = _key()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     sans = [x509.DNSName(service), x509.DNSName("localhost"),
             x509.IPAddress(ip_address("127.0.0.1"))]
     certificate = (
@@ -101,15 +101,26 @@ def _service_key() -> bytes:
 
 
 def generate(directory: Path, *, force: bool = False) -> list[Path]:
+    """Выпускает CA, сертификаты служб и служебные ключи.
+
+    Повторный запуск без `--force` на готовом наборе ничего не делает: установка должна
+    быть идемпотентной. Неполный набор требует явного `--force`, иначе новый CA сделал бы
+    уже выданные сертификаты недействительными без ведома оператора.
+    """
     directory.mkdir(parents=True, exist_ok=True)
-    ca_path = directory / "ca.pem"
-    if ca_path.exists() and not force:
-        raise SystemExit(f"{ca_path} уже существует; используйте --force для перевыпуска")
+    targets = [directory / name for name in ARTIFACTS]
+    present = [path for path in targets if path.exists()]
+    if not force:
+        if len(present) == len(targets):
+            return present
+        if present:
+            missing = ", ".join(path.name for path in targets if path not in present)
+            raise SystemExit(f"набор сертификатов неполный (нет {missing}); используйте --force")
     ca, ca_key = create_ca()
     written = []
     _write(directory / "ca.key", _pem_key(ca_key))
-    _write(ca_path, ca.public_bytes(serialization.Encoding.PEM))
-    written += [directory / "ca.key", ca_path]
+    _write(directory / "ca.pem", ca.public_bytes(serialization.Encoding.PEM))
+    written += [directory / "ca.key", directory / "ca.pem"]
     for service in SERVICES:
         certificate, key = create_certificate(service, ca, ca_key)
         cert_path = directory / f"{service}.pem"

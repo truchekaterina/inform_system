@@ -1,12 +1,11 @@
 """Карточка отказа DTO v2 и её конверт."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
 from pydantic import ValidationError
-
 from src.common.canonical import payload_hash
 from src.common.contracts import Card, CardEnvelope
 from src.filter.domain.card import build_card, build_envelope, build_prior_event
@@ -14,7 +13,7 @@ from src.filter.domain.card import build_card, build_envelope, build_prior_event
 
 def make_card(**overrides):
     data = dict(event_id=uuid4(), request_id=uuid4(), user_id=uuid4(), topic_id="access",
-                policy_version_id=uuid4(), created_at=datetime(2026, 1, 1, 12, tzinfo=timezone.utc),
+                policy_version_id=uuid4(), created_at=datetime(2026, 1, 1, 12, tzinfo=UTC),
                 reason_code="danger_phrase", question="Как передать пароль?",
                 phrase="передай пароль", excerpt="нужно передай пароль")
     data.update(overrides)
