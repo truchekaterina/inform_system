@@ -31,7 +31,10 @@ class FakeClient:
 def _refusal(filter_db, owner):
     add_document(owner, body=DANGER_TEXT)
     answer = service(filter_db).ask(account(filter_db), uuid4(), DANGER_QUESTION)
-    assert answer.reason_code == "danger_phrase"
+    assert answer.refused is True
+    with filter_db.transaction(readonly=True) as conn:
+        reason = conn.execute("SELECT reason_code FROM security_events").fetchone()[0]
+    assert reason == "danger_phrase"
 
 
 def test_successful_delivery_marks_outbox(filter_db, owner, worker_conninfo):
@@ -137,10 +140,11 @@ def test_stale_lease_cannot_overwrite_state(filter_db, owner, worker_conninfo):
     db.open()
     worker = Worker(db, FakeClient())
     try:
-        jobs = worker.claim()
-        assert len(jobs) == 1
+        job = worker.claim_next()
+        assert job is not None
         owner.execute("UPDATE outbox SET lease_token = %s", (uuid4(),))
-        assert worker.process(jobs[0]) is False
+        result = worker.send(job)
+        assert worker.finish_attempt(job, result) is False
     finally:
         db.close()
     with filter_db.transaction(readonly=True) as conn:
@@ -161,12 +165,12 @@ def test_expired_lease_is_recovered(filter_db, owner, worker_conninfo):
     client = FakeClient()
     worker = Worker(db, client)
     try:
-        jobs = worker.claim()
-        assert len(jobs) == 1
+        job = worker.claim_next()
+        assert job is not None
         owner.execute(
             "INSERT INTO delivery_attempts (call_id, event_id, attempt_no, cycle_no, "
             "started_at, outcome) VALUES (%s, %s, 99, 1, clock_timestamp(), 'started')",
-            (uuid4(), jobs[0].event_id))
+            (uuid4(), job.event_id))
         owner.execute("UPDATE outbox SET lease_until = clock_timestamp() - interval '1 second'")
         assert worker.recover_expired() == 1
         with filter_db.transaction(readonly=True) as conn:
@@ -197,12 +201,12 @@ def test_crashed_job_is_claimable_again(filter_db, owner, worker_conninfo):
     db.open()
     worker = Worker(db, FakeClient())
     try:
-        assert len(worker.claim()) == 1
+        assert worker.claim_next() is not None
         owner.execute("UPDATE outbox SET lease_until = clock_timestamp() - interval '1 second'")
-        assert len(worker.claim()) == 1  # вторая попытка цикла
+        assert worker.claim_next() is not None  # вторая попытка цикла
         owner.execute("UPDATE outbox SET lease_until = clock_timestamp() - interval '1 second'")
         assert worker.recover_expired() == 1
-        assert len(worker.claim()) == 1  # после аварии задача снова доступна
+        assert worker.claim_next() is not None  # после аварии задача снова доступна
     finally:
         db.close()
 
@@ -234,7 +238,8 @@ def test_late_completion_cannot_rewrite_interrupted_attempt(filter_db, owner, wo
     db.open()
     worker = Worker(db, FakeClient())
     try:
-        job = worker.claim()[0]
+        job = worker.claim_next()
+        assert job is not None
         call_id = uuid4()
         worker._start_attempt(call_id, job)
         owner.execute("UPDATE outbox SET lease_until = clock_timestamp() - interval '1 second'")

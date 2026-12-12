@@ -58,7 +58,7 @@ READ = {"X-Service-Key": READ_KEY}
 
 def test_card_is_accepted(client):
     body = envelope()
-    response = client.post("/v2/cards", json=body, headers=WRITE)
+    response = client.post("/db/v1/cards", json=body, headers=WRITE)
     assert response.status_code == 201
     ack = response.json()
     assert ack["schema_version"] == 2
@@ -70,8 +70,8 @@ def test_card_is_accepted(client):
 
 def test_replay_returns_200_without_duplicate(client, registry_owner):
     body = envelope()
-    first = client.post("/v2/cards", json=body, headers=WRITE).json()
-    replay = client.post("/v2/cards", json=dict(body, attempt_no=2), headers=WRITE)
+    first = client.post("/db/v1/cards", json=body, headers=WRITE).json()
+    replay = client.post("/db/v1/cards", json=dict(body, attempt_no=2), headers=WRITE)
     assert replay.status_code == 200
     ack = replay.json()
     assert ack["attempt_no"] == 2
@@ -83,45 +83,45 @@ def test_replay_returns_200_without_duplicate(client, registry_owner):
 
 def test_changed_payload_for_same_event_is_conflict(client):
     body = envelope()
-    assert client.post("/v2/cards", json=body, headers=WRITE).status_code == 201
+    assert client.post("/db/v1/cards", json=body, headers=WRITE).status_code == 201
     card = dict(body["card"])
     card["question"] = "изменённый вопрос"
     changed = build_envelope(card, 2)
-    response = client.post("/v2/cards", json=changed, headers=WRITE)
+    response = client.post("/db/v1/cards", json=changed, headers=WRITE)
     assert response.status_code == 409
 
 
 def test_conflicting_payload_is_rejected(client):
     body = envelope()
-    client.post("/v2/cards", json=body, headers=WRITE)
+    client.post("/db/v1/cards", json=body, headers=WRITE)
     broken = dict(body, payload_hash="0" * 64)
-    response = client.post("/v2/cards", json=broken, headers=WRITE)
+    response = client.post("/db/v1/cards", json=broken, headers=WRITE)
     assert response.status_code == 422
 
 
 def test_wrong_service_key_is_rejected(client):
-    response = client.post("/v2/cards", json=envelope(),
+    response = client.post("/db/v1/cards", json=envelope(),
                            headers={"X-Service-Key": "X" * 32})
     assert response.status_code == 401
-    assert client.get("/v2/cards", headers={"X-Service-Key": ""}).status_code == 401
+    assert client.get("/db/v1/cards", headers={"X-Service-Key": ""}).status_code == 401
 
 
 def test_read_key_cannot_write(client):
-    response = client.post("/v2/cards", json=envelope(), headers=READ)
+    response = client.post("/db/v1/cards", json=envelope(), headers=READ)
     assert response.status_code == 401
 
 
 def test_card_is_readable_and_exported(client):
     body = envelope()
-    client.post("/v2/cards", json=body, headers=WRITE)
+    client.post("/db/v1/cards", json=body, headers=WRITE)
     event_id = body["card"]["event_id"]
-    detail = client.get(f"/v2/cards/{event_id}", headers=READ)
+    detail = client.get(f"/db/v1/cards/{event_id}", headers=READ)
     assert detail.status_code == 200
     assert detail.json()["card"]["reason_code"] == "danger_phrase"
-    listing = client.get("/v2/cards", headers=READ)
+    listing = client.get("/db/v1/cards", headers=READ)
     assert listing.status_code == 200
     assert listing.json()["items"]
-    exported = client.get("/v2/cards.csv", headers=READ)
+    exported = client.get("/db/v1/cards.csv", headers=READ)
     assert exported.status_code == 200
     assert "event_id;request_id" in exported.text
 
@@ -129,10 +129,25 @@ def test_card_is_readable_and_exported(client):
 def test_level_mismatch_is_rejected_by_contract(client):
     body = envelope()
     body["card"]["level"] = "L4"
-    response = client.post("/v2/cards", json=body, headers=WRITE)
+    response = client.post("/db/v1/cards", json=body, headers=WRITE)
     assert response.status_code == 422
 
 
 def test_health_endpoints(client):
     assert client.get("/healthz").json()["status"] == "ok"
     assert client.get("/readyz").status_code == 200
+    assert client.get("/db/v1/health").status_code == 200
+
+
+def test_codes_and_levels_are_exposed(client):
+    codes = client.get("/db/v1/codes", headers=READ)
+    assert codes.status_code == 200
+    assert "knowledge_conflict" in codes.json()["items"]
+    assert client.get("/db/v1/levels", headers=READ).json()["items"] == ["L3", "L4"]
+
+
+def test_validation_error_has_unified_format(client):
+    response = client.post("/db/v1/cards", json={"schema_version": 2}, headers=WRITE)
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+    assert set(response.json()["error"]) == {"code", "message", "trace_id"}

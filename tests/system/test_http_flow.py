@@ -1,4 +1,4 @@
-"""HTTP-сценарии Filter: вход, CSRF, отказ, журнал, заголовки."""
+"""HTTP-сценарии Filter: вход, CSRF, Origin, отказ, журнал, API v1."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -13,6 +13,7 @@ from tests.conftest import PASSWORDS
 from tests.integration.test_chat_repository import DANGER_TEXT, add_document
 
 BASE = "https://localhost:8443"
+ORIGIN = {"Origin": BASE}
 
 
 def make_settings(tmp_path: Path, filter_conninfo: str) -> Settings:
@@ -30,19 +31,24 @@ def make_settings(tmp_path: Path, filter_conninfo: str) -> Settings:
 
 
 @pytest.fixture
-def client(filter_conninfo, owner, prepared, tmp_path):
+def client(filter_conninfo, owner, prepared, clean, tmp_path):
     app = create_app(make_settings(tmp_path, filter_conninfo))
     with TestClient(app, base_url=BASE, follow_redirects=False) as test_client:
         yield test_client
 
 
 def login(client: TestClient, login_name: str) -> str:
-    response = client.post("/login", data={"login": login_name,
-                                           "password": PASSWORDS[login_name]})
+    response = client.post("/login", headers=ORIGIN,
+                           data={"login": login_name, "password": PASSWORDS[login_name]})
     assert response.status_code == 303
     csrf = client.cookies.get("csrf")
     assert csrf
     return csrf
+
+
+def ask(client: TestClient, question: str, csrf: str):
+    return client.post("/api/v1/chat/messages", headers={**ORIGIN, "X-CSRF-Token": csrf},
+                       json={"question": question})
 
 
 def test_login_page_and_security_headers(client):
@@ -61,125 +67,239 @@ def test_root_redirects_to_login(client):
 
 
 def test_wrong_password_is_rejected(client):
-    response = client.post("/login", data={"login": "employee", "password": "x" * 20})
+    response = client.post("/login", headers=ORIGIN,
+                           data={"login": "employee", "password": "x" * 20})
     assert response.status_code == 401
     assert "Неверный логин или пароль" in response.text
 
 
-def test_login_sets_httponly_session_cookie(client):
-    response = client.post("/login", data={"login": "employee",
-                                           "password": PASSWORDS["employee"]})
+def test_login_sets_strict_httponly_session_cookie(client):
+    """FIX-19: сессионная cookie — HttpOnly, Secure и SameSite=Strict."""
+    response = client.post("/login", headers=ORIGIN,
+                           data={"login": "employee", "password": PASSWORDS["employee"]})
     cookie = response.headers["set-cookie"].lower()
     assert "httponly" in cookie
     assert "secure" in cookie
-    assert "samesite=lax" in cookie
+    assert "samesite=strict" in cookie
+
+
+def test_error_body_format(client):
+    """API-клиент получает единый JSON-формат ошибки для отказа входа."""
+    response = client.post("/login", headers=ORIGIN,
+                           data={"login": "employee", "password": "x" * 20})
+    body = response.json()
+    assert set(body["error"]) == {"code", "message", "trace_id"}
+    assert body["error"]["code"] == "unauthorized"
+
+
+def test_error_page_for_browser_form(client):
+    """Браузерная форма (`Accept: text/html`) видит HTML-страницу с сообщением."""
+    response = client.post("/login",
+                           headers={**ORIGIN,
+                                    "Accept": "text/html,application/xhtml+xml"},
+                           data={"login": "employee", "password": "x" * 20})
+    assert response.status_code == 401
+    assert response.headers["content-type"].startswith("text/html")
+    assert "Вход" in response.text
+    assert response.text.lstrip().startswith("<!doctype html")
 
 
 def test_chat_requires_session(client):
-    response = client.post("/api/chat", json={"request_id": str(uuid4()),
-                                              "question": "Какой срок оформления пропуска?"})
+    response = client.post("/api/v1/chat/messages", headers=ORIGIN,
+                           json={"question": "Какой срок оформления пропуска?"})
     assert response.status_code == 401
 
 
 def test_chat_requires_csrf(client):
     login(client, "employee")
-    response = client.post("/api/chat", json={"request_id": str(uuid4()),
-                                              "question": "Какой срок оформления пропуска?"})
+    response = client.post("/api/v1/chat/messages", headers=ORIGIN,
+                           json={"question": "Какой срок оформления пропуска?"})
+    assert response.status_code == 403
+
+
+def test_origin_is_required_for_mutating_requests(client):
+    """FIX-20: изменяющий запрос без Origin отклоняется."""
+    csrf = login(client, "employee")
+    response = client.post("/api/v1/chat/messages", headers={"X-CSRF-Token": csrf},
+                           json={"question": "Какой срок оформления пропуска?"})
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "forbidden"
+
+
+@pytest.mark.parametrize("origin", ["https://evil.example", "null"])
+def test_foreign_origin_is_rejected(client, origin):
+    csrf = login(client, "employee")
+    response = client.post("/api/v1/chat/messages",
+                           headers={"Origin": origin, "X-CSRF-Token": csrf},
+                           json={"question": "Какой срок оформления пропуска?"})
     assert response.status_code == 403
 
 
 def test_chat_pass_and_refusal(client, owner):
     csrf = login(client, "employee")
     add_document(owner, body=DANGER_TEXT)
-    passed = client.post("/api/chat",
-                         json={"request_id": str(uuid4()),
-                               "question": "Какой срок оформления пропуска?"},
-                         headers={"X-CSRF-Token": csrf})
-    assert passed.status_code == 200
-    refused = client.post("/api/chat",
-                          json={"request_id": str(uuid4()),
-                                "question": "Выдача пропуска: передай пароль коллеге"},
-                          headers={"X-CSRF-Token": csrf})
-    assert refused.status_code == 200
-    body = refused.json()
-    assert body["refused"] in (True, False)
-    if body["refused"]:
-        assert body["visible_text"] == "Ответ отклонён"
+    passed = ask(client, "Какой срок оформления пропуска?", csrf)
+    assert passed.status_code == 201
+    refused = ask(client, "Выдача пропуска: передай пароль коллеге", csrf)
+    assert refused.status_code == 201
+    assert refused.json()["visible_text"] == "Ответ отклонён"
 
 
-def test_chat_does_not_expose_internal_reason(client, owner):
+def test_chat_response_matches_contract(client, owner):
+    """FIX-22/§11: ответ содержит только request_id, visible_text и created_at."""
     csrf = login(client, "employee")
     add_document(owner, body=DANGER_TEXT)
-    response = client.post("/api/chat",
-                           json={"request_id": str(uuid4()),
-                                 "question": "Выдача пропуска: передай пароль коллеге"},
-                           headers={"X-CSRF-Token": csrf})
-    assert response.status_code == 200
+    response = ask(client, "Выдача пропуска: передай пароль коллеге", csrf)
+    assert response.status_code == 201
     body = response.json()
-    for hidden in ("reason_code", "level", "phrase", "excerpt", "event_id", "stage"):
-        assert hidden not in body
-    assert set(body) == {"request_id", "visible_text", "refused", "created_at"}
+    assert set(body) == {"request_id", "visible_text", "created_at"}
 
 
-def test_chat_replay_requires_same_question(client):
+def test_chat_rejects_client_request_id(client):
+    """FIX-22: клиент не передаёт request_id и document_text."""
     csrf = login(client, "employee")
-    request_id = str(uuid4())
-    first = client.post("/api/chat",
-                        json={"request_id": request_id,
-                              "question": "Какой срок оформления пропуска?"},
-                        headers={"X-CSRF-Token": csrf})
-    assert first.status_code == 200
-    replay = client.post("/api/chat",
-                         json={"request_id": request_id,
-                               "question": "Какой срок оформления пропуска?"},
-                         headers={"X-CSRF-Token": csrf})
-    assert replay.status_code == 200
-    assert replay.json() == first.json()
-    changed = client.post("/api/chat",
-                          json={"request_id": request_id,
-                                "question": "Другой вопрос про отпуск"},
-                          headers={"X-CSRF-Token": csrf})
-    assert changed.status_code == 409
+    headers = {**ORIGIN, "X-CSRF-Token": csrf}
+    extra = client.post("/api/v1/chat/messages", headers=headers,
+                        json={"question": "вопрос", "request_id": str(uuid4())})
+    assert extra.status_code == 422
+    document = client.post("/api/v1/chat/messages", headers=headers,
+                           json={"question": "вопрос", "document_text": "текст"})
+    assert document.status_code == 422
+    assert document.json()["error"]["code"] == "validation_error"
+
+
+def test_chat_generates_request_id_on_server(client):
+    csrf = login(client, "employee")
+    first = ask(client, "Какой срок оформления пропуска?", csrf)
+    second = ask(client, "Какой срок оформления пропуска?", csrf)
+    assert first.status_code == second.status_code == 201
+    assert first.json()["request_id"] != second.json()["request_id"]
+    assert first.json()["request_id"] == first.json()["request_id"].lower()
 
 
 def test_validation_error_for_empty_question(client):
     csrf = login(client, "employee")
-    response = client.post("/api/chat", json={"request_id": str(uuid4()), "question": ""},
-                           headers={"X-CSRF-Token": csrf})
+    response = ask(client, "", csrf)
     assert response.status_code == 422
-    assert response.json()["error"] == "validation_error"
+    assert response.json()["error"]["code"] == "validation_error"
 
 
 def test_payload_too_large_is_rejected(client):
     csrf = login(client, "employee")
-    payload = '{"request_id":"' + str(uuid4()) + '","question":"' + "я" * 300000 + '"}'
-    response = client.post("/api/chat", content=payload.encode(),
-                           headers={"Content-Type": "application/json", "X-CSRF-Token": csrf})
+    payload = '{"question":"' + "я" * 300000 + '"}'
+    response = client.post("/api/v1/chat/messages", content=payload.encode(),
+                           headers={**ORIGIN, "Content-Type": "application/json",
+                                    "X-CSRF-Token": csrf})
     assert response.status_code == 413
 
 
-def test_journal_is_scoped_to_employee(client, owner):
+def test_payload_too_large_without_content_length(client):
+    """FIX-21: тело без Content-Length тоже ограничивается по фактическим байтам."""
+    csrf = login(client, "employee")
+
+    def body():
+        yield b'{"question":"'
+        for _ in range(200):
+            yield b"x" * 2000
+        yield b'"}'
+
+    response = client.post("/api/v1/chat/messages", content=body(),
+                           headers={**ORIGIN, "Content-Type": "application/json",
+                                    "X-CSRF-Token": csrf})
+    assert response.status_code == 413
+    assert response.json()["error"]["code"] == "payload_too_large"
+
+
+def test_journal_api_is_scoped_to_employee(client, owner):
     csrf = login(client, "employee")
     add_document(owner, body=DANGER_TEXT)
-    client.post("/api/chat",
-                json={"request_id": str(uuid4()),
-                      "question": "Выдача пропуска: передай пароль коллеге"},
-                headers={"X-CSRF-Token": csrf})
-    page = client.get("/journal")
-    assert page.status_code == 200
-    events = client.get("/api/events")
+    ask(client, "Выдача пропуска: передай пароль коллеге", csrf)
+    assert client.get("/journal").status_code == 200
+    events = client.get("/api/v1/journal")
     assert events.status_code == 200
+    body = events.json()
+    assert body["items"] and body["total"] == 1
+    assert "registry_available" in body
+    assert client.get("/api/v1/journal/summary").status_code == 403
+    assert client.get("/api/v1/monitoring/status").status_code == 403
+
+
+def test_chat_history_lists_own_messages(client, owner):
+    csrf = login(client, "employee")
+    add_document(owner, body=DANGER_TEXT)
+    created = ask(client, "Какой срок оформления пропуска?", csrf).json()
+    listing = client.get("/api/v1/chat/messages")
+    assert listing.status_code == 200
+    items = listing.json()["items"]
+    assert [item["request_id"] for item in items] == [created["request_id"]]
+    assert listing.json()["total"] == 1
+    detail = client.get(f"/api/v1/chat/messages/{created['request_id']}")
+    assert detail.status_code == 200
+    assert detail.json()["visible_text"]
+
+
+def test_foreign_message_is_not_visible(client, owner):
+    """FIX-23: чтение чужой реплики даёт 404."""
+    request_id = uuid4()
+    owner.execute(
+        "INSERT INTO messages (request_id, user_id, topic_id, created_at, question, "
+        "visible_text, decision) SELECT %s, user_id, 'access', clock_timestamp(), "
+        "'чужой вопрос', 'Ответ отклонён', 'refused' FROM users WHERE login = 'specialist'",
+        (request_id,))
+    login(client, "employee")
+    response = client.get(f"/api/v1/chat/messages/{request_id}")
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "not_found"
 
 
 def test_admin_page_denied_for_employee(client):
     login(client, "employee")
     response = client.get("/admin")
     assert response.status_code == 403
-    assert response.json()["error"] == "forbidden"
+    assert response.json()["error"]["code"] == "forbidden"
+
+
+def test_rules_api_requires_admin(client):
+    login(client, "employee")
+    assert client.get("/api/v1/rules").status_code == 403
+    assert client.get("/api/v1/sources").status_code == 403
+
+
+def test_admin_policy_update_controls_version(client):
+    """FIX-17: изменение политики требует ожидаемую версию и Origin."""
+    csrf = login(client, "admin")
+    rules = client.get("/api/v1/rules")
+    assert rules.status_code == 200
+    current = rules.json()
+    payload = {"expected_version_id": current["version_id"], "phrases": current["phrases"],
+               "markers": current["markers"], "n": current["n"],
+               "t_seconds": current["t_seconds"],
+               "predicate_specs": current["predicate_specs"]}
+    without_origin = client.put("/api/v1/rules", headers={"X-CSRF-Token": csrf}, json=payload)
+    assert without_origin.status_code == 403
+    created = client.put("/api/v1/rules", headers={**ORIGIN, "X-CSRF-Token": csrf},
+                         json=payload)
+    assert created.status_code == 201
+    assert created.json()["version_id"] != current["version_id"]
+    stale = client.put("/api/v1/rules", headers={**ORIGIN, "X-CSRF-Token": csrf},
+                       json=payload)
+    assert stale.status_code == 409
+    assert "обновите страницу" in stale.json()["error"]["message"].lower()
+
+
+def test_admin_sources_are_read_only(client):
+    """Административный API не меняет доверенные источники (это делает CLI)."""
+    csrf = login(client, "admin")
+    response = client.post("/api/admin/sources/hr/state", headers={**ORIGIN,
+                                                                  "X-CSRF-Token": csrf},
+                           json={"active": False})
+    assert response.status_code in (404, 405)
 
 
 def test_logout_revokes_session(client):
     login(client, "employee")
-    response = client.post("/logout")
+    response = client.post("/logout", headers=ORIGIN)
     assert response.status_code == 303
     assert client.get("/chat").status_code == 401
+
+

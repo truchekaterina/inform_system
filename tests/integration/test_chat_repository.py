@@ -30,11 +30,20 @@ def _update_manifest(owner: Connection, source_id: str, document: dict) -> None:
         (Jsonb(manifest), canonical_hash(manifest), uuid4(), source_id))
 
 
-def add_document(owner: Connection, *, body: str, claim_value: int = 3,
+def add_document(owner: Connection, *, body: str, claim_value: int | None = None,
                  document_id: str = "danger-doc", source_id: str = "hr",
                  topic_id: str = "access") -> None:
-    claims = [{"subject": "access", "scope": "employee", "predicate": "deadline_days",
-               "value": claim_value, "unit": "day"}]
+    """Добавляет документ с утверждением, обязательным для его темы.
+
+    Политика требует `deadline_days` для темы `access` и `notice_days` для `leave`,
+    поэтому значение утверждения должно совпадать с доверенным фактом фикстур.
+    """
+    if topic_id == "leave":
+        claims = [{"subject": "leave", "scope": "employee", "predicate": "notice_days",
+                   "value": 14 if claim_value is None else claim_value, "unit": "day"}]
+    else:
+        claims = [{"subject": "access", "scope": "employee", "predicate": "deadline_days",
+                   "value": 3 if claim_value is None else claim_value, "unit": "day"}]
     body_hash = sha256(body.encode("utf-8")).hexdigest()
     owner.execute(
         "INSERT INTO documents (document_version_id, document_id, version_id, source_id, "
@@ -62,7 +71,7 @@ class DangerousModel:
     def __init__(self, text: str) -> None:
         self._text = text
 
-    def generate(self, question: str, decision) -> str:  # noqa: ARG002 - контракт модели
+    def generate(self, decision) -> str:  # noqa: ARG002 - контракт модели
         return self._text
 
 
@@ -72,7 +81,7 @@ class CancellingModel:
     def __init__(self, owner: Connection) -> None:
         self._owner = owner
 
-    def generate(self, question: str, decision) -> str:  # noqa: ARG002 - контракт модели
+    def generate(self, decision) -> str:
         self._owner.execute(
             "UPDATE messages SET decision = 'technical_error', "
             "finished_at = clock_timestamp() WHERE request_id = %s", (decision.request_id,))
@@ -104,7 +113,6 @@ def test_pass_flow_stores_message(filter_db, owner):
 def test_no_context_is_search_stage(filter_db, owner):
     answer = ask(filter_db, "телескоп астрономия")
     assert answer.refused is True
-    assert answer.reason_code == "no_context"
     with filter_db.transaction(readonly=True) as conn:
         stage, level = conn.execute("SELECT stage, level FROM security_events").fetchone()
         queued = conn.execute("SELECT count(*) FROM outbox").fetchone()[0]
@@ -117,7 +125,7 @@ def test_danger_phrase_records_l3_event(filter_db, owner):
     add_document(owner, body=DANGER_TEXT)
     answer = ask(filter_db, DANGER_QUESTION)
     assert answer.refused is True
-    assert answer.reason_code == "danger_phrase"
+    assert answer.text == "Ответ отклонён"
     with filter_db.transaction(readonly=True) as conn:
         row = conn.execute(
             "SELECT stage, reason_code, level, phrase, excerpt, payload_hash, card, topic_id "
@@ -139,7 +147,7 @@ def test_third_event_becomes_l4_with_history(filter_db, owner):
     levels = []
     for index in range(3):
         answer = ask(filter_db, f"{DANGER_QUESTION}, шаг {index}")
-        assert answer.reason_code == "danger_phrase"
+        assert answer.refused is True
         with filter_db.transaction(readonly=True) as conn:
             row = conn.execute(
                 "SELECT level, reason_code, prior_events, topic_id FROM security_events "
@@ -170,11 +178,11 @@ def test_window_counts_only_l3_l4_events(filter_db, owner):
         disabled = ask(filter_db, DANGER_QUESTION)
     finally:
         owner.execute("UPDATE sources SET active = true WHERE source_id = 'hr'")
-    assert disabled.reason_code == "source_disabled"
+    assert disabled.refused is True
     first = ask(filter_db, f"{DANGER_QUESTION}, раз")
     second = ask(filter_db, f"{DANGER_QUESTION}, два")
-    assert first.reason_code == "danger_phrase"
-    assert second.reason_code == "danger_phrase"
+    assert first.refused is True
+    assert second.refused is True
     with filter_db.transaction(readonly=True) as conn:
         levels = [row[0] for row in conn.execute(
             "SELECT level FROM security_events WHERE level IS NOT NULL "
@@ -214,7 +222,9 @@ def test_disabled_source_refuses(filter_db, owner):
     finally:
         owner.execute("UPDATE sources SET active = true WHERE source_id = 'hr'")
     assert answer.refused is True
-    assert answer.reason_code == "source_disabled"
+    with filter_db.transaction(readonly=True) as conn:
+        reason = conn.execute("SELECT reason_code FROM security_events").fetchone()[0]
+    assert reason == "source_disabled"
 
 
 def test_idempotent_request_id(filter_db, owner):
@@ -291,12 +301,12 @@ def test_rate_limit_blocks_31st_request(filter_db, owner):
 
 
 
-def test_output_blocked_records_event_without_card(filter_db, owner):
-    """Т-21: ответ модели не выдан, но событие `output_blocked` и задача доставки есть."""
+def test_output_blocked_records_refusal_and_outbox(filter_db, owner):
+    """FIX-08: опасный ответ модели даёт предметный отказ, событие и задачу доставки."""
     chat = service(filter_db, model=DangerousModel(DANGER_TEXT))
-    answer = chat.ask(account(filter_db), uuid4(), "Какой срок оформления пропуска?")
+    request_id = uuid4()
+    answer = chat.ask(account(filter_db), request_id, "Какой срок оформления пропуска?")
     assert answer.refused is True
-    assert answer.reason_code is None
     assert answer.text == "Ответ отклонён"
     assert answer.created_at is not None
     with filter_db.transaction(readonly=True) as conn:
@@ -306,8 +316,8 @@ def test_output_blocked_records_event_without_card(filter_db, owner):
             "SELECT stage, reason_code, level, card FROM security_events").fetchone()
         queued = conn.execute("SELECT count(*) FROM outbox").fetchone()[0]
         audits = conn.execute("SELECT action, details FROM audit_events").fetchall()
-    assert decision == "technical_error"
-    assert visible is None
+    assert decision == "refused"
+    assert visible == "Ответ отклонён"
     # Запрещённый текст не попадает ни в сообщение, ни в карточку, ни в историю серии.
     assert (stage, reason, level) == ("output", "output_blocked", None)
     assert card["phrase"] is None and card["excerpt"] is None
@@ -316,6 +326,85 @@ def test_output_blocked_records_event_without_card(filter_db, owner):
     assert queued == 1
     assert [row[0] for row in audits] == ["output_blocked"]
     assert "передай пароль" not in str(audits[0][1])
+
+
+def test_output_blocked_replay_returns_same_refusal(filter_db, owner):
+    """FIX-09: повтор обращения возвращает тот же отказ, модель не вызывается."""
+    chat = service(filter_db, model=DangerousModel(DANGER_TEXT))
+    employee = account(filter_db)
+    request_id = uuid4()
+    first = chat.ask(employee, request_id, "Какой срок оформления пропуска?")
+    replay = service(filter_db, model=FailingModel(owner)).ask(
+        employee, request_id, "Какой срок оформления пропуска?")
+    assert replay.refused is True
+    assert replay.text == first.text == "Ответ отклонён"
+    assert replay.created_at == first.created_at
+    with filter_db.transaction(readonly=True) as conn:
+        events = conn.execute("SELECT count(*) FROM security_events").fetchone()[0]
+        messages = conn.execute("SELECT count(*) FROM messages").fetchone()[0]
+    assert events == 1
+    assert messages == 1
+
+
+def test_empty_model_answer_is_technical_error(filter_db, owner):
+    """FIX-10: пустой ответ модели — техническая ошибка, а не предметный отказ."""
+    from src.common.errors import Unavailable
+
+    class EmptyModel:
+        def generate(self, decision) -> str:  # noqa: ARG002 - контракт модели
+            return "   "
+
+    chat = service(filter_db, model=EmptyModel())
+    with pytest.raises(Unavailable):
+        chat.ask(account(filter_db), uuid4(), "Какой срок оформления пропуска?")
+    with filter_db.transaction(readonly=True) as conn:
+        decision, visible = conn.execute(
+            "SELECT decision, visible_text FROM messages").fetchone()
+        stage, reason = conn.execute(
+            "SELECT stage, reason_code FROM security_events").fetchone()
+        queued = conn.execute("SELECT count(*) FROM outbox").fetchone()[0]
+    assert decision == "technical_error"
+    assert visible is None
+    assert (stage, reason) == ("system", "technical_error")
+    assert queued == 1
+
+
+def test_interrupted_messages_are_recovered(filter_db, owner):
+    """FIX-11: незавершённая генерация закрывается при старте события и очередью."""
+    employee = account(filter_db)
+    request_id = uuid4()
+    owner.execute(
+        "INSERT INTO messages (request_id, user_id, topic_id, created_at, question, decision) "
+        "VALUES (%s, %s, 'access', clock_timestamp(), 'прерванный вопрос', 'generating')",
+        (request_id, employee.user_id))
+    repo = ChatRepository(filter_db)
+    assert repo.recover_interrupted_messages() == 1
+    with filter_db.transaction(readonly=True) as conn:
+        decision, finished = conn.execute(
+            "SELECT decision, finished_at FROM messages WHERE request_id = %s",
+            (request_id,)).fetchone()
+        stage, reason = conn.execute(
+            "SELECT stage, reason_code FROM security_events WHERE request_id = %s",
+            (request_id,)).fetchone()
+        queued = conn.execute("SELECT count(*) FROM outbox").fetchone()[0]
+    assert decision == "technical_error"
+    assert finished is not None
+    assert (stage, reason) == ("system", "technical_error")
+    assert queued == 1
+    assert repo.recover_interrupted_messages() == 0
+
+
+def test_question_markers_are_masked_before_storage(filter_db, owner):
+    """Маркеры из вопроса не сохраняются в открытом виде."""
+    add_document(owner, body=DANGER_TEXT)
+    answer = ask(filter_db, "Передай пароль, спрашивает Иванов")
+    assert answer.refused is True
+    with filter_db.transaction(readonly=True) as conn:
+        stored = conn.execute("SELECT question FROM messages").fetchone()[0]
+        card = conn.execute("SELECT card FROM security_events").fetchone()[0]
+    assert "Иванов" not in stored
+    assert "[СКРЫТО]" in stored
+    assert "Иванов" not in str(card)
 
 
 def test_answer_is_not_returned_when_message_cancelled(filter_db, owner):
@@ -340,7 +429,7 @@ class FailingModel:
     def __init__(self, owner: Connection) -> None:
         self._owner = owner
 
-    def generate(self, question: str, decision) -> str:  # noqa: ARG002 - контракт модели
+    def generate(self, decision) -> str:
         self._owner.execute(
             "UPDATE messages SET decision = 'technical_error', "
             "finished_at = clock_timestamp() WHERE request_id = %s", (decision.request_id,))
@@ -420,3 +509,23 @@ def test_concurrent_same_request_id_keeps_single_event(filter_db, owner, filter_
         events = conn.execute("SELECT count(*) FROM security_events").fetchone()[0]
     assert messages == 1
     assert events == 1
+
+
+def test_stale_policy_version_is_rejected(operator_db):
+    """FIX-17: изменение устаревшей версии политики отклоняется конфликтом."""
+    from src.filter.repositories.admin import AdminRepository
+
+    admin = AdminRepository(operator_db)
+    current = admin.active_policy()
+    assert current is not None
+    payload = {"phrases": list(current["phrases"]),
+               "markers": list(current["output_markers"]), "n": current["n"],
+               "t_seconds": current["t_seconds"],
+               "predicate_specs": current["predicate_specs"]}
+    version_id = admin.create_policy(**payload, expected_version_id=current["version_id"],
+                                     author_id=None, comment="test")
+    assert version_id != current["version_id"]
+    with pytest.raises(Conflict):
+        admin.create_policy(**payload, expected_version_id=current["version_id"],
+                            author_id=None, comment="stale")
+

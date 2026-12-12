@@ -21,8 +21,14 @@ def test_detect_topic_prefers_longer_keyword_on_tie():
 
 def test_detect_topic_ignores_inactive_and_absent():
     topics = [Topic("a", "A", ("пропуск",), active=False)]
-    assert detect_topic("Нужен пропуск", topics) is None
-    assert detect_topic("Погода", topics) is None
+    assert detect_topic("Нужен пропуск", topics) == "other"
+    assert detect_topic("Погода", topics) == "other"
+
+
+def test_undefined_topic_uses_fallback():
+    """FIX-16: при отсутствии совпадений определяется запасная тема `other`."""
+    topics = [Topic("access", "Пропуска", ("пропуск",), priority=10)]
+    assert detect_topic("Как оформить командировку?", topics) == "other"
 
 
 def test_detect_topic_casefolds():
