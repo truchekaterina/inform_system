@@ -68,6 +68,43 @@ class JournalRepository:
                             question=row["question"], visible_text=row["visible_text"])
                 for row in rows]
 
+    def own_messages(self, user_id: UUID, *, limit: int = 50,
+                     offset: int = 0) -> tuple[list[JournalItem], int]:
+        """Собственная история сотрудника: страница и общее количество."""
+        limit = max(1, min(limit, MAX_PAGE))
+        offset = max(0, offset)
+        with self._db.transaction(readonly=True) as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    "SELECT request_id, created_at, topic_id, decision, question, visible_text "
+                    "FROM messages WHERE user_id = %s "
+                    "ORDER BY created_at DESC, request_id DESC LIMIT %s OFFSET %s",
+                    (user_id, limit, offset))
+                rows = cur.fetchall()
+            total = conn.execute("SELECT count(*) FROM messages WHERE user_id = %s",
+                                 (user_id,)).fetchone()[0]
+        items = [JournalItem(request_id=row["request_id"], created_at=row["created_at"],
+                             topic_id=row["topic_id"], decision=row["decision"],
+                             question=row["question"], visible_text=row["visible_text"])
+                 for row in rows]
+        return items, int(total)
+
+    def message(self, request_id: UUID, user_id: UUID) -> JournalItem | None:
+        """Собственная реплика сотрудника; чужая не возвращается."""
+        with self._db.transaction(readonly=True) as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    "SELECT request_id, created_at, topic_id, decision, question, visible_text "
+                    "FROM messages WHERE request_id = %s AND user_id = %s",
+                    (request_id, user_id))
+                row = cur.fetchone()
+        if row is None:
+            return None
+        return JournalItem(request_id=row["request_id"], created_at=row["created_at"],
+                           topic_id=row["topic_id"], decision=row["decision"],
+                           question=row["question"], visible_text=row["visible_text"])
+
+
     def events(self, *, limit: int = 50, before: datetime | None = None,
                user_id: UUID | None = None, reason_code: str | None = None) -> list[EventItem]:
         limit = max(1, min(limit, MAX_PAGE))
@@ -102,7 +139,7 @@ class JournalRepository:
                 cur.execute(
                     "SELECT e.event_id, e.request_id, e.user_id, e.created_at, e.stage, "
                     "e.reason_code, e.level, e.topic_id, e.payload_hash, e.card, "
-                    "o.state AS delivery_state, o.attempt_count, o.last_error, "
+                    "o.state AS delivery_state, o.attempt_count, o.delivered_at, o.last_error, "
                     "(SELECT count(*) FROM delivery_attempts d WHERE d.event_id = e.event_id) "
                     "AS attempts FROM security_events e "
                     "LEFT JOIN outbox o ON o.event_id = e.event_id WHERE e.event_id = %s",

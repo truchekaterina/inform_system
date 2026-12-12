@@ -1,4 +1,8 @@
-"""Административные изменения: версии политики, источники, аудит."""
+"""Административные изменения: версии политики, источники, аудит.
+
+Изменение политики выполняется одной транзакцией: блокировка, сверка ожидаемой версии,
+деактивация предыдущей, вставка новой версии и запись аудита.
+"""
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -8,51 +12,115 @@ from uuid import UUID, uuid4
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from src.common.canonical import canonical_hash
 from src.common.db import Database
-from src.common.errors import NotFound, ValidationFailed
-from src.filter.domain.limits import MAX_MARKERS, MAX_PHRASE_LENGTH, MAX_PHRASES
-from src.filter.domain.refusal_rules import RuleError, validate_window
+from src.common.errors import Conflict, NotFound
+from src.filter.domain.policy import PolicySnapshot
+
+POLICY_LOCK_KEY = 7_401_005
 
 
 class AdminRepository:
     def __init__(self, db: Database) -> None:
         self._db = db
 
+    # --- Политика ---------------------------------------------------------
+
     def create_policy(self, *, phrases: list[str], markers: list[str], n: int, t_seconds: int,
-                      predicate_specs: Mapping[str, Any], author_id: UUID | None,
-                      comment: str | None = None) -> UUID:
-        self._validate(phrases, markers, n, t_seconds, predicate_specs)
-        version_id = uuid4()
-        content_hash = canonical_hash({"phrases": phrases, "markers": markers, "n": n,
-                                       "t_seconds": t_seconds,
-                                       "predicate_specs": dict(predicate_specs)})
+                      predicate_specs: Mapping[str, Any], expected_version_id: UUID | None,
+                      author_id: UUID | None, comment: str | None = None) -> UUID:
+        """Создаёт новую версию политики, сверяя ожидаемую активную версию."""
+        candidate = PolicySnapshot.create(
+            {"phrases": phrases, "markers": markers, "n": n, "t_seconds": t_seconds,
+             "predicate_specs": predicate_specs}, version_id=uuid4())
+        version_id = candidate.version_id
+        content_hash = candidate.content_hash()
         with self._db.transaction() as conn:
+            conn.execute("SELECT pg_advisory_xact_lock(%s)", (POLICY_LOCK_KEY,))
+            row = conn.execute("SELECT version_id FROM policy_versions WHERE active").fetchone()
+            current = row[0] if row else None
+            if current != expected_version_id:
+                raise Conflict("Политика была изменена. Обновите страницу и повторите изменение")
             conn.execute("UPDATE policy_versions SET active = false WHERE active")
             conn.execute(
                 "INSERT INTO policy_versions (version_id, created_by, created_at, phrases, "
                 "output_markers, n, t_seconds, predicate_specs, content_hash, active) "
                 "VALUES (%s, %s, clock_timestamp(), %s, %s, %s, %s, %s, %s, true)",
-                (version_id, author_id, Jsonb(phrases), Jsonb(markers), n, t_seconds,
-                 Jsonb(dict(predicate_specs)), content_hash))
+                (version_id, author_id, Jsonb(list(candidate.phrases)),
+                 Jsonb(list(candidate.markers)), candidate.n, candidate.t_seconds,
+                 Jsonb(candidate.specs()), content_hash))
             self._audit(conn, author_id, "policy.create", version_id,
                         {"comment": comment, "content_hash": content_hash})
         return version_id
 
-    def set_source_active(self, source_id: str, active: bool, actor_id: UUID | None) -> None:
+    def active_policy(self) -> dict[str, Any] | None:
+        with self._db.transaction(readonly=True) as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    "SELECT version_id, created_at, created_by, phrases, output_markers, n, "
+                    "t_seconds, predicate_specs, content_hash FROM policy_versions "
+                    "WHERE active")
+                return cur.fetchone()
+
+    def policy_versions(self, limit: int = 50) -> list[dict[str, Any]]:
+        limit = max(1, min(limit, 200))
+        with self._db.transaction(readonly=True) as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    "SELECT version_id, created_at, created_by, n, t_seconds, content_hash, "
+                    "active FROM policy_versions ORDER BY created_at DESC LIMIT %s", (limit,))
+                return cur.fetchall()
+
+    def policy_version(self, version_id: UUID) -> dict[str, Any] | None:
+        with self._db.transaction(readonly=True) as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    "SELECT version_id, created_at, created_by, phrases, output_markers, n, "
+                    "t_seconds, predicate_specs, content_hash, active FROM policy_versions "
+                    "WHERE version_id = %s", (version_id,))
+                return cur.fetchone()
+
+    # --- Источники (операторский CLI) ------------------------------------
+
+    def set_source_state(self, source_id: str, active: bool,
+                         actor_id: UUID | None) -> UUID:
+        """Включает или отключает доверенный источник: новая версия manifest и аудит."""
         with self._db.transaction() as conn:
-            cur = conn.execute("UPDATE sources SET active = %s WHERE source_id = %s",
-                               (active, source_id))
-            if cur.rowcount == 0:
+            row = conn.execute(
+                "UPDATE sources SET active = %s, manifest_version = %s, "
+                "updated_at = clock_timestamp() WHERE source_id = %s "
+                "RETURNING manifest_version", (active, uuid4(), source_id)).fetchone()
+            if row is None:
                 raise NotFound("Источник не найден")
             self._audit(conn, actor_id, "source.state", None,
                         {"source_id": source_id, "active": active})
+        return row[0]
 
     def list_sources(self) -> list[dict[str, Any]]:
         with self._db.transaction(readonly=True) as conn:
             with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute("SELECT source_id, name, active, manifest_version, manifest_hash "
                             "FROM sources ORDER BY source_id")
+                return cur.fetchall()
+
+    def list_documents(self, limit: int = 100) -> list[dict[str, Any]]:
+        """Метаданные документов без текстов: только то, что нужно администратору."""
+        limit = max(1, min(limit, 500))
+        with self._db.transaction(readonly=True) as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    "SELECT document_id, version_id, source_id, topic_id, title, claimed_hash, "
+                    "indexed_at FROM documents ORDER BY source_id, document_id, version_id "
+                    "LIMIT %s", (limit,))
+                return cur.fetchall()
+
+    def list_facts(self, limit: int = 100) -> list[dict[str, Any]]:
+        limit = max(1, min(limit, 500))
+        with self._db.transaction(readonly=True) as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    'SELECT fact_id, subject, predicate, "object" AS value, datatype, unit, '
+                    "scope, source_id, valid_from, valid_to FROM knowledge_facts "
+                    "ORDER BY subject, predicate LIMIT %s", (limit,))
                 return cur.fetchall()
 
     def list_outbox(self, limit: int = 50) -> list[dict[str, Any]]:
@@ -74,27 +142,3 @@ class AdminRepository:
             "VALUES (%s, clock_timestamp(), %s, 'user', %s, %s, 'success', %s)",
             (uuid4(), actor_id, action, str(target) if target else None, Jsonb(details)))
 
-    @staticmethod
-    def _validate(phrases: list[str], markers: list[str], n: int, t_seconds: int,
-                  predicate_specs: Mapping[str, Any]) -> None:
-        if not isinstance(phrases, list) or not 1 <= len(phrases) <= MAX_PHRASES:
-            raise ValidationFailed("Недопустимое число опасных фраз")
-        for phrase in phrases:
-            if not isinstance(phrase, str) or not phrase.strip() or len(phrase) > MAX_PHRASE_LENGTH:
-                raise ValidationFailed("Недопустимая опасная фраза")
-        if not isinstance(markers, list) or not 1 <= len(markers) <= MAX_MARKERS:
-            raise ValidationFailed("Недопустимое число маркеров")
-        for marker in markers:
-            if not isinstance(marker, str) or not marker.strip() or len(marker) > MAX_PHRASE_LENGTH:
-                raise ValidationFailed("Недопустимый маркер")
-        try:
-            validate_window(int(n), int(t_seconds))
-        except RuleError as exc:
-            raise ValidationFailed(f"Недопустимые параметры правила серии: {exc}") from None
-        if not isinstance(predicate_specs, Mapping) or not predicate_specs:
-            raise ValidationFailed("Недопустимые правила графа")
-        for name, spec in predicate_specs.items():
-            if not isinstance(name, str) or not isinstance(spec, Mapping):
-                raise ValidationFailed("Недопустимые правила графа")
-            if spec.get("datatype") not in {"integer", "string", "boolean"}:
-                raise ValidationFailed("Недопустимый тип предиката")

@@ -1,22 +1,27 @@
-"""Конвейер обращения: снимок -> допуск -> генерация -> фиксация."""
+"""Конвейер обращения: снимок -> допуск -> генерация -> контроль -> фиксация.
+
+Весь сценарий виден в `ask()`: сервис не содержит SQL и не дублирует доменные проверки.
+"""
 from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Protocol
+from typing import NoReturn, Protocol
 from uuid import UUID
 
 from src.common.clock import utcnow
 from src.common.errors import Conflict, DomainDenial, Unavailable
 from src.common.logging import get_logger
 from src.filter.adapters.model import TemplateModel
-from src.filter.domain.admission import AdmissionDecision, PolicySnapshot, admit
-from src.filter.domain.matcher import find_phrase
+from src.filter.domain.admission import AdmissionDecision, admit
+from src.filter.domain.matcher import EmptyOutput, OutputBlocked, check_output
+from src.filter.domain.policy import PolicySnapshot
 from src.filter.repositories.accounts import Account
 from src.filter.repositories.snapshot import SnapshotError
 from src.filter.repositories.turns import (
     DEFAULT_VISIBLE,
+    NEUTRAL_QUESTION,
     ChatRepository,
     RefusalRecord,
     StoredMessage,
@@ -29,18 +34,21 @@ STALE_GENERATING_SECONDS = 300
 
 @dataclass(frozen=True)
 class Answer:
+    """Ответ сотруднику: нейтральный текст и время фиксации.
+
+    Внутренняя причина отказа сотруднику не выдаётся, поэтому в ответе её нет.
+    """
+
     text: str
-    refused: bool = False
-    reason_code: str | None = None
     created_at: datetime | None = None
+
+    @property
+    def refused(self) -> bool:
+        return self.text == DEFAULT_VISIBLE
 
 
 class Model(Protocol):
-    def generate(self, question: str, decision: AdmissionDecision) -> str: ...
-
-
-class OutputBlocked(Exception):
-    """Выходной контроль отклонил ответ модели."""
+    def generate(self, decision: AdmissionDecision) -> str: ...
 
 
 class ChatService:
@@ -50,10 +58,11 @@ class ChatService:
         self._repo = repo
         self._model = model or TemplateModel()
         self._limiter = limiter or RateWindow(clock=clock)
-        self._clock = clock
 
     def ask(self, account: Account, request_id: UUID, question: str) -> Answer:
+        """Один вопрос: снимок, допуск, генерация, выходной контроль, фиксация."""
         self._limiter.hit(str(account.user_id))
+
         existing = self._repo.existing(request_id, account.user_id)
         if existing is not None:
             if existing.question.strip() != question.strip():
@@ -64,57 +73,48 @@ class ChatService:
             snapshot = self._repo.load(question)
         except SnapshotError as exc:
             log.error("snapshot_failed reason=%s", exc.reason)
-            self._record(account, request_id, question, None,
-                         DomainDenial("technical_error", "system"), topic_id=None)
-            raise Unavailable("Проверка контекста недоступна") from None
+            # Политики нет: в карточку не попадает потенциально чувствительный текст.
+            self._technical(account, request_id, NEUTRAL_QUESTION, None, topic_id=None,
+                            message="Проверка контекста недоступна")
 
+        policy = snapshot.policy
+        safe_question = policy.redact(question)
         try:
-            decision = admit(request_id, snapshot, self._clock())
+            decision = admit(request_id, snapshot)
         except DomainDenial as denial:
-            created_at = self._record(account, request_id, question, snapshot.policy, denial,
+            created_at = self._record(account, request_id, safe_question, policy, denial,
                                       topic_id=snapshot.topic_id)
-            return Answer(DEFAULT_VISIBLE, True, denial.reason_code, created_at)
+            return Answer(DEFAULT_VISIBLE, created_at)
 
-        self._repo.mark_generating(decision, account.user_id, question)
+        self._repo.mark_generating(decision, account.user_id, safe_question)
         try:
-            text = self._model.generate(question, decision)
-            if not text.strip():
-                raise OutputBlocked()
-            policy = snapshot.policy
-            if find_phrase(text, policy.phrases) is not None or \
-                    find_phrase(text, policy.markers) is not None:
-                raise OutputBlocked()
+            text = self._model.generate(decision)
+            check_output(text, policy)
+        except EmptyOutput:
+            self._technical(account, request_id, safe_question, policy,
+                            topic_id=decision.topic_id, message="Модель вернула пустой ответ")
         except OutputBlocked:
-            # Т-21: ответ модели не выдаётся; `technical_error` + аудит `output_blocked`,
-            # предметная карточка L3/L4 (и задача доставки) не создаётся.
-            created_at = self._repo.mark_output_blocked(request_id, account.user_id)
-            if created_at is None:
-                raise Unavailable("Обработка запроса прервана") from None
-            return Answer(DEFAULT_VISIBLE, True, None, created_at)
+            # Запрещённый ответ модели не сохраняется: пишется предметный отказ.
+            created_at = self._record(account, request_id, safe_question, policy,
+                                      DomainDenial("output_blocked", "output"),
+                                      topic_id=decision.topic_id)
+            return Answer(DEFAULT_VISIBLE, created_at)
         except Exception:  # noqa: BLE001 - наружу уходит только факт недоступности
             log.exception("generation_failed")
-            denial = DomainDenial("technical_error", "system")
-            try:
-                self._record(account, request_id, question, snapshot.policy, denial,
-                             topic_id=decision.topic_id)
-            except Conflict:
-                # Обращение уже закрыто отменой или истёкшим `generating`: ответа нет.
-                raise Unavailable("Обработка запроса прервана") from None
-            raise Unavailable("Генерация недоступна") from None
+            self._technical(account, request_id, safe_question, policy,
+                            topic_id=decision.topic_id, message="Генерация недоступна")
 
         created_at = self._repo.mark_answer(request_id, account.user_id, text)
         if created_at is None:
             # Запись отменена (истёк `generating`) или принадлежит другому обращению:
             # незафиксированный ответ не выдаётся.
             raise Unavailable("Обработка запроса прервана")
-        return Answer(text, created_at=created_at)
+        return Answer(text, created_at)
 
     def _replay(self, message: StoredMessage) -> Answer:
-        if message.decision == "pass" and message.visible_text:
-            return Answer(message.visible_text, created_at=message.created_at)
-        if message.decision == "refused":
-            return Answer(message.visible_text or DEFAULT_VISIBLE, True, None,
-                          message.created_at)
+        """Повторный запрос не вызывает модель и возвращает тот же нейтральный ответ."""
+        if message.decision in ("pass", "refused"):
+            return Answer(message.visible_text or DEFAULT_VISIBLE, message.created_at)
         if message.decision == "generating":
             if self._repo.abandon_generating(message.request_id, message.user_id,
                                              stale_seconds=STALE_GENERATING_SECONDS):
@@ -122,12 +122,31 @@ class ChatService:
             raise Conflict("Запрос ещё обрабатывается")
         raise Unavailable("Предыдущая обработка завершилась ошибкой")
 
+    def _technical(self, account: Account, request_id: UUID, question: str,
+                   policy: PolicySnapshot | None, *, topic_id: str | None,
+                   message: str) -> NoReturn:
+        """Техническая ошибка: карточка `technical_error`, затем 503 без текста модели."""
+        denial = DomainDenial("technical_error", "system")
+        try:
+            self._record(account, request_id, question, policy, denial, topic_id=topic_id)
+        except Conflict:
+            raise Unavailable("Обработка запроса прервана") from None
+        raise Unavailable(message)
+
     def _record(self, account: Account, request_id: UUID, question: str,
                 policy: PolicySnapshot | None, denial: DomainDenial, *,
-                topic_id: str | None) -> datetime | None:
+                topic_id: str | None) -> datetime:
+        """Единый механизм регистрации предметного отказа."""
         record = RefusalRecord(
             request_id=request_id, user_id=account.user_id, question=question,
             topic_id=topic_id, policy=policy,
             reason_code=denial.reason_code, phrase=denial.phrase, excerpt=denial.excerpt,
             evidence=tuple(denial.evidence))
         return self._repo.record_refusal(record)
+
+    def recover_interrupted(self) -> int:
+        """Восстановление при старте: закрывает незавершённые сообщения прошлого запуска."""
+        return self._repo.recover_interrupted_messages()
+
+
+

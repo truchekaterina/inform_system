@@ -12,7 +12,7 @@ from psycopg.types.json import Jsonb
 
 from src.common.config import Settings
 from src.common.db import Database
-from src.common.delivery import DeliveryError, RegistryClient, envelope_for
+from src.common.delivery import DeliveryError, RegistryClient, SentAck, envelope_for
 from src.common.logging import configure, get_logger
 
 LEASE_SECONDS = 15
@@ -32,6 +32,14 @@ class Job:
     lease_token: UUID
 
 
+@dataclass(frozen=True)
+class SendResult:
+    """Итог обращения к Registry: либо подтверждение, либо ошибка доставки."""
+
+    ack: SentAck | None = None
+    error: DeliveryError | None = None
+
+
 class Worker:
     def __init__(self, db: Database, client: RegistryClient, *,
                  lease_seconds: float = LEASE_SECONDS,
@@ -45,7 +53,7 @@ class Worker:
         self._max_cycle = max_cycle_attempts
         self._max_total = max_total_attempts
 
-    def claim(self) -> list[Job]:
+    def claim_next(self) -> Job | None:
         """Захватывает ровно одну задачу под lease.
 
         Больше одной задачи на цикл захватывать нельзя: пока Worker обрабатывает
@@ -71,17 +79,27 @@ class Worker:
                     "  RETURNING o.event_id, o.cycle_no, o.cycle_attempts, o.attempt_count, "
                     "  o.lease_token",
                     (self._max_cycle, self._lease_seconds, token))
-                rows = cur.fetchall()
-        return [Job(event_id=row["event_id"], cycle_no=row["cycle_no"],
-                    cycle_attempts=row["cycle_attempts"],
-                    attempt_count=row["attempt_count"],
-                    lease_token=row["lease_token"]) for row in rows]
+                row = cur.fetchone()
+        if row is None:
+            return None
+        return Job(event_id=row["event_id"], cycle_no=row["cycle_no"],
+                   cycle_attempts=row["cycle_attempts"], attempt_count=row["attempt_count"],
+                   lease_token=row["lease_token"])
 
-    def process(self, job: Job) -> bool:
+    def process_one(self) -> bool:
+        """Один шаг: захват задачи, отправка и фиксация результата."""
+        task = self.claim_next()
+        if task is None:
+            return False
+        self.finish_attempt(task, self.send(task))
+        return True
+
+    def send(self, job: Job) -> SendResult:
+        """Отправляет карточку в Registry; транзакция PostgreSQL при этом не удерживается."""
         card = self._load_card(job.event_id)
         if card is None:
-            self._fail(job, "событие исчезло из БД", permanent=True)
-            return False
+            return SendResult(error=DeliveryError("событие исчезло из БД", permanent=True,
+                                                 outcome="permanent_error"))
         call_id = uuid4()
         self._start_attempt(call_id, job)
         try:
@@ -89,27 +107,31 @@ class Worker:
             ack = self._client.send_card(envelope)
         except DeliveryError as exc:
             self._finish_attempt(call_id, outcome=exc.outcome, status=exc.status)
-            self._fail(job, str(exc), permanent=exc.permanent)
             log.warning("delivery_failed event_id=%s attempt=%s", job.event_id,
                         job.cycle_attempts)
-            return False
+            return SendResult(error=exc)
         except Exception:  # noqa: BLE001 - не роняем цикл из-за одной карточки
             self._finish_attempt(call_id, outcome="temporary_error", status=None)
-            self._fail(job, "непредвиденная ошибка доставки", permanent=False)
             log.exception("delivery_crashed event_id=%s", job.event_id)
-            return False
+            return SendResult(error=DeliveryError("непредвиденная ошибка доставки",
+                                                 permanent=False))
         self._finish_attempt(call_id, outcome="ack_verified", status=200)
-        delivered = self._delivered(job, ack.payload_hash)
+        return SendResult(ack=ack)
+
+    def finish_attempt(self, job: Job, result: SendResult) -> bool:
+        """Фиксирует результат попытки: доставлено, повтор или окончательная ошибка."""
+        if result.ack is None:
+            error = result.error or DeliveryError("неизвестная ошибка доставки",
+                                                 permanent=False)
+            self._fail(job, str(error), permanent=error.permanent)
+            return False
         log.info("delivery_ok event_id=%s attempt=%s", job.event_id, job.cycle_attempts)
-        return delivered
+        return self._delivered(job, result.ack.payload_hash)
 
     def run_once(self) -> int:
-        """Один цикл: восстановление просроченных lease, захват и обработка одной задачи."""
+        """Один цикл: восстановление просроченных lease и обработка одной задачи."""
         self.recover_expired()
-        jobs = self.claim()
-        for job in jobs:
-            self.process(job)
-        return len(jobs)
+        return 1 if self.process_one() else 0
 
     def recover_expired(self) -> int:
         """Восстановление задач с истёкшим lease: calls interrupted, pending/failed."""
