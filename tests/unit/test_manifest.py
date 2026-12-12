@@ -185,3 +185,11 @@ def test_manifest_overlapping_active_versions_rejected():
     with pytest.raises(SnapshotError):
         parse_manifest("hr", payload, uuid4(), canonical_hash(payload), True)
 
+
+@pytest.mark.parametrize("field", ["subject", "scope", "predicate", "unit"])
+def test_claim_rejects_non_string_fields(field):
+    claim = dict(subject="access", scope="employee", predicate="deadline_days", value=3, unit="day")
+    claim[field] = 42
+    payload = {"documents": [_entry(claims=[claim])]}
+    with pytest.raises(SnapshotError, match="manifest_invalid"):
+        parse_manifest("hr", payload, uuid4(), canonical_hash(payload), True)

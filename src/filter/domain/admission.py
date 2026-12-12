@@ -66,13 +66,16 @@ class AdmissionDecision:
 def admit(request_id: UUID, snapshot: TurnSnapshot) -> AdmissionDecision:
     """Порядок проверок: контекст -> происхождение -> знания -> опасная фраза."""
     policy = snapshot.policy
-    if not policy.markers or not all(policy.markers):
+    if snapshot.graph_version is None or not policy.markers or not all(policy.markers):
         raise DomainDenial("technical_error", "system")
 
     try:
         context = verified_context(snapshot.chunks, snapshot.manifests, snapshot.request_time)
     except ProvenanceError as exc:
         raise DomainDenial(exc.reason, stage_for(exc.reason), evidence=exc.evidence) from None
+
+    if not snapshot.facts:
+        raise DomainDenial("technical_error", "system")
 
     try:
         claims = snapshot.claims
@@ -94,8 +97,7 @@ def admit(request_id: UUID, snapshot: TurnSnapshot) -> AdmissionDecision:
 
     refs: dict[str, str] = {f"manifest:{source}": str(version)
                             for source, version in sorted(snapshot.manifest_versions.items())}
-    if snapshot.graph_version is not None:
-        refs["graph"] = str(snapshot.graph_version)
+    refs["graph"] = str(snapshot.graph_version)
     return AdmissionDecision(request_id=request_id, policy_version_id=policy.version_id,
                              topic_id=snapshot.topic_id, context_text=text,
                              context_hash=context_digest(context), snapshot_refs=refs)

@@ -3,11 +3,13 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import timedelta
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
-from src.common.errors import DomainDenial
+from src.common.errors import DomainDenial, Unavailable
 from src.filter.domain.admission import AdmissionDecision, TurnSnapshot, admit
+from src.filter.services.chat import ChatService
 
 from tests.unit.conftest import NOW, TEXT, make_chunk, make_fact, make_manifest
 
@@ -100,3 +102,27 @@ def test_snapshot_refs_are_json_ready(policy, chunk):
     decision = admit(uuid4(), build(policy, [chunk], [make_fact()]))
     refs = decision.snapshot_refs_json
     assert all(isinstance(key, str) and isinstance(value, str) for key, value in refs.items())
+
+
+@pytest.mark.parametrize("changes", [{"graph_version": None}, {"facts": ()}])
+def test_graph_required_even_without_claims(policy, changes):
+    snapshot = build(policy, [make_chunk(claims=())], [make_fact()], topic="other")
+    repo, model = Mock(), Mock()
+    repo.existing.return_value = None
+    repo.load.return_value = replace(snapshot, **changes)
+    with pytest.raises(Unavailable):
+        ChatService(repo, model).ask(Mock(user_id=uuid4()), uuid4(), "Вопрос")
+    model.generate.assert_not_called()
+    assert repo.record_refusal.call_args.args[0].reason_code == "technical_error"
+
+
+def test_generation_error_log_omits_exception_text(snapshot, caplog):
+    repo, model = Mock(), Mock()
+    repo.existing.return_value = None
+    repo.load.return_value = snapshot
+    model.generate.side_effect = RuntimeError("private content")
+    request_id = uuid4()
+    with pytest.raises(Unavailable):
+        ChatService(repo, model).ask(Mock(user_id=uuid4()), request_id, "Вопрос")
+    assert str(request_id) in caplog.text and "RuntimeError" in caplog.text
+    assert "private content" not in caplog.text

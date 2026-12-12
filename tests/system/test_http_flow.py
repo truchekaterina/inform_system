@@ -295,11 +295,10 @@ def test_admin_sources_are_read_only(client):
     assert response.status_code in (404, 405)
 
 
-def test_logout_revokes_session(client):
+def test_html_logout_cannot_bypass_csrf(client):
     login(client, "employee")
-    response = client.post("/logout", headers=ORIGIN)
-    assert response.status_code == 303
-    assert client.get("/chat").status_code == 401
+    assert client.post("/logout", headers=ORIGIN).status_code in (404, 405)
+    assert client.get("/chat").status_code == 200
 
 
 
@@ -402,3 +401,9 @@ def test_corrupt_fact_is_recorded_as_technical_error(client, owner):
         assert owner.execute("SELECT reason_code FROM security_events").fetchone()[0] == "technical_error"
     finally:
         owner.execute("UPDATE knowledge_facts SET unit=%s WHERE fact_id=%s", (row[1], row[0]))
+
+
+@pytest.mark.parametrize("path", ["/api/v1/journal", "/api/v1/calls"])
+def test_journal_offset_limit(client, path):
+    login(client, "specialist")
+    assert client.get(path, params={"event_id": uuid4(), "offset": 10001}).status_code == 422

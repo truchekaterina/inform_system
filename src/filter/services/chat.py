@@ -15,7 +15,7 @@ from src.common.errors import Conflict, DomainDenial, Unavailable
 from src.common.logging import get_logger
 from src.filter.adapters.model import TemplateModel
 from src.filter.domain.admission import AdmissionDecision, admit
-from src.filter.domain.matcher import EmptyOutput, OutputBlocked, check_output
+from src.filter.domain.matcher import EmptyOutput, OutputBlocked, check_output, redact_markers
 from src.filter.domain.policy import PolicySnapshot
 from src.filter.repositories.accounts import Account
 from src.filter.repositories.snapshot import SnapshotError
@@ -65,9 +65,7 @@ class ChatService:
 
         existing = self._repo.existing(request_id, account.user_id)
         if existing is not None:
-            if existing.question.strip() != question.strip():
-                raise Conflict("Идентификатор запроса уже использован с другим вопросом")
-            return self._replay(existing)
+            return self._replay(existing, question)
 
         try:
             snapshot = self._repo.load(question)
@@ -102,8 +100,8 @@ class ChatService:
                                       DomainDenial("output_blocked", "output"),
                                       topic_id=decision.topic_id)
             return Answer(DEFAULT_VISIBLE, created_at)
-        except Exception:  # noqa: BLE001 - наружу уходит только факт недоступности
-            log.exception("generation_failed")
+        except Exception as exc:  # noqa: BLE001 - наружу уходит только факт недоступности
+            log.error("generation_failed type=%s request_id=%s", type(exc).__name__, request_id)
             self._technical(account, request_id, safe_question, policy,
                             topic_id=decision.topic_id, message="Генерация недоступна")
 
@@ -114,8 +112,12 @@ class ChatService:
             raise Unavailable("Обработка запроса прервана")
         return Answer(text, created_at)
 
-    def _replay(self, message: StoredMessage) -> Answer:
+    def _replay(self, message: StoredMessage, question: str) -> Answer:
         """Повторный запрос не вызывает модель и возвращает тот же нейтральный ответ."""
+        if message.decision != "technical_error":
+            safe_question = redact_markers(question, message.markers)
+            if message.question.strip() != safe_question.strip():
+                raise Conflict("Идентификатор запроса уже использован с другим вопросом")
         if message.decision in ("pass", "refused"):
             return Answer(message.visible_text or DEFAULT_VISIBLE, message.created_at)
         if message.decision == "generating":

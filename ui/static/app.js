@@ -200,6 +200,15 @@ function setupAdmin() {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
+  document.querySelector("form.logout")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    try {
+      await apiRequest(event.currentTarget.action, { method: "POST" });
+      window.location.replace("/login");
+    } catch (error) {
+      window.alert("Не удалось выйти. Обновите страницу и повторите попытку.");
+    }
+  });
   setupChat();
   setupAdmin();
 });

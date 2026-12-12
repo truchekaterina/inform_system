@@ -63,6 +63,8 @@ class Claim:
             raise ValueError("invalid_claim")
         if not isinstance(self.predicate, str) or not self.predicate.strip():
             raise ValueError("invalid_claim")
+        if self.unit is not None and (not isinstance(self.unit, str) or not self.unit.strip()):
+            raise ValueError("invalid_claim")
 
 
 @dataclass(frozen=True)

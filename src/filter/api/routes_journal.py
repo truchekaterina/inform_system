@@ -67,7 +67,7 @@ def summary_api(filters: EventFilters = Depends(_filters),
 
 
 @router.get("/api/v1/journal")
-def journal_api(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
+def journal_api(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0, le=10000),
                 filters: EventFilters = Depends(_filters),
                 session: Session = Depends(journal_session), core: Core = Depends(get_core)):
     items, total = core.journal.events(filters, limit, offset)
@@ -79,7 +79,7 @@ def _registry_ready(core: Core) -> bool:
 
 
 @router.get("/api/v1/calls")
-def calls_api(event_id: UUID, limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
+def calls_api(event_id: UUID, limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0, le=10000),
               session: Session = Depends(journal_session), core: Core = Depends(get_core)):
     return {"attempts": core.journal.calls(event_id, limit, offset)}
 

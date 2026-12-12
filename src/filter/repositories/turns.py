@@ -46,6 +46,7 @@ class StoredMessage:
     request_id: UUID
     user_id: UUID
     question: str
+    markers: tuple[str, ...]
     created_at: datetime
     decision: str
     visible_text: str | None
@@ -96,14 +97,16 @@ class ChatRepository:
     def existing(self, request_id: UUID, user_id: UUID) -> StoredMessage | None:
         with self._db.transaction(readonly=True) as conn:
             with conn.cursor(row_factory=dict_row) as cur:
-                cur.execute("SELECT request_id, user_id, question, created_at, decision, "
-                            "visible_text, topic_id FROM messages "
-                            "WHERE request_id = %s AND user_id = %s", (request_id, user_id))
+                cur.execute("SELECT m.request_id, m.user_id, m.question, m.created_at, m.decision, "
+                            "visible_text, topic_id, p.output_markers FROM messages m "
+                            "LEFT JOIN policy_versions p ON p.version_id = m.policy_version_id "
+                            "WHERE m.request_id = %s AND m.user_id = %s", (request_id, user_id))
                 row = cur.fetchone()
         if row is None:
             return None
         return StoredMessage(request_id=row["request_id"], user_id=row["user_id"],
-                             question=row["question"], created_at=row["created_at"],
+                             question=row["question"], markers=tuple(row["output_markers"] or ()),
+                             created_at=row["created_at"],
                              decision=row["decision"], visible_text=row["visible_text"],
                              topic_id=row["topic_id"])
 

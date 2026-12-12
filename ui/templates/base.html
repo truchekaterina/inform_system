@@ -15,7 +15,7 @@
     {% if account.role in ("specialist", "auditor") %}<a href="/journal">Журнал</a>{% endif %}
     {% if account.role == "admin" %}<a href="/admin">Администрирование</a>{% endif %}
   </nav>
-  <form method="post" action="/logout" class="logout">
+  <form method="post" action="/api/v1/auth/logout" class="logout">
     <button type="submit">Выйти ({{ account.login }})</button>
   </form>
   {% endif %}

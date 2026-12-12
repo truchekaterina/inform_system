@@ -61,12 +61,6 @@ def login(request: Request, login: str = Form(..., max_length=64),
     return response
 
 
-@router.post("/logout")
-def logout(request: Request, core: Core = Depends(get_core)):
-    require_origin(request, core.settings.app_origin)
-    return _logout(request, core, RedirectResponse("/login", status_code=303))
-
-
 class LoginBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     login: str = Field(min_length=1, max_length=64)
@@ -77,12 +71,6 @@ def _login(request: Request, core: Core, login: str, password: str):
     require_origin(request, core.settings.app_origin)
     client = request.client.host if request.client else "-"
     return core.auth.login(login, password, client)
-
-
-def _logout(request: Request, core: Core, response: Response):
-    core.auth.logout(request.cookies.get(SESSION_COOKIE))
-    clear_session_cookies(response)
-    return response
 
 
 def _user(session: Session) -> dict:
@@ -111,4 +99,7 @@ def logout_api(request: Request, session: Session = Depends(current_session),
                core: Core = Depends(get_core)):
     require_origin(request, core.settings.app_origin)
     require_csrf(request, session, core.auth)
-    return _logout(request, core, Response(status_code=204))
+    core.auth.logout(request.cookies.get(SESSION_COOKIE))
+    response = Response(status_code=204)
+    clear_session_cookies(response)
+    return response

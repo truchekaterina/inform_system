@@ -67,8 +67,8 @@ def _claims(raw: Any) -> tuple[Claim, ...]:
         if not isinstance(item, dict):
             raise SnapshotError("manifest_invalid")
         try:
-            result.append(Claim(subject=str(item["subject"]), scope=str(item["scope"]),
-                                predicate=str(item["predicate"]), value=item["value"],
+            result.append(Claim(subject=item["subject"], scope=item["scope"],
+                                predicate=item["predicate"], value=item["value"],
                                 unit=item.get("unit")))
         except (KeyError, ValueError):
             raise SnapshotError("manifest_invalid") from None
@@ -191,7 +191,7 @@ def search_chunks(conn: Connection, topic_id: str, question: str,
             "WHERE d.topic_id = %s "
             "AND to_tsvector('russian', d.title || ' ' || d.body) @@ query.q "
             "ORDER BY ts_rank(to_tsvector('russian', d.title || ' ' || d.body), query.q) DESC, "
-            "d.document_id, d.version_id LIMIT %s",
+            "d.document_version_id ASC LIMIT %s",
             (question, topic_id, limit))
         rows = cur.fetchall()
     return tuple(Chunk(key=ChunkKey(source=row["source_id"], document=row["document_id"],

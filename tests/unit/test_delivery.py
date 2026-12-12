@@ -78,10 +78,11 @@ def test_replay_returns_200_and_is_accepted():
     assert ack.payload_hash == envelope["payload_hash"]
 
 
-def test_ack_with_foreign_attempt_number_is_invalid():
+@pytest.mark.parametrize("field", ["attempt_no", "accepted_attempt"])
+def test_ack_with_invalid_attempt_number(field):
     envelope = make_envelope()
     payload = ack_for(envelope)
-    payload["attempt_no"] = 2
+    payload[field] = 2
     with client(lambda request: httpx.Response(201, json=payload)) as registry:
         with pytest.raises(DeliveryError) as info:
             registry.send_card(envelope)
