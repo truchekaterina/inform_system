@@ -65,3 +65,8 @@ class DomainDenial(Exception):
         self.evidence = evidence
         self.phrase = phrase
         self.excerpt = excerpt
+
+
+def error_body(code: str, message: str, trace_id: str) -> dict[str, object]:
+    """Единый формат ошибки HTTP: `{"error": {"code", "message", "trace_id"}}`."""
+    return {"error": {"code": code, "message": message, "trace_id": trace_id}}

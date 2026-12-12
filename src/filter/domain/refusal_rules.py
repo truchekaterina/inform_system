@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+from src.common.contracts import REASON_CODES, STAGES
 from src.filter.domain.limits import MAX_SERIES_N, MAX_SERIES_T, MIN_SERIES_N, MIN_SERIES_T
 
 REASON_STAGES: dict[str, str] = {
@@ -22,6 +23,11 @@ REASON_STAGES: dict[str, str] = {
 }
 
 LEVEL_REASONS: dict[str, str] = {"danger_phrase": "L3", "topic_burst": "L4"}
+
+# Транспортный контракт (`src/common/contracts.py`) и предметный справочник обязаны
+# совпадать: расхождение — ошибка конфигурации, а не повод менять поведение молча.
+if set(REASON_STAGES) != set(REASON_CODES) or set(REASON_STAGES.values()) != set(STAGES):
+    raise RuntimeError("reason_catalog_mismatch")
 
 
 class UnknownReason(ValueError):

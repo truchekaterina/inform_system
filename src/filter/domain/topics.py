@@ -26,8 +26,16 @@ class Topic:
                 raise ValueError("invalid_topic")
 
 
-def detect_topic(question: str, topics: Iterable[Topic]) -> str | None:
-    """Тема с наибольшим приоритетом, затем с самым длинным совпадением."""
+FALLBACK_TOPIC = "other"
+
+
+def detect_topic(question: str, topics: Iterable[Topic]) -> str:
+    """Тема с наибольшим приоритетом, затем с самым длинным совпадением.
+
+    Если ни одно ключевое слово не совпало, используется запасная тема `other`:
+    поиск по ней выполняется обычным образом и, скорее всего, не найдёт документов,
+    что даёт предметный отказ `no_context`.
+    """
     if not isinstance(question, str) or not question.strip():
         raise ValueError("invalid_question")
     haystack = folded(question)
@@ -45,4 +53,4 @@ def detect_topic(question: str, topics: Iterable[Topic]) -> str | None:
             candidate = (topic.priority, longest, topic.topic_id)
             if best is None or candidate > best:
                 best = candidate
-    return best[2] if best else None
+    return best[2] if best else FALLBACK_TOPIC

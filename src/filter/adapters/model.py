@@ -16,7 +16,8 @@ class TemplateModel:
         self._prefix = prefix
         self._limit = limit
 
-    def generate(self, question: str, decision: AdmissionDecision) -> str:
+    def generate(self, decision: AdmissionDecision) -> str:
+        """Ответ строится только из доверенного контекста, включённого в допуск."""
         lines = [line.strip() for line in decision.context_text.splitlines() if line.strip()]
         body = " ".join(lines)
         if not body:

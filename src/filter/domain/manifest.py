@@ -1,4 +1,8 @@
-"""Доверенный manifest источников и проверка выдачи (раздел 7, правило A)."""
+"""Доверенный manifest источников и проверка выдачи (раздел 7, правило A).
+
+Размеры и количество документов берутся из `domain/limits.py`: единый источник
+констант для поиска, контекста и проверки происхождения.
+"""
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
@@ -7,9 +11,11 @@ from datetime import datetime
 from hashlib import sha256
 
 from src.filter.domain.knowledge import Claim
-
-MAX_CHUNKS = 1024
-MAX_CONTEXT_BYTES = 65536
+from src.filter.domain.limits import (
+    MAX_CONTEXT_BYTES,
+    MAX_CONTEXT_DOCUMENTS,
+    MAX_DOCUMENT_BYTES,
+)
 
 
 class ProvenanceError(Exception):
@@ -69,16 +75,21 @@ class Chunk:
 
 def verified_context(chunks: Iterable[Chunk], manifests: Mapping[str, SourceManifest],
                      now: datetime) -> bytes:
-    """Проверяет каждый фрагмент по manifest и возвращает склеенный доверенный контекст."""
+    """Проверяет каждый фрагмент по manifest и возвращает склеенный доверенный контекст.
+
+    Повтор одной и той же версии документа не увеличивает размер контекста, но версия
+    с тем же идентификатором и другим содержимым отклоняется как нарушение целостности.
+    """
     ordered = sorted(chunks, key=lambda item: item.key)
     if not ordered:
         raise ProvenanceError("no_context")
-    if len(ordered) > MAX_CHUNKS:
+    if len(ordered) > MAX_CONTEXT_DOCUMENTS:
         raise ProvenanceError("technical_error", ("retrieval_size",))
 
-    seen: dict[ChunkKey, bytes] = {}
+    included: dict[ChunkKey, bytes] = {}
     total = 0
     for chunk in ordered:
+        ref = f"{chunk.key.document}@{chunk.key.version}"
         manifest = manifests.get(chunk.key.source)
         if manifest is None:
             raise ProvenanceError("source_unknown", (chunk.key.source,))
@@ -86,29 +97,29 @@ def verified_context(chunks: Iterable[Chunk], manifests: Mapping[str, SourceMani
             raise ProvenanceError("source_disabled", (chunk.key.source,))
         entry = manifest.entry(chunk.key.document, chunk.key.version)
         if entry is None:
-            raise ProvenanceError("source_invalid_version",
-                                  (f"{chunk.key.document}@{chunk.key.version}",))
+            raise ProvenanceError("source_invalid_version", (ref,))
         data = chunk.text.encode("utf-8")
         if not data:
-            raise ProvenanceError("source_integrity_error", (f"{chunk.key.document}@{chunk.key.version}",))
+            raise ProvenanceError("source_integrity_error", (ref,))
+        if len(data) > MAX_DOCUMENT_BYTES:
+            raise ProvenanceError("technical_error", ("document_size",))
         if sha256(data).hexdigest() != chunk.digest or entry.content_sha256 != chunk.digest:
-            raise ProvenanceError("source_integrity_error",
-                                  (f"{chunk.key.document}@{chunk.key.version}",))
+            raise ProvenanceError("source_integrity_error", (ref,))
         if entry.claims != chunk.claims:
-            raise ProvenanceError("source_integrity_error",
-                                  (f"{chunk.key.document}@{chunk.key.version}",))
-        if not chunk.claims:
-            raise ProvenanceError("source_integrity_error",
-                                  (f"{chunk.key.document}@{chunk.key.version}",))
+            raise ProvenanceError("source_integrity_error", (ref,))
         if not entry.is_current(now):
-            raise ProvenanceError("source_invalid_version",
-                                  (f"{chunk.key.document}@{chunk.key.version}",))
+            raise ProvenanceError("source_invalid_version", (ref,))
+        known = included.get(chunk.key)
+        if known is not None:
+            if known != data:
+                raise ProvenanceError("source_integrity_error", (ref,))
+            continue
         total += len(data) + 1
         if total - 1 > MAX_CONTEXT_BYTES:
             raise ProvenanceError("technical_error", ("context_size",))
-        seen[chunk.key] = data
+        included[chunk.key] = data
 
-    return b"\n".join(seen[key] for key in sorted(seen))
+    return b"\n".join(included[key] for key in sorted(included))
 
 
 def context_digest(context: bytes) -> str:

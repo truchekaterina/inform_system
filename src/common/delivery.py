@@ -56,7 +56,7 @@ class RegistryClient:
 
     def send_card(self, envelope: dict[str, Any]) -> SentAck:
         try:
-            response = self._client.post("/v2/cards", json=envelope)
+            response = self._client.post("/db/v1/cards", json=envelope)
         except httpx.HTTPError as exc:
             raise DeliveryError(f"transport: {exc.__class__.__name__}", permanent=False) from None
         if response.status_code in (200, 201):

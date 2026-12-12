@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Literal, get_args
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 SCHEMA_VERSION = 2
 MAX_ATTEMPTS = 2
+MAX_CARD_BYTES = 2 * 1024 * 1024
 
 Stage = Literal["search", "provenance", "knowledge", "phrase", "output", "system"]
 ReasonCode = Literal[
@@ -17,6 +18,11 @@ ReasonCode = Literal[
     "output_blocked", "technical_error", "danger_phrase", "topic_burst",
 ]
 Level = Literal["L3", "L4"]
+
+# Единый контракт транспортных значений: используется и Filter, и Registry.
+STAGES: tuple[str, ...] = get_args(Stage)
+REASON_CODES: tuple[str, ...] = get_args(ReasonCode)
+LEVELS: tuple[str, ...] = get_args(Level)
 
 HASH_PATTERN = r"^[0-9a-f]{64}$"
 

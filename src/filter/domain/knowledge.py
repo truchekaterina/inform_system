@@ -1,18 +1,40 @@
-"""Сверка утверждений выдачи с действующим срезом графа знаний (RDFLib)."""
+"""Сверка утверждений выдачи с действующим срезом графа знаний (RDFLib).
+
+Срез графа — RDF-набор, в котором каждый факт является отдельным узлом `urn:fact:...`
+со своим значением, типом, единицей измерения и сведениями о происхождении.
+Именованный граф объединяет факты одной версии графа и одной версии документа:
+
+    urn:graph:<graph_version>:document:<document_version_id>
+
+Такое представление не смешивает значения и единицы измерения разных фактов и
+сохраняет происхождение каждого факта вместе с ним.
+"""
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 from urllib.parse import quote
+from uuid import UUID
 
-from rdflib import Dataset, Literal, URIRef
+from rdflib import RDF, Dataset, Literal, URIRef
 from rdflib.namespace import XSD
 
-SCOPE_PREFIX = "urn:scope:"
-SUBJECT_PREFIX = "urn:subject:"
-PREDICATE_PREFIX = "urn:predicate:"
-UNIT_PREFIX = "urn:unit:"
+FACT_PREFIX = "urn:fact:"
+GRAPH_PREFIX = "urn:graph:"
+FACT_TYPE = URIRef("urn:class:Fact")
+HAS_SUBJECT = URIRef("urn:field:subject")
+HAS_PREDICATE = URIRef("urn:field:predicate")
+HAS_SCOPE = URIRef("urn:field:scope")
+HAS_VALUE = URIRef("urn:field:value")
+HAS_DATATYPE = URIRef("urn:field:datatype")
+HAS_UNIT = URIRef("urn:field:unit")
+FROM_SOURCE = URIRef("urn:field:source")
+DOCUMENT_VERSION = URIRef("urn:field:document_version")
+GRAPH_VERSION = URIRef("urn:field:graph_version")
+VALID_FROM = URIRef("urn:field:valid_from")
+VALID_TO = URIRef("urn:field:valid_to")
 
 DATATYPES = {"integer": XSD.integer, "string": XSD.string, "boolean": XSD.boolean}
 
@@ -44,6 +66,28 @@ class Claim:
 
 
 @dataclass(frozen=True)
+class PredicateSpec:
+    """Правило предиката: тип, единица измерения, функциональность, обязательность."""
+
+    datatype: str
+    unit: str | None
+    functional: bool
+    required_for_topics: tuple[str, ...] = ()
+    min_value: int | None = None
+    max_value: int | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        data: dict[str, Any] = {"datatype": self.datatype, "unit": self.unit,
+                                "functional": self.functional,
+                                "required_for_topics": list(self.required_for_topics)}
+        if self.min_value is not None:
+            data["min_value"] = self.min_value
+        if self.max_value is not None:
+            data["max_value"] = self.max_value
+        return data
+
+
+@dataclass(frozen=True)
 class Fact:
     fact_id: str
     subject: str
@@ -54,6 +98,9 @@ class Fact:
     scope: str
     source_id: str
     document_version_id: str
+    graph_version: UUID
+    valid_from: datetime
+    valid_to: datetime | None
 
 
 @dataclass(frozen=True)
@@ -65,6 +112,7 @@ class FactsIndex:
 
 
 def _normalise(value: Any) -> tuple[str, Any]:
+    """Тип значения; `True` не считается целым числом 1, `"3"` — числом 3."""
     if isinstance(value, bool):
         return ("boolean", value)
     if isinstance(value, int):
@@ -75,6 +123,7 @@ def _normalise(value: Any) -> tuple[str, Any]:
 
 
 def _literal(value: Any, datatype: str) -> Literal:
+    """RDF-литерал значения; некорректный доверенный факт — ошибка данных."""
     if datatype not in DATATYPES:
         raise ValueError("invalid_datatype")
     if datatype == "integer":
@@ -88,52 +137,101 @@ def _literal(value: Any, datatype: str) -> Literal:
     return Literal(value, datatype=DATATYPES[datatype])
 
 
+def _graph_uri(fact: Fact) -> URIRef:
+    return URIRef(f"{GRAPH_PREFIX}{fact.graph_version}:"
+                  f"document:{quote(fact.document_version_id, safe='')}")
+
+
 def build_index(facts: Iterable[Fact]) -> FactsIndex:
+    """Строит RDF-срез: один узел факта со значением, единицей и происхождением."""
     dataset = Dataset()
     evidence: dict[tuple[str, str, str], list[str]] = {}
     for fact in facts:
-        graph = dataset.graph(URIRef(SCOPE_PREFIX + quote(fact.scope, safe="")))
-        subject = URIRef(SUBJECT_PREFIX + quote(fact.subject, safe=""))
-        predicate = URIRef(PREDICATE_PREFIX + fact.predicate)
-        graph.add((subject, predicate, _literal(fact.value, fact.datatype)))
-        if fact.unit:
-            graph.add((subject, URIRef(UNIT_PREFIX + fact.predicate), Literal(fact.unit)))
-        key = (fact.scope, fact.subject, fact.predicate)
-        evidence.setdefault(key, []).append(fact.fact_id)
+        graph = dataset.graph(_graph_uri(fact))
+        node = URIRef(FACT_PREFIX + quote(fact.fact_id, safe=""))
+        graph.add((node, RDF.type, FACT_TYPE))
+        graph.add((node, HAS_SUBJECT, Literal(fact.subject)))
+        graph.add((node, HAS_PREDICATE, Literal(fact.predicate)))
+        graph.add((node, HAS_SCOPE, Literal(fact.scope)))
+        graph.add((node, HAS_VALUE, _literal(fact.value, fact.datatype)))
+        graph.add((node, HAS_DATATYPE, Literal(fact.datatype)))
+        if fact.unit is not None:
+            graph.add((node, HAS_UNIT, Literal(fact.unit)))
+        graph.add((node, FROM_SOURCE, Literal(fact.source_id)))
+        graph.add((node, DOCUMENT_VERSION, Literal(fact.document_version_id)))
+        graph.add((node, GRAPH_VERSION, Literal(str(fact.graph_version))))
+        graph.add((node, VALID_FROM, Literal(fact.valid_from, datatype=XSD.dateTime)))
+        if fact.valid_to is not None:
+            graph.add((node, VALID_TO, Literal(fact.valid_to, datatype=XSD.dateTime)))
+        evidence.setdefault((fact.scope, fact.subject, fact.predicate), []).append(fact.fact_id)
     return FactsIndex(dataset, {key: tuple(value) for key, value in evidence.items()})
 
 
-def _spec(specs: Mapping[str, Any], predicate: str) -> Mapping[str, Any]:
+def _spec(specs: Mapping[str, PredicateSpec], predicate: str) -> PredicateSpec:
     spec = specs.get(predicate)
-    if not isinstance(spec, Mapping):
-        raise VerificationError("knowledge_unverifiable")
-    if spec.get("datatype") not in DATATYPES:
+    if not isinstance(spec, PredicateSpec):
         raise VerificationError("knowledge_unverifiable")
     return spec
 
 
+def _trusted(index: FactsIndex, claim: Claim) -> list[tuple[Any, str | None]]:
+    """Доверенные значения предиката в области действия вместе с единицей измерения."""
+    result: list[tuple[Any, str | None]] = []
+    for graph in index.dataset.graphs():
+        for node in graph.subjects(HAS_SCOPE, Literal(claim.scope)):
+            if (node, HAS_SUBJECT, Literal(claim.subject)) not in graph:
+                continue
+            if (node, HAS_PREDICATE, Literal(claim.predicate)) not in graph:
+                continue
+            values = list(graph.objects(node, HAS_VALUE))
+            if len(values) != 1:
+                continue
+            units = list(graph.objects(node, HAS_UNIT))
+            result.append((values[0].toPython(), str(units[0]) if units else None))
+    return result
+
+
+def _in_range(value: Any, spec: PredicateSpec) -> bool:
+    if spec.min_value is not None and value < spec.min_value:
+        return False
+    return not (spec.max_value is not None and value > spec.max_value)
+
+
+def required_predicates(specs: Mapping[str, PredicateSpec], topic_id: str) -> set[str]:
+    return {name for name, spec in specs.items() if topic_id in spec.required_for_topics}
+
+
+def verify_required_claims(claims: Iterable[Claim], specs: Mapping[str, PredicateSpec],
+                           topic_id: str) -> None:
+    """Обязательные для темы предикаты должны присутствовать в утверждениях документа."""
+    missing = required_predicates(specs, topic_id) - {claim.predicate for claim in claims}
+    if missing:
+        raise VerificationError("knowledge_unverifiable")
+
+
 def verify_claims(claims: Iterable[Claim], index: FactsIndex,
-                  specs: Mapping[str, Any]) -> None:
+                  specs: Mapping[str, PredicateSpec]) -> None:
     """Каждое утверждение должно подтверждаться действующим срезом графа."""
     for claim in claims:
         spec = _spec(specs, claim.predicate)
-        expected = _normalise(claim.value)
-        if expected[0] != spec["datatype"]:
+        kind, value = _normalise(claim.value)
+        if kind != spec.datatype:
             raise VerificationError("knowledge_unverifiable")
-        if spec.get("unit") is not None and claim.unit != spec["unit"]:
+        # Единица измерения сравнивается строго: пустая не равна произвольной.
+        if claim.unit != spec.unit:
+            raise VerificationError("knowledge_unverifiable")
+        if spec.datatype == "integer" and not _in_range(value, spec):
             raise VerificationError("knowledge_unverifiable")
 
-        graph = index.dataset.graph(URIRef(SCOPE_PREFIX + quote(claim.scope, safe="")))
-        subject = URIRef(SUBJECT_PREFIX + quote(claim.subject, safe=""))
-        predicate = URIRef(PREDICATE_PREFIX + claim.predicate)
-        trusted = {_normalise(value.toPython()) for value in graph.objects(subject, predicate)}
+        trusted = {_normalise(item) for item, _unit in
+                   _trusted(index, claim)}
         if not trusted:
             raise VerificationError("knowledge_unverifiable")
-        units = {str(value) for value in
-                 graph.objects(subject, URIRef(UNIT_PREFIX + claim.predicate))}
-        if units and claim.unit and units != {claim.unit}:
-            raise VerificationError("knowledge_unverifiable")
-        if trusted != {expected}:
+        expected = (kind, value)
+        # Функциональный предикат допускает ровно одно доверенное значение.
+        conflict = (trusted != {expected} if spec.functional else expected not in trusted)
+        if conflict:
             raise VerificationError(
                 "knowledge_conflict",
                 index.evidence.get((claim.scope, claim.subject, claim.predicate), ()))
+
