@@ -14,6 +14,7 @@ from psycopg.types.json import Jsonb
 from src.common.canonical import canonical_hash, parse_utc, sha256_hex
 from src.common.db import Database
 from src.common.errors import ValidationFailed
+from src.filter.domain.policy import PolicySnapshot
 from src.filter.services.auth import hash_password
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -103,23 +104,38 @@ def _upsert_users(conn, users: list[dict[str, str]], passwords: Mapping[str, str
 
 
 
+def _policy_is_current(specs: Any) -> bool:
+    """Структура политики v5: у каждого предиката есть functional и список тем."""
+    return (isinstance(specs, dict) and bool(specs) and all(
+        isinstance(spec, dict) and isinstance(spec.get("functional"), bool)
+        and isinstance(spec.get("required_for_topics"), list)
+        for spec in specs.values()))
+
+
 def _ensure_policy(conn, policy: dict[str, Any], admin_id: UUID | None, now: datetime,
                    summary: Summary) -> None:
-    row = conn.execute("SELECT version_id FROM policy_versions WHERE active").fetchone()
-    if row:
+    """Активная политика нужной структуры сохраняется, старая заменяется новой версией.
+
+    Исторические версии не перезаписываются: создаётся новая версия, предыдущая
+    деактивируется. Первый запуск (активной версии ещё нет) — отдельный сценарий.
+    """
+    row = conn.execute("SELECT version_id, predicate_specs FROM policy_versions "
+                       "WHERE active").fetchone()
+    if row is not None and _policy_is_current(row[1]):
         summary.policy_version = row[0]
         return
-    version_id = uuid5(NAMESPACE_URL, "policy:fixtures:v1")
-    content_hash = canonical_hash({"phrases": policy["phrases"], "markers": policy["markers"],
-                                   "n": policy["n"], "t_seconds": policy["t_seconds"],
-                                   "predicate_specs": policy["predicate_specs"]})
+    version_id = uuid5(NAMESPACE_URL, "policy:fixtures:v5")
+    candidate = PolicySnapshot.create(policy, version_id=version_id)
+    conn.execute("UPDATE policy_versions SET active = false WHERE active")
     conn.execute(
         "INSERT INTO policy_versions (version_id, created_by, created_at, phrases, "
         "output_markers, n, t_seconds, predicate_specs, content_hash, active) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, true)",
-        (version_id, admin_id, now, Jsonb(policy["phrases"]), Jsonb(policy["markers"]),
-         int(policy["n"]), int(policy["t_seconds"]), Jsonb(policy["predicate_specs"]),
-         content_hash))
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, true) ON CONFLICT (version_id) DO NOTHING",
+        (version_id, admin_id, now, Jsonb(list(candidate.phrases)),
+         Jsonb(list(candidate.markers)), candidate.n, candidate.t_seconds,
+         Jsonb(candidate.specs()), candidate.content_hash()))
+    conn.execute("UPDATE policy_versions SET active = true WHERE version_id = %s",
+                 (version_id,))
     summary.policy_version = version_id
 
 

@@ -65,29 +65,28 @@ def cmd_policy(args: argparse.Namespace) -> int:
     try:
         admin = AdminRepository(db)
         if args.action == "show":
-            with db.transaction(readonly=True) as conn:
-                row = conn.execute(
-                    "SELECT version_id, phrases, output_markers, n, t_seconds, predicate_specs "
-                    "FROM policy_versions WHERE active").fetchone()
+            row = admin.active_policy()
             if row is None:
                 print("активной политики нет")
                 return 1
-            print(json.dumps({"version_id": str(row[0]), "phrases": row[1], "markers": row[2],
-                              "n": row[3], "t_seconds": row[4], "predicate_specs": row[5]},
+            print(json.dumps({"version_id": str(row["version_id"]), "phrases": row["phrases"],
+                              "markers": row["output_markers"], "n": row["n"],
+                              "t_seconds": row["t_seconds"],
+                              "predicate_specs": row["predicate_specs"]},
                              ensure_ascii=False, indent=2))
             return 0
         with open(args.file, encoding="utf-8") as handle:
             payload = json.load(handle)
-        version_id = admin.create_policy(phrases=payload["phrases"], markers=payload["markers"],
-                                         n=int(payload["n"]),
-                                         t_seconds=int(payload["t_seconds"]),
-                                         predicate_specs=payload["predicate_specs"],
-                                         author_id=None, comment="cli")
+        current = admin.active_policy()
+        version_id = admin.create_policy(
+            phrases=payload["phrases"], markers=payload["markers"], n=int(payload["n"]),
+            t_seconds=int(payload["t_seconds"]), predicate_specs=payload["predicate_specs"],
+            expected_version_id=current["version_id"] if current else None,
+            author_id=None, comment="cli")
         print(version_id)
         return 0
     finally:
         db.close()
-
 
 
 def cmd_sources(args: argparse.Namespace) -> int:
@@ -99,7 +98,9 @@ def cmd_sources(args: argparse.Namespace) -> int:
                 state = "active" if row["active"] else "disabled"
                 print(f"{row['source_id']}\t{state}\t{row['manifest_version']}")
             return 0
-        admin.set_source_active(args.source_id, args.action == "enable", actor_id=None)
+        # Изменение состояния доверенного источника — только операторский CLI.
+        version = admin.set_source_state(args.source_id, args.action == "enable", actor_id=None)
+        print(f"{args.source_id}\t{version}")
         return 0
     finally:
         db.close()
@@ -132,9 +133,21 @@ def cmd_outbox(args: argparse.Namespace) -> int:
         db.close()
 
 
+def _prepare_console() -> None:
+    """Заменяет непечатаемые символы вместо падения на консоли Windows (cp1251).
+
+    На стандартном выводе Windows символы вне кодовой страницы (стрелки, тире)
+    вызывают `UnicodeEncodeError`; справка и сообщения должны выводиться всегда.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(errors="replace")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m src.filter.cli",
-                                     description="Операторские операции ИС «Вывод → Реестр»")
+                                     description="Операторские операции ИС «Вывод -> Реестр»")
     sub = parser.add_subparsers(dest="command", required=True)
 
     bootstrap = sub.add_parser("bootstrap", help="загрузить fixtures")
@@ -167,6 +180,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    _prepare_console()
     parser = build_parser()
     args = parser.parse_args(argv)
     return args.func(args)

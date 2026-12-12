@@ -4,7 +4,19 @@
   "n": 3,
   "t_seconds": 60,
   "predicate_specs": {
-    "deadline_days": {"datatype": "integer", "unit": "day"},
-    "notice_days": {"datatype": "integer", "unit": "day"}
+    "deadline_days": {
+      "datatype": "integer",
+      "unit": "day",
+      "functional": true,
+      "required_for_topics": ["access"],
+      "min_value": 0
+    },
+    "notice_days": {
+      "datatype": "integer",
+      "unit": "day",
+      "functional": true,
+      "required_for_topics": ["leave"],
+      "min_value": 0
+    }
   }
 }
