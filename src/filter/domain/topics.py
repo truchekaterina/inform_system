@@ -1,4 +1,6 @@
-"""Определение темы запроса по ключевым словам тематического справочника."""
+"""Справочник тем и сопоставление по ключевым словам.
+В рабочем векторном поиске тему назначает load_snapshot по первому результату.
+"""
 from __future__ import annotations
 
 from collections.abc import Iterable
@@ -10,6 +12,7 @@ from src.filter.domain.matcher import folded
 
 @dataclass(frozen=True)
 class Topic:
+    """Элемент серверного справочника с признаком активности и словами для сопоставления."""
     topic_id: str
     name: str
     keywords: tuple[str, ...]

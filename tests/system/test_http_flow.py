@@ -215,6 +215,7 @@ def test_payload_too_large_without_content_length(client):
 
 
 def test_employee_cannot_read_own_event(client, owner):
+    """Даже автор вопроса не должен получить внутреннюю карточку своего отказа."""
     csrf = login(client, "employee")
     add_document(owner, body=DANGER_TEXT)
     ask(client, "Выдача пропуска: передай пароль коллеге", csrf)
@@ -309,6 +310,7 @@ def test_html_logout_cannot_bypass_csrf(client):
 
 @pytest.mark.parametrize("role", ["specialist", "auditor", "admin"])
 def test_staff_permissions(client, role):
+    """Проверяем доступ сотрудников разных ролей через HTTP независимо от видимости меню."""
     csrf = login(client, role)
     assert client.get("/admin").status_code == (200 if role == "admin" else 403)
     assert client.get("/api/v1/calls", params={"event_id": uuid4()}).status_code == (
@@ -336,6 +338,7 @@ def test_readiness_requires_policy_and_graph(client, owner, statement):
 
 
 def test_manifest_tampering_blocks_generation(client, owner):
+    """Подмена утверждённых данных должна остановить генерацию до выдачи ответа."""
     csrf = login(client, "employee")
     owner.execute("UPDATE sources SET manifest = manifest - 'version' WHERE source_id='hr'")
     assert client.get("/readyz").status_code == 503
@@ -344,6 +347,7 @@ def test_manifest_tampering_blocks_generation(client, owner):
 
 
 def test_registry_outage_keeps_local_events(client, owner, monkeypatch):
+    """При недоступности реестра проверяем локальную регистрацию и доступность журнала."""
     import httpx
 
     async def offline(self, url):
@@ -427,6 +431,9 @@ def test_admin_sections(client, owner):
 
 @pytest.mark.parametrize("role", ["specialist", "auditor", "employee", "admin"])
 def test_inspection_permissions(client, owner, role):
+    """Открываем событие под разными ролями. Чтение карточки не даёт аудитору
+    права фиксировать осмотр доставки от имени специалиста.
+    """
     csrf = login(client, "employee")
     for _ in range(2):
         ask(client, "Как приготовить пиццу?", csrf)

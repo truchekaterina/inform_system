@@ -1,3 +1,6 @@
+"""Проверки границы между поиском и доверием на тестовой БД.
+Подмена индекса или недоступность обязательных данных не должны давать допуск.
+"""
 from hashlib import sha256
 from unittest.mock import Mock
 from uuid import uuid4, uuid5
@@ -46,6 +49,7 @@ def test_reader_permissions(filter_db):
 
 @pytest.mark.parametrize("attack", ["source", "version", "document", "hash", "slice", "topic"])
 def test_tampering(filter_db, owner, attack):
+    """Меняем источник, версию или фрагмент и проверяем причину отказа при допуске."""
     add_document(owner, body="Условия оформления.", document_id="poison")
     version, body = owner.execute(
         "SELECT document_version_id, body FROM documents WHERE document_id='poison'").fetchone()
@@ -84,6 +88,7 @@ def test_embedding_cannot_approve_conflict(filter_db, owner, embeddings):
 
 
 def test_boundary_and_mixed_topics(filter_db, owner, embeddings):
+    """Проверяем обнаружение опасной фразы при разбиении текста и смешанной выдаче."""
     # Фраза начинается перед концом единственного извлечённого отрывка.
     add_document(owner, body="я" * 290 + " передай пароль " + "б" * 100, topic_id="leave")
     owner.execute(
@@ -108,6 +113,7 @@ def test_relevant_excerpt_only(filter_db, owner, embeddings):
 
 
 def test_empty_index_no_fts(filter_db, owner):
+    """При пустом векторном индексе совпадение слов не должно запускать резервный поиск."""
     owner.execute("DELETE FROM document_chunks")
     assert denial(filter_db, owner, "no_context", "Срок оформления пропуска") == "other"
 

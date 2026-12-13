@@ -23,6 +23,9 @@ def _secret() -> str:
 
 
 def main() -> int:
+    """Пересоздаёт выделенные тестовые базы, роли и параметры подключения для pytest.
+    Предназначено исключительно для тестового экземпляра PostgreSQL.
+    """
     password = os.environ.get("POSTGRES_SUPERUSER_PASSWORD")
     if not password:
         print("задайте POSTGRES_SUPERUSER_PASSWORD", file=sys.stderr)

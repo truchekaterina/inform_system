@@ -5,6 +5,7 @@ from uuid import UUID, uuid5
 
 @dataclass(frozen=True)
 class Candidate:
+    """Совпадение в индексе до сверки с оригиналом и проверки доверия."""
     chunk_id: UUID
     document_version_id: UUID
     ordinal: int
@@ -16,10 +17,14 @@ class Candidate:
 
 
 def fragment_id(version: UUID, ordinal: int, start: int, digest: str) -> UUID:
+    """Воспроизводит идентификатор фрагмента по версии, позиции и хешу текста."""
     return uuid5(version, f"{ordinal}:{start}:{digest}")
 
 
 def spans(body: str, offsets: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Строит перекрывающиеся интервалы символов по границам токенов.
+    Одинаковая разбивка при записи и допуске позволяет обнаружить подмену координат.
+    """
     if not offsets or not body.strip():
         raise ValueError("Документ без текста")
     result = []

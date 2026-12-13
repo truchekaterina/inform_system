@@ -27,6 +27,7 @@ class RateWindow:
         self._hits: dict[str, list[datetime]] = {}
 
     def hit(self, key: str) -> None:
+        """Учитывает обращение в скользящем окне и останавливает запрос при превышении лимита."""
         now = self._clock()
         horizon = now - self._window
         with self._lock:
@@ -38,5 +39,6 @@ class RateWindow:
             self._hits[key] = items
 
     def reset(self, key: str) -> None:
+        """Очищает историю ограничителя частоты."""
         with self._lock:
             self._hits.pop(key, None)

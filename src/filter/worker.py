@@ -1,4 +1,7 @@
-"""Доставка событий ИБ из outbox в Registry (at-least-once + идемпотентный приём)."""
+"""Отдельный процесс доставки из filter_db в Registry.
+Берёт уже зарегистрированные события из outbox. Потеря подтверждения может
+привести к повторной отправке, поэтому реестр сверяет идентификатор и хеш.
+"""
 from __future__ import annotations
 
 import signal
@@ -24,6 +27,7 @@ log = get_logger(__name__)
 
 @dataclass(frozen=True)
 class Job:
+    """Право на одну попытку с номером цикла и временным токеном владения задачей."""
     event_id: UUID
     cycle_no: int
     cycle_attempts: int
@@ -40,6 +44,7 @@ class SendResult:
 
 
 class Worker:
+    """Управляет попытками доставки. Причина отказа и содержимое события уже определены Filter."""
     def __init__(self, db: Database, client: RegistryClient, *,
                  lease_seconds: float = LEASE_SECONDS,
                  retry_delay_seconds: float = RETRY_DELAY_SECONDS,
@@ -56,10 +61,14 @@ class Worker:
         Больше одной задачи на цикл захватывать нельзя: пока Worker обрабатывает
         первую, lease остальных успевает истечь (ТЗ §11: lease 15 с).
         """
+        # Блокировка строки действует только до фиксации захвата. Дальше право
+        # завершить попытку подтверждает токен, пока задачу не перехватил другой процесс.
         token = uuid4()
         with self._db.transaction() as conn:
             with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(
+                    # SKIP LOCKED позволяет другому обработчику выбрать свободную строку.
+                    # Общий номер попытки растёт даже после запуска нового цикла оператором.
                     "WITH due AS ("
                     "  SELECT event_id FROM outbox "
                     "  WHERE state IN ('pending','sending') AND cycle_attempts < %s "
@@ -98,6 +107,8 @@ class Worker:
             return SendResult(error=DeliveryError("событие исчезло из БД", permanent=True,
                                                  outcome="permanent_error"))
         call_id = uuid4()
+        # Сначала сохраняем начатый вызов, затем отправляем карточку вне транзакции.
+        # При потере ответа следующий вызов сохранит event_id и получит новый номер.
         self._start_attempt(call_id, job)
         try:
             envelope = envelope_for(card, job.attempt_count)
@@ -131,7 +142,10 @@ class Worker:
         return 1 if self.process_one() else 0
 
     def recover_expired(self) -> int:
-        """Восстановление задач с истёкшим lease: calls interrupted, pending/failed."""
+        """Возвращает просроченные задачи в очередь или завершает исчерпанный цикл.
+        Открытые вызовы отмечает как прерванные. Поздний ответ не должен
+        перезаписать результат новой попытки.
+        """
         with self._db.transaction() as conn:
             with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(
@@ -162,6 +176,7 @@ class Worker:
         return len(rows)
 
     def _load_card(self, event_id: UUID) -> dict[str, Any] | None:
+        """Читает исходную карточку по событию, не собирая её повторно по новой политике."""
         with self._db.transaction(readonly=True) as conn:
             row = conn.execute("SELECT card FROM security_events WHERE event_id = %s",
                                (event_id,)).fetchone()
@@ -169,6 +184,7 @@ class Worker:
 
 
     def _start_attempt(self, call_id: UUID, job: Job) -> None:
+        """Регистрирует вызов до отправки, чтобы после сбоя остался след незавершённой попытки."""
         with self._db.transaction() as conn:
             conn.execute(
                 "INSERT INTO delivery_attempts (call_id, event_id, attempt_no, cycle_no, "
@@ -189,6 +205,7 @@ class Worker:
         return True
 
     def _delivered(self, job: Job, payload_hash: str) -> bool:
+        """Закрывает задачу после проверки подтверждения и только для своего токена захвата."""
         with self._db.transaction() as conn:
             row = conn.execute(
                 "UPDATE outbox SET state = 'delivered', delivered_at = clock_timestamp(), "
@@ -206,6 +223,9 @@ class Worker:
         return True
 
     def _fail(self, job: Job, message: str, *, permanent: bool) -> None:
+        """При временной ошибке откладывает доставку. Постоянная ошибка или исчерпание
+        лимита переводят задачу в failed до вмешательства оператора.
+        """
         exhausted = permanent or job.cycle_attempts >= self._max_cycle
         with self._db.transaction() as conn:
             if exhausted:
@@ -230,6 +250,7 @@ class Worker:
                         {"error": message[:500], "attempt": job.attempt_count})
 
     def _audit(self, conn, action: str, event_id: UUID, details: dict[str, Any]) -> None:
+        """Фиксирует результат работы очереди в транзакции изменения её состояния."""
         conn.execute(
             "INSERT INTO audit_events (audit_id, created_at, actor_id, actor_type, action, "
             "target_id, outcome, details) "
@@ -238,11 +259,13 @@ class Worker:
 
 
 def heartbeat(db: Database) -> None:
+    """Обновляет признак работы цикла даже при пустой очереди."""
     with db.transaction() as conn:
         conn.execute("UPDATE worker_heartbeat SET last_seen=clock_timestamp()")
 
 
 def run_forever(settings: Settings) -> None:
+    """Открывает соединения Worker, обслуживает очередь и завершает цикл по сигналу."""
     configure()
     key = settings.write_key()
     if key is None or not settings.registry_url:
@@ -278,6 +301,7 @@ def run_forever(settings: Settings) -> None:
 
 
 def main() -> None:
+    """Запускает обработчик с настройками и правами отдельной роли Worker."""
     run_forever(Settings.from_env())
 
 

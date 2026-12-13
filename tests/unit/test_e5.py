@@ -1,3 +1,4 @@
+"""Проверки локальной векторизации и ограничений на представление фрагментов."""
 import pytest
 from src.filter.adapters.e5 import validate
 from src.filter.domain.chunking import spans

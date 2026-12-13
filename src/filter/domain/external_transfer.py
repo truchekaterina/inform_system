@@ -1,4 +1,7 @@
-"""Политика передачи синтетического контекста за пределы Filter."""
+"""Отдельная проверка внешней передачи для демонстрационного режима.
+Сверяет контекст с разрешённым набором версий и хешей. Внешняя модель
+получает фиксированное задание вместо исходного вопроса сотрудника.
+"""
 import json
 import re
 import unicodedata
@@ -27,6 +30,7 @@ SUMMARY = "Кратко изложи сроки, условия и ответс�
 
 
 def _load_permissions() -> None:
+    """Загружает дополнительные разрешения только при совпадении хеша демонстрационного списка."""
     try:
         rows = json.loads(TRANSFER_FILE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -51,11 +55,17 @@ class ExternalTransferDenied(Exception):
 
 def demo_payload(decision: AdmissionDecision, *, enabled: bool,
                  api_key: str) -> dict[str, str]:
+    """Разрешает отправить только зафиксированное задание и разрешённые части контекста.
+    Доверие к источнику не даёт разрешения на раскрытие. При несовпадении
+    версии, состава или хеша запрос прерывается до сетевого обращения.
+    """
     if not enabled or decision.has_sensitive_markers or not decision.documents:
         raise ExternalTransferDenied()
     question = unicodedata.normalize("NFKC", decision.question)
     if api_key in decision.question or SENSITIVE_INPUT.search(question):
         raise ExternalTransferDenied()
+    # Проверяем и сборку целого контекста, и каждую часть по отдельности.
+    # Исходный вопрос сотрудника не включается в отправляемые данные.
     parts = decision.context_parts or (decision.context_text,)
     if len(parts) != len(decision.documents) or "\n".join(parts) != decision.context_text:
         raise ExternalTransferDenied()

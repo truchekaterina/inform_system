@@ -25,6 +25,7 @@ def _iso(value: datetime | str) -> str:
 
 def build_prior_event(prior_event_id: UUID | str, occurred_at: datetime | str,
                       phrase: str, excerpt: str) -> dict[str, str]:
+    """Подготавливает сведения о прошлом событии для ограниченной истории серии."""
     return {
         "prior_event_id": str(prior_event_id),
         "occurred_at": _iso(occurred_at),
@@ -40,6 +41,9 @@ def build_card(*, event_id: UUID | str, request_id: UUID | str, user_id: UUID | 
                evidence_refs: Iterable[str] = (),
                prior_events: Iterable[Mapping[str, Any]] = (),
                prior_truncated: bool = False) -> dict[str, Any]:
+    """Собирает карточку отказа из данных текущего обращения и переданной истории.
+    Сохранение события и постановку в очередь выполняет репозиторий.
+    """
     stage = stage_for(reason_code)
     level = level_for(reason_code)
     refs = [str(item)[:128] for item in list(evidence_refs)[:MAX_EVIDENCE_REFS]]
@@ -70,6 +74,7 @@ def build_card(*, event_id: UUID | str, request_id: UUID | str, user_id: UUID | 
 
 
 def build_envelope(card: Mapping[str, Any], attempt_no: int) -> dict[str, Any]:
+    """Связывает неизменную карточку с хешем и номером конкретной попытки отправки."""
     if type(attempt_no) is not int or attempt_no < 1:
         raise ValueError("invalid_attempt")
     return {

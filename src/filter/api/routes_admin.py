@@ -1,4 +1,7 @@
-"""Администрирование: политика (rules), источники, документы, факты, очередь."""
+"""HTML и API администратора для каталога, политик и состояния доставки.
+Данные поступают из административного репозитория и сервиса мониторинга.
+Операторское утверждение документов остаётся отдельной командой CLI.
+"""
 from __future__ import annotations
 
 from typing import Any, Literal
@@ -10,8 +13,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from src.common.errors import NotFound
 from src.filter.api.deps import Core, admin_session, get_core
-from src.filter.api.routes_health import _ready
-from src.filter.api.routes_journal import _registry_ready
 from src.filter.api.security import require_csrf, require_origin
 from src.filter.domain.limits import (
     MAX_MARKERS,
@@ -22,6 +23,7 @@ from src.filter.domain.limits import (
     MIN_SERIES_T,
 )
 from src.filter.repositories.accounts import Session
+from src.filter.services.monitoring import filter_ready, registry_ready
 
 router = APIRouter()
 
@@ -44,12 +46,13 @@ class PolicyIn(BaseModel):
 def admin_page(request: Request, section: Literal["overview", "knowledge", "sources", "policy", "delivery"] = "overview",
                session: Session = Depends(admin_session),
                core: Core = Depends(get_core)):
+    """Формирует только данные выбранного раздела управления для сессии администратора."""
     context = {"title": "Администрирование", "account": session.account, "section": section}
     if section in ("overview", "knowledge", "sources"):
         context.update(core.admin.catalog())
     if section in ("overview", "delivery"):
-        context["ready"] = _ready(core)
-        context["registry"] = _registry_ready(core)
+        context["ready"] = filter_ready(core.settings, core.filter_db)
+        context["registry"] = registry_ready(core.settings)
         context["outbox"] = core.admin.outbox_counts()
         context.update(core.admin.delivery_health())
     if section == "policy":
@@ -63,6 +66,7 @@ def admin_page(request: Request, section: Literal["overview", "knowledge", "sour
 @router.get("/admin/documents/{version}", response_class=HTMLResponse)
 def document_page(version: UUID, request: Request, session: Session = Depends(admin_session),
                   core: Core = Depends(get_core)):
+    """Находит конкретную версию и её историю в пределах того же источника и документа."""
     rows = core.admin.catalog()["documents"]
     doc = next((r for r in rows if r["document_version_id"] == version), None)
     if not doc:
@@ -77,6 +81,7 @@ def document_page(version: UUID, request: Request, session: Session = Depends(ad
 
 @router.get("/api/v1/rules")
 def read_rules(session: Session = Depends(admin_session), core: Core = Depends(get_core)):
+    """Возвращает действующую политику для административной формы."""
     policy = core.admin.active_policy()
     if policy is None:
         raise NotFound("Активная политика не задана")
@@ -87,6 +92,7 @@ def read_rules(session: Session = Depends(admin_session), core: Core = Depends(g
 def update_rules(payload: PolicyIn, request: Request,
                  session: Session = Depends(admin_session),
                  core: Core = Depends(get_core)):
+    """Проверяет запрос на изменение и сохраняет новую версию с автором из сессии."""
     require_origin(request, core.settings.app_origin)
     require_csrf(request, session, core.auth)
     version_id = core.admin.create_policy(
@@ -101,6 +107,7 @@ def update_rules(payload: PolicyIn, request: Request,
 def policy_versions(limit: int = Query(50, ge=1, le=200),
                     session: Session = Depends(admin_session),
                     core: Core = Depends(get_core)):
+    """Выдаёт страницу истории политик для выбора версии."""
     items, total = core.admin.policy_versions(limit)
     return {"items": items, "total": total}
 
@@ -108,6 +115,7 @@ def policy_versions(limit: int = Query(50, ge=1, le=200),
 @router.get("/api/v1/rules/versions/{version_id}")
 def policy_version(version_id: UUID, session: Session = Depends(admin_session),
                    core: Core = Depends(get_core)):
+    """Загружает конкретную сохранённую политику по идентификатору."""
     policy = core.admin.policy_version(version_id)
     if policy is None:
         raise NotFound("Версия политики не найдена")
@@ -117,6 +125,7 @@ def policy_version(version_id: UUID, session: Session = Depends(admin_session),
 @router.get("/api/v1/sources")
 def list_sources(session: Session = Depends(admin_session),
                  core: Core = Depends(get_core)):
+    """Показывает состояние источников администратору."""
     return {"items": core.admin.list_sources()}
 
 
@@ -132,10 +141,12 @@ def list_documents(limit: int = Query(100, ge=1, le=500),
 def list_facts(limit: int = Query(100, ge=1, le=500),
                session: Session = Depends(admin_session),
                core: Core = Depends(get_core)):
+    """Возвращает ограниченную выборку записей графа для просмотра."""
     return {"items": core.admin.list_facts(limit)}
 
 
 def _policy_view(policy: dict[str, Any]) -> dict[str, Any]:
+    """Приводит запись политики к формату административного API."""
     return {"version_id": str(policy["version_id"]),
             "created_at": policy["created_at"],
             "created_by": str(policy["created_by"]) if policy["created_by"] else None,

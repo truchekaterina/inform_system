@@ -2,12 +2,14 @@
 
 const filters = document.getElementById("filters");
 if (filters) {
+  // Работаем со строками уже полученного каталога без повторного обращения к БД.
   const rows = [...document.querySelectorAll("#versions tr")];
   const [query, source, topic, state] = filters.querySelectorAll("input,select");
   let page = 0;
   const size = 10;
   const prev = document.getElementById("prev");
   const next = document.getElementById("next");
+  // Сначала отбираем подходящие версии, затем отсчитываем страницу только среди совпадений.
   function applyFilters() {
     const term = query.value.trim().toLocaleLowerCase("ru");
     let count = 0;
@@ -31,6 +33,7 @@ if (filters) {
   }
   prev.onclick = () => { page--; applyFilters(); };
   next.onclick = () => { page++; applyFilters(); };
+  // После изменения фильтра прежняя страница может оказаться за пределами новой выборки.
   filters.addEventListener("input", () => { page = 0; applyFilters(); });
   window.addEventListener("pageshow", applyFilters);
   document.getElementById("reset").addEventListener("click", () => {
@@ -42,6 +45,7 @@ if (filters) {
 }
 
 const loading = document.getElementById("loading");
+// При возврате из истории браузера снимаем индикатор перехода.
 window.addEventListener("pageshow", () => { loading.hidden = true; });
 document.addEventListener("click", event => {
   if (event.target.closest("a") && !event.ctrlKey && !event.metaKey && !event.shiftKey) {

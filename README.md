@@ -19,7 +19,7 @@
 
 Рабочая среда — Windows, Docker Desktop и WSL. Filter использует локальную E5 на CPU
 (ONNX Runtime), точный поиск pgvector и граф RDFLib. Для генерации доступны
-TemplateModel и DeepSeek. Схема и алгоритмы в [путеводителе](docs/CODE_GUIDE.md).
+TemplateModel и DeepSeek. [Карта проекта и 13 сценариев](docs/PROJECT_MAP.md) · [Базы данных и миграции](docs/DATABASE.md). Схема и алгоритмы в [путеводителе](docs/CODE_GUIDE.md).
 [Инструкция для пяти ролей](docs/USER_GUIDE.md) · [Защита](docs/DEMO_GUIDE.md) ·
 [Журнал испытаний](docs/TEST_LOG.md) · [Трассировка](docs/traceability.md).
 
@@ -164,7 +164,10 @@ sql/            миграции filter_db и registry_db
 scripts/        провижининг, миграции, bootstrap, сертификаты, проверки, backup/restore
 tests/          unit, integration, system
 ui/             шаблоны и статические ресурсы
-docs/           decisions.md, traceability.md, REFACTORING_REPORT.md, CODE_GUIDE.md
+deploy/init/    подготовка баз и ролей PostgreSQL
+fixtures/       начальные данные и демонстрационный корпус
+docs/           руководства, карта проекта, решения и журнал испытаний
+docs/history/   завершённые этапы разработки и отчёты
 ```
 
 Числовые границы предметной области собраны в `src/filter/domain/limits.py`, справочник

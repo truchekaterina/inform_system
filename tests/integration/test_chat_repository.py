@@ -156,6 +156,7 @@ def test_danger_phrase_records_l3_event(filter_db, owner):
 
 
 def test_third_event_becomes_l4_with_history(filter_db, owner):
+    """Накапливаем серию до порога и сверяем уровень и предысторию последнего события."""
     add_document(owner, body=DANGER_TEXT)
     levels = []
     for index in range(3):
@@ -268,6 +269,7 @@ def test_request_id_with_different_question_conflicts(filter_db, owner):
 
 
 def test_generating_request_conflicts_until_stale(filter_db, owner):
+    """Повтор активного обращения не должен запускать ещё одну генерацию."""
     from src.common.errors import Unavailable
 
     employee = account(filter_db)

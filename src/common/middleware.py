@@ -35,6 +35,7 @@ class BodyLimitMiddleware:
         self.limit = limit
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Ограничивает размер входящего тела, в том числе когда клиент не указал длину."""
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
@@ -74,6 +75,7 @@ class BodyLimitMiddleware:
         replayed = False
 
         async def replay() -> Message:
+            """Передаёт проверенное тело следующему обработчику один раз."""
             nonlocal replayed
             if not replayed:
                 replayed = True
@@ -85,5 +87,6 @@ class BodyLimitMiddleware:
     @staticmethod
     async def _reject(scope: Scope, receive: Receive, send: Send, status: int, code: str,
                       message: str, trace_id: str) -> None:
+        """Завершает запрос до передачи слишком большого тела обработчику."""
         response = JSONResponse(error_body(code, message, trace_id), status_code=status)
         await response(scope, receive, send)

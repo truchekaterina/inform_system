@@ -35,6 +35,7 @@ def read_secret(path: str | None, name: str) -> bytes | None:
 
 @dataclass(frozen=True)
 class Settings:
+    """Конфигурация процесса. Обязательные подключения зависят от его роли."""
     app_env: str
     host: str
     port: int
@@ -92,6 +93,7 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> Settings:
+        """Читает параметры окружения и проверяет настройки выбранного режима генерации."""
         mode = os.environ.get("MODEL_TYPE", "template")
         try:
             timeout = float(os.environ.get("DEEPSEEK_TIMEOUT_SECONDS", "30"))
@@ -129,27 +131,33 @@ class Settings:
         )
 
     def require_filter_db(self) -> str:
+        """Требует подключение прикладной роли Filter при запуске API."""
         if not self.database_url_filter:
             raise ConfigError("не задан DATABASE_URL_FILTER")
         return self.database_url_filter
 
     def require_worker_db(self) -> str:
+        """Требует подключение для обслуживания очереди в filter_db."""
         if not self.database_url_worker:
             raise ConfigError("не задан DATABASE_URL_WORKER")
         return self.database_url_worker
 
     def require_operator_db(self) -> str:
+        """Проверяет наличие отдельного подключения для команд оператора."""
         if not self.database_url_operator:
             raise ConfigError("не задан DATABASE_URL_OPERATOR")
         return self.database_url_operator
 
     def require_registry_db(self) -> str:
+        """Требует подключение к базе реестра для обработки карточек."""
         if not self.database_url_registry:
             raise ConfigError("не задан DATABASE_URL_REGISTRY")
         return self.database_url_registry
 
     def read_key(self) -> bytes | None:
+        """Загружает служебный ключ для чтения данных реестра."""
         return read_secret(self.read_key_file, "ключ чтения Registry")
 
     def write_key(self) -> bytes | None:
+        """Загружает служебный ключ для передачи карточек."""
         return read_secret(self.write_key_file, "ключ записи Registry")

@@ -3,7 +3,7 @@
 {% block content %}
 <section class="card">
 <h1>События безопасности · {{ total }}</h1>
-<form class="filters" action="/journal">
+{# Параметры фильтрации и сортировки применяются на сервере. #}<form class="filters" action="/journal">
   <input name="search" type="search" placeholder="Код, тема, фраза или ID" aria-label="Поиск событий" maxlength="128" value="{{ filters.search }}">
   {% for name, label, options, selected in [('level','Все уровни',{'L3':'L3','L4':'L4'},filters.level),('state','Вся доставка',states,filters.state),('sort','',{'new':'Сначала новые','old':'Сначала ранние'},sort)] %}
   <select name="{{ name }}" aria-label="{{ label or 'Сортировка' }}">
@@ -12,18 +12,18 @@
   </select>{% endfor %}
   <button>Найти</button><a href="/journal">Сбросить</a>
 </form>
-<table><thead><tr><th>Время (UTC)</th><th>Тема</th><th>Причина</th><th>Уровень</th><th>Доставка</th><th>Событие</th></tr></thead>
+{# Отобранные события со ссылками на подробные карточки. #}<table><thead><tr><th>Время (UTC)</th><th>Тема</th><th>Причина</th><th>Уровень</th><th>Доставка</th><th>Событие</th></tr></thead>
 <tbody>{% for e in events %}<tr>
 <td>{{ e.created_at.strftime('%d.%m.%Y %H:%M:%S') }}</td><td>{{ e.topic_id or '—' }}</td>
 <td>{{ reasons.get(e.reason_code,e.reason_code) }}</td><td>{{ badge(e.level) }}</td><td>{{ badge(e.delivery_state) }}</td>
 <td><a href="/journal/{{ e.event_id }}">Карточка · {{ (e.event_id|string)[:8] }}</a></td>
 </tr>{% else %}<tr><td colspan="6">Событий по заданным условиям нет.</td></tr>{% endfor %}</tbody></table>
-<nav class="pager">{% if offset %}<a href="?{{ dict(request.query_params,offset=[0,offset-limit]|max)|urlencode }}">Назад</a>{% endif %}
+{# При переходе на другую страницу сохраняем выбранные фильтры. #}<nav class="pager">{% if offset %}<a href="?{{ dict(request.query_params,offset=[0,offset-limit]|max)|urlencode }}">Назад</a>{% endif %}
 {% if events %}{{ offset+1 }}–{{ offset+events|length }} из {{ total }}{% endif %}
 {% if offset+limit < total %}<a href="?{{ dict(request.query_params,offset=offset+limit)|urlencode }}">Далее</a>{% endif %}</nav>
 </section>
 <details class="card"><summary>Последние обращения</summary>
-<table><thead><tr><th>Время (UTC)</th><th>Тема</th><th>Решение</th><th>Вопрос</th></tr></thead>
+{# Последние обращения выводятся отдельно от выборки событий. #}<table><thead><tr><th>Время (UTC)</th><th>Тема</th><th>Решение</th><th>Вопрос</th></tr></thead>
 <tbody>{% for item in items %}<tr><td>{{ item.created_at.strftime('%d.%m.%Y %H:%M') }}</td><td>{{ item.topic_id or '—' }}</td>
 <td>{{ {'refused':'Отказ','pass':'Ответ','generating':'Обработка','technical_error':'Ошибка'}.get(item.decision,item.decision) }}</td>
 <td>{{ item.question }}</td></tr>{% else %}<tr><td colspan="4">Обращений пока нет.</td></tr>{% endfor %}</tbody></table></details>

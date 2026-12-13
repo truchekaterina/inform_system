@@ -50,6 +50,7 @@ class VerificationError(Exception):
 
 @dataclass(frozen=True)
 class Claim:
+    """Утверждение версии документа, которое ещё предстоит подтвердить по графу."""
     subject: str
     scope: str
     predicate: str
@@ -79,6 +80,7 @@ class PredicateSpec:
     max_value: int | None = None
 
     def as_dict(self) -> dict[str, Any]:
+        """Сериализует спецификацию предиката вместе с заданными границами значений."""
         data: dict[str, Any] = {"datatype": self.datatype, "unit": self.unit,
                                 "functional": self.functional,
                                 "required_for_topics": list(self.required_for_topics)}
@@ -91,6 +93,7 @@ class PredicateSpec:
 
 @dataclass(frozen=True)
 class Fact:
+    """Доверенная запись графа с областью применимости и происхождением."""
     fact_id: str
     subject: str
     predicate: str
@@ -149,6 +152,8 @@ def build_index(facts: Iterable[Fact]) -> FactsIndex:
     dataset = Dataset()
     evidence: dict[tuple[str, str, str], list[str]] = {}
     for fact in facts:
+        # Именованный граф сохраняет происхождение. Значение и единицу связываем
+        # с одним узлом факта, чтобы не смешать атрибуты разных записей.
         graph = dataset.graph(_graph_uri(fact))
         node = URIRef(FACT_PREFIX + quote(fact.fact_id, safe=""))
         graph.add((node, RDF.type, FACT_TYPE))
@@ -205,6 +210,7 @@ def _in_range(value: Any, spec: PredicateSpec) -> bool:
 
 def _checked_value(value: Any, unit: str | None, spec: PredicateSpec,
                    reason: str) -> tuple[str, Any]:
+    """Проверяет тип, единицу и диапазон перед сопоставлением значений."""
     kind, value = _normalise(value)
     if (kind != spec.datatype or unit != spec.unit
             or (kind == "integer" and not _in_range(value, spec))):
@@ -213,12 +219,14 @@ def _checked_value(value: Any, unit: str | None, spec: PredicateSpec,
 
 
 def validate_trusted_fact(fact: Fact, spec: PredicateSpec) -> None:
+    """Проверяет сам эталон по спецификации, чтобы ошибочный факт не стал основанием допуска."""
     if fact.datatype != spec.datatype:
         raise VerificationError("technical_error")
     _checked_value(fact.value, fact.unit, spec, "technical_error")
 
 
 def required_predicates(specs: Mapping[str, PredicateSpec], topic_id: str) -> set[str]:
+    """Определяет обязательные для темы предикаты по активной политике."""
     return {name for name, spec in specs.items() if topic_id in spec.required_for_topics}
 
 
@@ -238,9 +246,12 @@ def verify_claims(claims: Iterable[Claim], index: FactsIndex,
         expected = _checked_value(claim.value, claim.unit, spec, "knowledge_unverifiable")
         trusted = {_checked_value(item, unit, spec, "technical_error")
                    for item, unit in _trusted(index, claim, spec)}
+        # Отсутствие подтверждения отличается от противоречия. В обоих случаях
+        # генерация запрещена, но в журнале сохраняются разные причины.
         if not trusted:
             raise VerificationError("knowledge_unverifiable")
-        # Функциональный предикат допускает ровно одно доверенное значение.
+        # Для многозначного свойства достаточно одного совпадения. Дополнительное
+        # значение однозначного свойства создаёт конфликт даже при наличии ожидаемого.
         conflict = (trusted != {expected} if spec.functional else expected not in trusted)
         if conflict:
             raise VerificationError(

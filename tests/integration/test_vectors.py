@@ -1,3 +1,4 @@
+"""Проверки pgvector, замены индекса, ранжирования и поиска с реальной локальной E5."""
 import os
 from hashlib import sha256
 
@@ -10,6 +11,7 @@ pytestmark = pytest.mark.integration
 
 
 def test_replacement_and_ranking(operator_db, owner):
+    """Проверяем порядок равных совпадений и сохранность прежнего индекса при откате."""
     vector = [1.] + [0.] * 383
     other = [0., 1.] + [0.] * 382
     with operator_db.transaction() as conn:
@@ -37,6 +39,9 @@ def test_replacement_and_ranking(operator_db, owner):
 
 @pytest.mark.skipif(os.getenv("RUN_E5") != "1", reason="нужна локальная модель E5")
 def test_e5_search(operator_db, owner, filter_conninfo):
+    """Индексируем тестовые тексты и проверяем перефразированные вопросы
+    и отказ при запросе за пределами предметной области.
+    """
     from src.common.db import Database
 
     from tests.integration.test_chat_repository import ask

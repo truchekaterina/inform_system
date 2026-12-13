@@ -1,5 +1,6 @@
 name: vyvod-reestr
 
+# Общий образ и ограничения процессов приложения. Запуск зависит от готовности PostgreSQL.
 x-app: &app
   build:
     context: .
@@ -18,6 +19,7 @@ x-app: &app
       condition: service_healthy
 
 services:
+  # Один сервер PostgreSQL обслуживает filter_db с pgvector и отдельную registry_db.
   postgres:
     image: pgvector/pgvector:0.8.1-pg15-bookworm
     restart: unless-stopped
@@ -27,6 +29,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?запустите scripts/setup.ps1}
       POSTGRES_DB: postgres
       POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --auth-local=scram-sha-256"
+    # Для TLS серверу нужна закрытая копия ключа с подходящими правами внутри контейнера.
     entrypoint: ["/bin/sh", "-c"]
     command:
       - >
@@ -40,19 +43,23 @@ services:
         -c ssl_ca_file=/var/lib/postgresql/root.crt
         -c ssl_min_protocol_version=TLSv1.2
         -c password_encryption=scram-sha-256
+    # Данные живут в постоянном томе. Файлы сертификатов хоста подключены только для чтения.
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./deploy/certs:/certs:ro
     networks:
       - database
+    # Готовность PostgreSQL позволяет запускать зависимые процессы, но не заменяет миграции.
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U postgres"]
       interval: 5s
       timeout: 3s
       retries: 20
 
+  # Filter принимает HTTPS-запросы, проверяет контекст и записывает события в filter_db.
   filter:
     <<: *app
+    # Веса E5 хранятся на хосте. Индексация через CLI использует тот же каталог.
     volumes:
       - ./models/e5:/app/models/e5:ro
     command:
@@ -70,6 +77,7 @@ services:
       - --ssl-keyfile
       - /run/secrets/filter_key.pem
       - --no-server-header
+    # Переменные задают режим генерации, адреса сервисов, подключение к БД и пути к файлам.
     environment:
       APP_ENV: local
       APP_ORIGIN: https://localhost:8443
@@ -95,12 +103,14 @@ services:
       - filter_cert.pem
       - filter_key.pem
       - service_read.key
+    # На хост опубликован только локальный порт Filter. Для внешнего API служит сеть frontend.
     ports:
       - "127.0.0.1:8443:8443"
     networks:
       - frontend
       - service
       - database
+    # Проверяем готовность по HTTPS с доверенным сертификатом учебного центра.
     healthcheck:
       test: ["CMD", "python", "scripts/healthcheck.py", "https://filter:8443/readyz", "/run/secrets/ca.pem"]
       interval: 10s
@@ -108,6 +118,7 @@ services:
       retries: 12
       start_period: 15s
 
+  # Worker забирает задачи из filter_db и отправляет их в Registry по внутренней сети.
   worker:
     <<: *app
     command: ["python", "-m", "src.filter.worker"]
@@ -125,6 +136,7 @@ services:
     networks:
       - service
       - database
+    # У Worker нет HTTP-порта. Проверяем, обновлялся ли сигнал его цикла за последние 45 секунд.
     healthcheck:
       test:
         - CMD
@@ -140,6 +152,7 @@ services:
       timeout: 5s
       retries: 3
 
+  # Registry принимает карточки на внутреннем порту 8092 и сохраняет их в registry_db.
   registry:
     <<: *app
     command:
@@ -173,6 +186,7 @@ services:
     networks:
       - service
       - database
+    # Проверка готовности реестра выполняется внутри контейнера без публикации порта.
     healthcheck:
       test: ["CMD", "python", "scripts/healthcheck.py", "https://registry:8092/readyz", "/run/secrets/ca.pem"]
       interval: 10s
@@ -180,6 +194,7 @@ services:
       retries: 12
       start_period: 15s
 
+  # Профиль tools запускают отдельно. Эти команды не входят в четыре постоянных сервиса.
   provision:
     image: postgres:15.10-bookworm
     profiles: ["tools"]
@@ -203,6 +218,7 @@ services:
       postgres:
         condition: service_healthy
 
+  # Миграции выполняются с выделенными правами, которых нет у обработчиков HTTP.
   migrate:
     <<: *app
     profiles: ["tools"]
@@ -217,6 +233,7 @@ services:
     networks:
       - database
 
+  # Оператор работает с доверенными данными и индексом через отдельное подключение.
   cli:
     <<: *app
     volumes:
@@ -243,17 +260,21 @@ services:
       - service
       - database
 
+# Именованный том сохраняет обе базы между пересозданиями контейнеров.
 volumes:
   pgdata:
     name: vyvod-reestr-pgdata
 
+# service связывает приложения, database даёт им путь к PostgreSQL.
 networks:
   frontend: {}
+  # Внутренние сети изолированы от прямого выхода наружу. SQL-права проверяются отдельно.
   service:
     internal: true
   database:
     internal: true
 
+# Compose подключает файлы из локального каталога только к указанным для них сервисам.
 secrets:
   ca.pem:
     file: ./deploy/certs/ca.pem

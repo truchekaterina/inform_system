@@ -37,6 +37,7 @@ def _name(common_name: str) -> x509.Name:
 
 
 def create_ca() -> tuple[x509.Certificate, rsa.RSAPrivateKey]:
+    """Создаёт локальный удостоверяющий центр для сертификатов учебного стенда."""
     key = _key()
     now = datetime.now(UTC)
     certificate = (
@@ -61,6 +62,7 @@ def create_ca() -> tuple[x509.Certificate, rsa.RSAPrivateKey]:
 
 def create_certificate(service: str, ca: x509.Certificate,
                        ca_key: rsa.RSAPrivateKey) -> tuple[x509.Certificate, rsa.RSAPrivateKey]:
+    """Выпускает сертификат с именами, по которым клиенты подключаются к сервису."""
     key = _key()
     now = datetime.now(UTC)
     sans = [x509.DNSName(service), x509.DNSName("localhost"),
@@ -136,6 +138,7 @@ def generate(directory: Path, *, force: bool = False) -> list[Path]:
 
 
 def main() -> None:
+    """Подготавливает комплект TLS и служебные ключи для запуска стенда."""
     parser = argparse.ArgumentParser(description="Сертификаты и ключи для локального контура")
     parser.add_argument("--dir", type=Path, default=DEFAULT_DIR)
     parser.add_argument("--force", action="store_true")

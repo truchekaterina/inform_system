@@ -69,6 +69,7 @@ def test_card_is_accepted(client):
 
 
 def test_replay_returns_200_without_duplicate(client, registry_owner):
+    """Повторяем ранее принятую доставку и проверяем отсутствие второй записи."""
     body = envelope()
     first = client.post("/db/v1/cards", json=body, headers=WRITE).json()
     replay = client.post("/db/v1/cards", json=dict(body, attempt_no=2), headers=WRITE)
@@ -82,6 +83,7 @@ def test_replay_returns_200_without_duplicate(client, registry_owner):
 
 
 def test_changed_payload_for_same_event_is_conflict(client):
+    """Повторный номер события при другом содержимом должен вызвать конфликт."""
     body = envelope()
     assert client.post("/db/v1/cards", json=body, headers=WRITE).status_code == 201
     card = dict(body["card"])
@@ -107,6 +109,7 @@ def test_wrong_service_key_is_rejected(client):
 
 
 def test_read_key_cannot_write(client):
+    """Попытка зарегистрировать карточку с правами чтения должна быть отклонена."""
     response = client.post("/db/v1/cards", json=envelope(), headers=READ)
     assert response.status_code == 401
 

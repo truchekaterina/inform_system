@@ -2,7 +2,7 @@
 {% from "labels.html" import reasons, badge %}
 {% block content %}
 <a href="/journal">← Все события</a>
-<section class="card">
+{# Карточка отражает состояние на момент отказа. #}<section class="card">
   <h1>Карточка события · {{ reasons.get(card.reason_code,card.reason_code) }}</h1>
   <dl class="grid">
     <dt>Событие</dt><dd>{{ card.event_id }}</dd>
@@ -24,7 +24,7 @@
   <ul>
     {% for ref in card.evidence_refs %}<li class="mono">{{ ref }}</li>{% else %}<li>—</li>{% endfor %}
   </ul>
-  {% if card.prior_events %}
+  {# Для эскалации отображаем сохранённую часть истории серии. #}{% if card.prior_events %}
   <h2>Предшествующие события ({{ card.prior_events | length }})</h2>
   <ol>
     {% for prior in card.prior_events %}
@@ -34,10 +34,10 @@
   {% if card.prior_truncated %}<p class="hint">Список усечён по лимиту карточки.</p>{% endif %}
   {% endif %}
 </section>
-<section class="card">
+{# Состояние доставки и попытки могут меняться после регистрации события. #}<section class="card">
 <h2>История доставки</h2>
 <p>Последняя проверка специалистом (UTC) — {{ inspected or 'пока не проводилась' }}.</p>
-{% if account.role == 'specialist' %}
+{# Аудитору доступно чтение. Отметить осмотр может только специалист. #}{% if account.role == 'specialist' %}
 <button id="inspect" data-id="{{ event.event_id }}">Проверить доставку и записать просмотр</button>
 <p id="inspection" role="status"></p>
 {% else %}<p>Доступ только для чтения.</p>{% endif %}

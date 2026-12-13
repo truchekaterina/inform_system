@@ -10,4 +10,5 @@ from datetime import UTC, datetime
 
 
 def utcnow() -> datetime:
+    """Возвращает время с явной зоной UTC для вычислений прикладного уровня."""
     return datetime.now(UTC)

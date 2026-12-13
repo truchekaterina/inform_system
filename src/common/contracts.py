@@ -1,4 +1,7 @@
-"""DTO v2 обмена Filter/Worker -> Registry (раздел 8.1 ТЗ)."""
+"""Контракт обмена карточками между Filter, Worker и Registry.
+Общие схемы задают обязательные поля, допустимые причины и уровни,
+формат попытки и подтверждения приёма.
+"""
 from __future__ import annotations
 
 from datetime import datetime, timedelta
@@ -60,6 +63,7 @@ SchemaVersion = Annotated[int, Field(strict=True, ge=SCHEMA_VERSION, le=SCHEMA_V
 
 
 class PriorEvent(BaseModel):
+    """Ограниченная запись о предыдущем срабатывании для карточки серии."""
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     prior_event_id: UUID
@@ -69,6 +73,7 @@ class PriorEvent(BaseModel):
 
 
 class Card(BaseModel):
+    """Согласованный формат события между Filter и Registry."""
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     event_id: UUID
@@ -89,6 +94,7 @@ class Card(BaseModel):
 
     @model_validator(mode="after")
     def _reason_consistency(self) -> Card:
+        """Отклоняет противоречия между причиной, этапом, уровнем и полями истории."""
         if self.stage != REASON_STAGES[self.reason_code]:
             raise ValueError("stage_mismatch")
         expected = LEVEL_REASONS.get(self.reason_code)
@@ -109,6 +115,7 @@ class Card(BaseModel):
 
 
 class CardEnvelope(BaseModel):
+    """Отделяет данные конкретной попытки доставки от неизменной карточки."""
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     schema_version: SchemaVersion
@@ -118,6 +125,7 @@ class CardEnvelope(BaseModel):
 
 
 class Ack(BaseModel):
+    """Подтверждение реестра, которое клиент сверяет с отправленной карточкой."""
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     schema_version: SchemaVersion

@@ -23,6 +23,7 @@ class RuleError(ValueError):
 
 
 def stage_for(reason_code: str) -> str:
+    """Определяет этап отказа по общему справочнику Filter и Registry."""
     try:
         return REASON_STAGES[reason_code]
     except KeyError:
@@ -30,12 +31,14 @@ def stage_for(reason_code: str) -> str:
 
 
 def level_for(reason_code: str) -> str | None:
+    """Возвращает уровень только для причин, которым он назначен контрактом."""
     if reason_code not in REASON_STAGES:
         raise UnknownReason(reason_code)
     return LEVEL_REASONS.get(reason_code)
 
 
 def validate_window(n: int, t_seconds: int) -> None:
+    """Отклоняет недопустимые параметры порога и временного окна серии."""
     if not MIN_SERIES_N <= n <= MAX_SERIES_N:
         raise RuleError("invalid_n")
     if not MIN_SERIES_T <= t_seconds <= MAX_SERIES_T:

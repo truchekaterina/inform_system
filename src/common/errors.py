@@ -3,6 +3,7 @@ from __future__ import annotations
 
 
 class AppError(Exception):
+    """Общая форма прикладной ошибки, преобразуемой HTTP-слоем в ответ клиенту."""
     status_code = 500
     code = "internal_error"
     message = "Внутренняя ошибка"
@@ -13,42 +14,49 @@ class AppError(Exception):
 
 
 class Unauthorized(AppError):
+    """Действующая сессия или подходящие учётные данные отсутствуют."""
     status_code = 401
     code = "unauthorized"
     message = "Требуется вход"
 
 
 class Forbidden(AppError):
+    """Запрос запрещён проверками доступа или политикой обработки данных."""
     status_code = 403
     code = "forbidden"
     message = "Доступ запрещён"
 
 
 class NotFound(AppError):
+    """Запись отсутствует либо недоступна в выборке текущего пользователя."""
     status_code = 404
     code = "not_found"
     message = "Объект не найден"
 
 
 class Conflict(AppError):
+    """Запрос противоречит уже зафиксированному состоянию записи."""
     status_code = 409
     code = "conflict"
     message = "Конфликт версии или карточки"
 
 
 class ValidationFailed(AppError):
+    """Входные данные не удовлетворяют требованиям операции."""
     status_code = 422
     code = "validation_error"
     message = "Некорректные данные"
 
 
 class RateLimited(AppError):
+    """Лимит попыток исчерпан. Дальнейшая обработка временно ограничена."""
     status_code = 429
     code = "rate_limited"
     message = "Слишком много запросов"
 
 
 class Unavailable(AppError):
+    """Обязательный компонент недоступен. Продолжать обработку запроса нельзя."""
     status_code = 503
     code = "dependency_unavailable"
     message = "Обязательная зависимость недоступна"

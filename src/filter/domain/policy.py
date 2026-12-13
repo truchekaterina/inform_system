@@ -34,6 +34,7 @@ class PolicySnapshot:
     predicates: Mapping[str, PredicateSpec]
 
     def redact(self, text: str) -> str:
+        """Маскирует маркеры по версии политики, выбранной для этого обращения."""
         return redact_markers(text, self.markers)
 
     def specs(self) -> dict[str, dict[str, Any]]:
@@ -49,6 +50,7 @@ class PolicySnapshot:
     @classmethod
     def create(cls, payload: Mapping[str, Any], *,
                version_id: UUID | None = None) -> PolicySnapshot:
+        """Проверяет параметры новой политики и собирает согласованный набор правил."""
         if not isinstance(payload, Mapping):
             raise ValidationFailed("Недопустимая политика")
         phrases = _text_list(payload.get("phrases"), limit=MAX_PHRASES,

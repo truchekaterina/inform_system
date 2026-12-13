@@ -34,6 +34,7 @@ class ChatResponse(BaseModel):
 
 
 def _message_view(item) -> dict[str, object]:
+    """Выбирает поля истории сотрудника без внутренней карточки события."""
     return {"request_id": str(item.request_id), "created_at": item.created_at,
             "question": item.question, "topic_id": item.topic_id, "decision": item.decision,
             "visible_text": item.visible_text}
@@ -41,6 +42,7 @@ def _message_view(item) -> dict[str, object]:
 
 @router.get("/chat", response_class=HTMLResponse)
 def chat_page(request: Request, session: Session = Depends(employee_session)):
+    """Открывает страницу чата после серверной проверки роли."""
     return request.app.state.templates.TemplateResponse(
         request=request, name="chat.html",
         context={"title": "Обращения", "account": session.account})
@@ -50,6 +52,9 @@ def chat_page(request: Request, session: Session = Depends(employee_session)):
 def send_message(payload: ChatRequest, request: Request,
                  session: Session = Depends(employee_session),
                  core: Core = Depends(get_core)) -> ChatResponse:
+    """Проверяет источник и CSRF, создаёт номер обращения и передаёт вопрос в сервис чата.
+    Данные пользователя берутся из сессии. В ответ не включаются причины отказа.
+    """
     require_origin(request, core.settings.app_origin)
     require_csrf(request, session, core.auth)
     request_id = uuid4()
@@ -63,6 +68,7 @@ def list_messages(limit: int = Query(50, ge=1, le=100),
                   offset: int = Query(0, ge=0, le=10000),
                   session: Session = Depends(employee_session),
                   core: Core = Depends(get_core)):
+    """Возвращает страницу истории только владельца текущей сессии."""
     items, total = core.journal.own_messages(session.account.user_id, limit=limit, offset=offset)
     return {"items": [_message_view(item) for item in items], "total": total}
 
@@ -70,6 +76,7 @@ def list_messages(limit: int = Query(50, ge=1, le=100),
 @router.get("/api/v1/chat/messages/{message_id}")
 def get_message(message_id: UUID, session: Session = Depends(employee_session),
                 core: Core = Depends(get_core)):
+    """Ищет сообщение среди собственных, не раскрывая существование чужой переписки."""
     item = core.journal.message(message_id, session.account.user_id)
     if item is None:
         raise NotFound("Сообщение не найдено")

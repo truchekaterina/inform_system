@@ -22,6 +22,7 @@ SESSION_SAMESITE = "strict"
 
 
 def set_session_cookies(response: Response, bundle: SessionBundle) -> None:
+    """Разделяет закрытый от JavaScript токен сессии и доступный клиенту CSRF-токен."""
     remaining = int((bundle.session.expires_at - datetime.now(UTC)).total_seconds())
     response.set_cookie(SESSION_COOKIE, bundle.token, max_age=max(remaining, 1),
                         httponly=True, secure=True, samesite=SESSION_SAMESITE,
@@ -44,10 +45,12 @@ def _token(request: Request, name: str) -> str | None:
 
 
 def optional_session(request: Request, auth: AuthService) -> Session | None:
+    """Разрешает отсутствие сессии на страницах входа и перенаправления."""
     return auth.authenticate(_token(request, SESSION_COOKIE))
 
 
 def require_session(request: Request, auth: AuthService) -> Session:
+    """Прерывает защищённый запрос при отсутствии действующей сессии."""
     session = optional_session(request, auth)
     if session is None:
         raise Unauthorized("Требуется вход")
@@ -55,6 +58,9 @@ def require_session(request: Request, auth: AuthService) -> Session:
 
 
 def require_csrf(request: Request, session: Session, auth: AuthService) -> None:
+    """Сверяет токен в заголовке с cookie и с хешем в сессии.
+    Одних cookie, которые браузер прикладывает автоматически, недостаточно.
+    """
     header = request.headers.get(CSRF_HEADER)
     cookie = _token(request, CSRF_COOKIE)
     if not header or not cookie or header != cookie:
@@ -84,7 +90,9 @@ def accepts_html(request: Request) -> bool:
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
+    """Задаёт браузерные ограничения для ответов приложения и правила кеширования."""
     async def dispatch(self, request: Request, call_next):
+        """Добавляет защитные заголовки к сформированному ответу с учётом статических ресурсов."""
         response = await call_next(request)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")

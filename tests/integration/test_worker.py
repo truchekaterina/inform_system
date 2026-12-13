@@ -38,6 +38,7 @@ def _refusal(filter_db, owner):
 
 
 def test_successful_delivery_marks_outbox(filter_db, owner, worker_conninfo):
+    """Подтверждение реестра должно завершить задачу и оставить историю вызова."""
     from src.common.db import Database
 
     _refusal(filter_db, owner)
@@ -63,6 +64,7 @@ def test_successful_delivery_marks_outbox(filter_db, owner, worker_conninfo):
 
 
 def test_temporary_error_retries_then_fails(filter_db, owner, worker_conninfo):
+    """Повторяем временный сбой до исчерпания попыток цикла и проверяем состояние failed."""
     from src.common.db import Database
 
     _refusal(filter_db, owner)
@@ -92,6 +94,7 @@ def test_temporary_error_retries_then_fails(filter_db, owner, worker_conninfo):
 
 
 def test_permanent_error_fails_immediately(filter_db, owner, worker_conninfo):
+    """Постоянная ошибка должна остановить цикл уже при первой попытке."""
     from src.common.db import Database
 
     _refusal(filter_db, owner)
@@ -157,6 +160,7 @@ def test_stale_lease_cannot_overwrite_state(filter_db, owner, worker_conninfo):
 
 
 def test_expired_lease_is_recovered(filter_db, owner, worker_conninfo):
+    """Имитируем потерю обработчика и проверяем восстановление просроченного захвата."""
     from src.common.db import Database
 
     _refusal(filter_db, owner)
@@ -261,6 +265,7 @@ def test_late_completion_cannot_rewrite_interrupted_attempt(filter_db, owner, wo
 
 
 def test_retry_keeps_attempt_numbers(filter_db, owner, worker_conninfo, operator_conninfo, monkeypatch):
+    """Новый цикл после ручного повтора не должен перезаписать номера старых вызовов."""
     from argparse import Namespace
 
     from src.common.db import Database
@@ -290,6 +295,7 @@ def test_retry_keeps_attempt_numbers(filter_db, owner, worker_conninfo, operator
 
 def test_filter_to_registry(filter_db, owner, worker_conninfo, registry_conninfo,
                             registry_owner, tmp_path):
+    """Прослеживаем доставку от зарегистрированного события до записи в тестовом реестре."""
     from fastapi.testclient import TestClient
     from src.common.db import Database
     from src.common.delivery import RegistryClient

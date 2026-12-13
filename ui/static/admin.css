@@ -1,3 +1,4 @@
+/* Цвета и общие параметры раздела управления. */
 :root {
   color-scheme: light;
   --bg: #f5f7fb;
@@ -6,6 +7,7 @@
   --border: #dce4ee;
   --accent: #2056b3;
 }
+/* Шапка и навигация администратора. */
 .top { padding: .8rem 2rem; }
 .top nav a { display: none; }
 .brand { display: flex; align-items: center; gap: .75rem; }
@@ -21,6 +23,7 @@ aside a { display: flex; gap: .6rem; align-items: center; padding: .8rem; border
 aside a:hover, aside a[aria-current] { background: #eaf1ff; text-decoration: none; color: #144eb2; }
 aside a[aria-current] { font-weight: 650; }
 svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linejoin: round; }
+/* Рабочая область и карточки показателей. */
 .workspace { display: grid; gap: 1.1rem; align-content: start; grid-template-columns: minmax(0,1fr);
   width: 100%; max-width: 1550px; margin: 0 auto; padding: 1.7rem 2rem; }
 h1 { margin: 0; font-size: 1.65rem; letter-spacing: -.025em; overflow-wrap: anywhere; }
@@ -45,6 +48,7 @@ td:first-child { width: 23%; }
 td a { font-weight: 600; }
 tbody tr:hover { background: #f8faff; }
 .tag { display: inline-flex; gap: .4rem; align-items: center; border-radius: 1rem; padding: .3rem .6rem; font-size: .77rem; font-weight: 550; }
+/* Индикаторы готовности, ожидания и ошибок. */
 .tag::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
 .ok { background: #e5f6ef; color: #116947; }
 .wait { background: #fff3da; color: #855407; }
@@ -56,6 +60,7 @@ summary { cursor: pointer; color: var(--accent); font-weight: 600; }
 #loading { position: fixed; top: .8rem; left: 45%; background: #eef4ff; color: #245399; padding: .5rem; border-radius: 6px; }
 #policy-form { grid-template-columns: minmax(0,1fr); }
 #policy-form button { justify-self: start; }
+/* Перестроение сетки и навигации при уменьшении ширины окна. */
 @media (max-width: 1250px) {
   main { grid-template-columns: 180px minmax(0,1fr); }
   .workspace { padding: 1.2rem; }

@@ -1,4 +1,7 @@
-"""Единственная внешняя операция — один запрос Chat Completions для демоданных."""
+"""Внешняя генерация через API DeepSeek после допуска Filter.
+Проверяет состав передаваемых данных и формат ответа. Сетевой сбой прерывает
+генерацию без автоматического повтора или подмены модели.
+"""
 import json
 
 import httpx
@@ -20,6 +23,7 @@ class GenerationError(Exception):
 
 
 class DeepSeekModel:
+    """Граница внешней генерации. Получает решение Filter и не меняет доверие к документам."""
     def __init__(self, settings: Settings, *, transport: httpx.BaseTransport | None = None):
         if settings.model_type != "deepseek":
             raise ConfigError("Не выбран режим DeepSeek")
@@ -27,6 +31,10 @@ class DeepSeekModel:
         self._transport = transport
 
     def generate(self, decision: AdmissionDecision) -> str:
+        """Проверяет разрешение передачи и выполняет один запрос к провайдеру.
+        Принимает только завершённый ответ. Сервис чата дополнительно применяет
+        политику выходного контроля перед записью сообщения.
+        """
         cfg = self._settings
         data = demo_payload(decision, enabled=cfg.deepseek_demo_only,
                             api_key=cfg.deepseek_api_key or "")
@@ -50,6 +58,7 @@ class DeepSeekModel:
                     json=payload)
             if response.status_code != 200 or len(response.content) > 65536:
                 raise GenerationError("provider_error")
+            # Успешный HTTP-статус сам по себе не исключает обрыв генерации или неверную роль.
             choices = response.json()["choices"]
             if not isinstance(choices, list) or len(choices) != 1:
                 raise GenerationError("invalid_choices")

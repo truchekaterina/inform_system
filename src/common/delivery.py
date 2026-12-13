@@ -25,11 +25,13 @@ class DeliveryError(Exception):
 
 @dataclass(frozen=True)
 class SentAck:
+    """Данные проверенного подтверждения, которыми Worker завершает доставку."""
     accepted_attempt: int
     payload_hash: str
 
 
 async def registry_available(base_url: str | None, ca_file: str | None) -> bool:
+    """Проверяет доступность реестра без отправки карточки."""
     if not base_url:
         return False
     try:
@@ -43,7 +45,7 @@ async def registry_available(base_url: str | None, ca_file: str | None) -> bool:
 
 
 class RegistryClient:
-    """HTTP-клиент доставки. Тайм-аут 2 с — общий дедлайн попытки (ТЗ §11)."""
+    """Выполняет HTTPS-запросы к реестру. Расписание повторов определяет Worker."""
 
     def __init__(self, base_url: str, service_key: bytes, *, ca_file: str | None = None,
                  timeout: float = 2.0, transport: httpx.AsyncBaseTransport | None = None) -> None:
@@ -63,6 +65,7 @@ class RegistryClient:
             transport=transport)
 
     def close(self) -> None:
+        """Освобождает HTTP-клиент и ресурсы асинхронного цикла."""
         try:
             self._runner.run(self._client.aclose())
         finally:
@@ -79,6 +82,9 @@ class RegistryClient:
             return await self._client.post("/db/v1/cards", json=envelope)
 
     def send_card(self, envelope: dict[str, Any]) -> SentAck:
+        """Отправляет конверт и различает временные и постоянные ошибки доставки.
+        Успешный код HTTP требует дополнительной проверки содержимого подтверждения.
+        """
         try:
             response = self._runner.run(self._post(envelope))
         except (TimeoutError, httpx.HTTPError) as exc:
@@ -96,6 +102,9 @@ class RegistryClient:
 
     @staticmethod
     def _verify(response: httpx.Response, envelope: dict[str, Any]) -> SentAck:
+        """Сверяет ответ с отправленным событием, хешем и допустимым номером попытки.
+        При повторной доставке реестр может подтвердить более раннее принятие.
+        """
         try:
             ack = Ack.model_validate(response.json())
         except Exception:  # noqa: BLE001 - любое расхождение контракта недопустимо
@@ -115,6 +124,7 @@ class RegistryClient:
 
 
 def envelope_for(card: dict[str, Any], attempt_no: int) -> dict[str, Any]:
+    """Проверяет структуру конверта по общему контракту до передачи по сети."""
     from src.filter.domain.card import build_envelope
 
     envelope = build_envelope(card, attempt_no)

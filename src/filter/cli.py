@@ -1,4 +1,6 @@
-"""Операторская утилита: наполнение, политика, пользователи, источники, очередь."""
+"""Точка входа оператора. Команды используют отдельную роль БД и прикладные сервисы.
+Импорт, проверка версии, индексация и утверждение доступны как раздельные операции.
+"""
 from __future__ import annotations
 
 import argparse
@@ -15,6 +17,7 @@ from src.filter.services.auth import hash_password
 
 
 def _db() -> Database:
+    """Открывает пул с полномочиями оператора для одной команды обслуживания."""
     settings = Settings.from_env()
     db = Database(settings.require_operator_db(), name="operator")
     db.open()
@@ -22,6 +25,7 @@ def _db() -> Database:
 
 
 def cmd_bootstrap(args: argparse.Namespace) -> int:
+    """Передаёт начальные данные и настроенные пароли процедуре подготовки стенда."""
     from scripts.bootstrap import FIXTURES, _read, bootstrap, passwords_from_env
 
     users = _read("users.json", FIXTURES)
@@ -35,6 +39,7 @@ def cmd_bootstrap(args: argparse.Namespace) -> int:
 
 
 def cmd_users(args: argparse.Namespace) -> int:
+    """Выполняет выбранную операцию с учётной записью через репозиторий пользователей."""
     db = _db()
     try:
         repo = AccountRepository(db)
@@ -61,6 +66,7 @@ def cmd_users(args: argparse.Namespace) -> int:
 
 
 def cmd_policy(args: argparse.Namespace) -> int:
+    """Управляет политикой через административный репозиторий."""
     db = _db()
     try:
         admin = AdminRepository(db)
@@ -90,6 +96,7 @@ def cmd_policy(args: argparse.Namespace) -> int:
 
 
 def cmd_sources(args: argparse.Namespace) -> int:
+    """Изменяет активность указанного источника с фиксацией операции."""
     db = _db()
     try:
         admin = AdminRepository(db)
@@ -107,6 +114,7 @@ def cmd_sources(args: argparse.Namespace) -> int:
 
 
 def cmd_outbox(args: argparse.Namespace) -> int:
+    """Запускает новый цикл доставки с сохранением прежних попыток и записью аудита."""
     db = _db()
     try:
         if args.action == "list":
@@ -140,6 +148,7 @@ def cmd_outbox(args: argparse.Namespace) -> int:
 
 
 def cmd_vectors(args: argparse.Namespace, model=None) -> int:
+    """Вызывает переиндексацию или диагностический поиск без генерации ответа."""
     from src.filter.adapters.e5 import local_model
     from src.filter.services.vector_search import reindex, search
 
@@ -173,10 +182,12 @@ def _prepare_console() -> None:
 
 
 def cmd_import(args: argparse.Namespace) -> int:
+    """Передаёт команду нужному этапу работы с версией. Для утверждения нужны
+    идентификатор и отпечаток записи, которую предварительно изучил оператор.
+    """
     from src.common.errors import DomainDenial
     from src.filter.adapters.document_text import MAX_UPLOAD, ImportFailure
-    from src.filter.domain.manifest import ChunkKey
-    from src.filter.repositories.snapshot import SnapshotError
+    from src.filter.domain.manifest import ChunkKey, SnapshotError
     from src.filter.services.document_import import import_draft
     from src.filter.services.document_review import (
         approve_document,
@@ -194,6 +205,8 @@ def cmd_import(args: argparse.Namespace) -> int:
             from src.filter.adapters.e5 import local_model
             result = {"chunks": index_document(db, args.id, local_model())}
         else:
+            # Читаем на один байт больше лимита, чтобы обнаружить превышение.
+            # Имя файла служит для проверки формата, открывать путь от пользователя не нужно.
             data = sys.stdin.buffer.read(MAX_UPLOAD + 1)
             key = ChunkKey(args.source, args.document, args.version)
             result = import_draft(db, key, args.topic, args.title, args.name, data,
@@ -211,6 +224,7 @@ def cmd_import(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Связывает подкоманды оператора с обработчиками и обязательными параметрами."""
     parser = argparse.ArgumentParser(prog="python -m src.filter.cli",
                                      description="Операторские операции ИС «Вывод -> Реестр»")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -266,6 +280,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Разбирает аргументы и передаёт код завершения выбранной команды оболочке."""
     _prepare_console()
     parser = build_parser()
     args = parser.parse_args(argv)

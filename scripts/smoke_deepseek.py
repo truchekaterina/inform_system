@@ -10,6 +10,7 @@ from src.filter.repositories.turns import DEFAULT_VISIBLE
 
 
 def main() -> int:
+    """Запускает явно разрешённую проверку через Filter. Внешняя генерация может быть платной."""
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--paid", action="store_true", required=True,
                         help="разрешить один платный запрос к DeepSeek")

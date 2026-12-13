@@ -10,6 +10,7 @@ TIMEOUT = 5
 
 
 def main(argv: list[str]) -> int:
+    """Проверяет HTTPS-адрес готовности и сообщает результат Docker кодом завершения."""
     if len(argv) < 2:
         print("usage: healthcheck.py URL [CA_FILE]")
         return 2

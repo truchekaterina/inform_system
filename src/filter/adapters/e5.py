@@ -1,4 +1,7 @@
-"""Локальный E5. Файлы загружаются отдельно от запуска приложения."""
+"""Локальная векторизация E5 для индекса и вопросов сотрудника.
+Закреплённая ревизия и одинаковая нормализация делают представления
+сопоставимыми. Решение о допуске остаётся за доменными проверками.
+"""
 from hashlib import file_digest
 from math import isclose, isfinite
 from pathlib import Path
@@ -6,6 +9,7 @@ from threading import Lock
 
 import httpx
 
+DIMENSIONS = 384
 MODEL = "intfloat/multilingual-e5-small"
 REVISION = "614241f622f53c4eeff9890bdc4f31cfecc418b3"
 ROOT = Path(__file__).resolve().parents[3] / "models" / "e5"
@@ -16,6 +20,7 @@ FILES = {
 
 
 def verify_files(*, download: bool = False) -> None:
+    """Сверяет локальные файлы с закреплёнными хешами. Загрузка требует явного разрешения."""
     for remote, digest in FILES.items():
         path = ROOT / Path(remote).name
         if not path.exists() and download:
@@ -38,7 +43,8 @@ def verify_files(*, download: bool = False) -> None:
 
 
 def validate(vector: list[float]) -> list[float]:
-    if len(vector) != 384 or not all(isfinite(x) for x in vector):
+    """Отклоняет неверную размерность, нечисловые значения и нарушение единичной нормы."""
+    if len(vector) != DIMENSIONS or not all(isfinite(x) for x in vector):
         raise ValueError("Некорректный вектор E5")
     if not isclose(sum(x*x for x in vector), 1, abs_tol=1e-5):
         raise ValueError("Вектор E5 не нормирован")
@@ -46,6 +52,7 @@ def validate(vector: list[float]) -> list[float]:
 
 
 class E5:
+    """Локальный кодировщик на CPU. Вопросы и тексты кодируются одной моделью с разными префиксами."""
     def __init__(self) -> None:
         import onnxruntime as ort
         from tokenizers import Tokenizer
@@ -58,9 +65,13 @@ class E5:
                                             providers=["CPUExecutionProvider"])
 
     def offsets(self, text: str) -> list[tuple[int, int]]:
+        """Возвращает границы токенов в исходном тексте для воспроизводимой разбивки."""
         return self.tokenizer.encode(text, add_special_tokens=False).offsets
 
     def _encode(self, texts: list[str], prefix: str) -> list[list[float]]:
+        """Кодирует пакет с префиксом E5 без молчаливого усечения.
+        При усреднении учитывает маску заполнения и нормирует векторы перед поиском.
+        """
         import numpy as np
 
         if any(not t.strip() for t in texts):
@@ -82,9 +93,11 @@ class E5:
         return [validate(row.tolist()) for row in pooled / norms]
 
     def query(self, text: str) -> list[float]:
+        """Помечает текст как поисковый запрос и возвращает его вектор."""
         return self._encode([text], "query: ")[0]
 
     def passages(self, texts: list[str]) -> list[list[float]]:
+        """Кодирует фрагменты в порядке поступления для привязки к их координатам."""
         return self._encode(texts, "passage: ")
 
 
@@ -93,7 +106,7 @@ _load_lock = Lock()
 
 
 def local_model() -> E5:
-    # Не допускаем параллельной загрузки весов при первых запросах.
+    """Загружает модель при первом обращении и разделяет экземпляр между потоками процесса."""
     global _model
     with _load_lock:
         if _model is None:

@@ -1,7 +1,5 @@
-"""Административные изменения: версии политики, источники, аудит.
-
-Изменение политики выполняется одной транзакцией: блокировка, сверка ожидаемой версии,
-деактивация предыдущей, вставка новой версии и запись аудита.
+"""Операции с политиками и источниками, сводки каталога и доставки.
+Необходимые данные администратор получает без чтения карточек журнала.
 """
 from __future__ import annotations
 
@@ -21,6 +19,7 @@ POLICY_LOCK_KEY = 7_401_005
 
 
 class AdminRepository:
+    """Читает административные сводки и сохраняет изменения доверенных настроек с аудитом."""
     def __init__(self, db: Database) -> None:
         self._db = db
 
@@ -54,6 +53,7 @@ class AdminRepository:
         return version_id
 
     def active_policy(self) -> dict[str, Any] | None:
+        """Читает действующую версию для отображения в разделе управления."""
         with self._db.transaction(readonly=True) as conn:
             with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(
@@ -63,6 +63,7 @@ class AdminRepository:
                 return cur.fetchone()
 
     def policy_versions(self, limit: int = 50) -> tuple[list[dict[str, Any]], int]:
+        """Читает страницу истории и общее количество версий для навигации."""
         with self._db.transaction(readonly=True, isolation="REPEATABLE READ") as conn:
             total = conn.execute("SELECT count(*) FROM policy_versions").fetchone()[0]
             with conn.cursor(row_factory=dict_row) as cur:
@@ -73,6 +74,7 @@ class AdminRepository:
                 return cur.fetchall(), total
 
     def policy_version(self, version_id: UUID) -> dict[str, Any] | None:
+        """Восстанавливает параметры конкретной версии политики для просмотра."""
         with self._db.transaction(readonly=True) as conn:
             with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(
@@ -98,10 +100,12 @@ class AdminRepository:
         return row[0]
 
     def catalog(self) -> dict:
+        """Читает сводку документов и источников в общей транзакции."""
         with self._db.transaction(readonly=True, isolation="REPEATABLE READ") as conn:
             return catalog(conn)
 
     def list_sources(self) -> list[dict[str, Any]]:
+        """Выбирает метаданные источников для административного API."""
         return self.catalog()["sources"]
 
     def list_documents(self, limit: int = 100) -> list[dict[str, Any]]:
@@ -116,6 +120,7 @@ class AdminRepository:
                 return cur.fetchall()
 
     def list_facts(self, limit: int = 100) -> list[dict[str, Any]]:
+        """Возвращает ограниченный список фактов для просмотра без принятия решений о допуске."""
         limit = max(1, min(limit, 500))
         with self._db.transaction(readonly=True) as conn:
             with conn.cursor(row_factory=dict_row) as cur:
@@ -126,6 +131,7 @@ class AdminRepository:
                 return cur.fetchall()
 
     def delivery_health(self) -> dict:
+        """Сопоставляет давность сигнала Worker, ожидание очереди и результаты попыток."""
         with self._db.transaction(readonly=True) as conn:
             age, pending, last_error = conn.execute(
                 "SELECT extract(epoch FROM now()-last_seen)::int, "
@@ -136,12 +142,14 @@ class AdminRepository:
         return {"heartbeat_age": age, "pending_age": pending, "last_error": last_error}
 
     def outbox_counts(self) -> dict[str, int]:
+        """Группирует задачи по состоянию без раскрытия карточек администратору."""
         with self._db.transaction(readonly=True) as conn:
             return dict(conn.execute(
                 "SELECT state, count(*) FROM outbox GROUP BY state ORDER BY state").fetchall())
 
     def _audit(self, conn, actor_id: UUID | None, action: str, target: UUID | None,
                details: dict[str, Any]) -> None:
+        """Связывает изменение с его автором в транзакции административной операции."""
         conn.execute(
             "INSERT INTO audit_events (audit_id, created_at, actor_id, actor_type, action, "
             "target_id, outcome, details) "

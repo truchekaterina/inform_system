@@ -17,6 +17,7 @@ function csrfToken() {
   return match ? decodeURIComponent(match[1]) : "";
 }
 
+// Общий клиент API. Изменяющие запросы передают CSRF-токен вместе с cookie текущего сайта.
 async function apiRequest(url, options = {}) {
   const method = options.method || "GET";
   const headers = Object.assign({}, options.headers);
@@ -29,6 +30,7 @@ async function apiRequest(url, options = {}) {
     headers["X-CSRF-Token"] = csrfToken();
   }
   const response = await fetch(url, { method, body, headers, credentials: "same-origin" });
+  // Даже если тело ответа пустое, сохраняем HTTP-статус для обработки ошибки формой.
   let data = {};
   try {
     data = await response.json();
@@ -83,6 +85,7 @@ function setupChat() {
   const button = form.querySelector("button");
   const status = document.getElementById("chat-status");
 
+  // Текст вопроса и ответа вставляем как текстовые узлы, чтобы разметка не исполнялась.
   function bubble(author, text, time, type) {
     const article = document.createElement("article");
     article.className = "bubble " + type;
@@ -95,6 +98,7 @@ function setupChat() {
     log.scrollTop = log.scrollHeight;
   }
 
+  // Сервер отдаёт новые записи первыми. В переписке показываем их в порядке поступления.
   async function history() {
     try {
       const data = await apiRequest("/api/v1/chat/messages?limit=100");
@@ -113,6 +117,7 @@ function setupChat() {
     }
   }
 
+  // Блокируем повторную отправку до завершения запроса, включая обработку ошибки.
   form.addEventListener("submit", async event => {
     event.preventDefault();
     const question = field.value.trim();
@@ -131,6 +136,7 @@ function setupChat() {
     } catch (error) {
       const messages = {401:"Войдите в систему повторно.",403:"Действие не разрешено.",
         429:"Слишком много запросов. Попробуйте позже.",503:"Генерация временно недоступна."};
+      // При обрыве связи сервер мог сохранить ответ. Автоматический повтор создал бы новый вопрос.
       status.textContent = messages[error.status] || "Не удалось получить ответ. Проверьте историю перед повтором.";
     } finally {
       field.disabled = false;
@@ -148,6 +154,7 @@ function setupAdmin() {
   }
   const policyStatus = document.getElementById("policy-status");
   const button = policyForm.querySelector("button");
+  // Передаём изменённые параметры как новую версию политики через общий клиент API.
   policyForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     const lines = (id) => document.getElementById(id).value
@@ -189,6 +196,7 @@ function setupAdmin() {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
+  // Выход также изменяет состояние сессии и требует CSRF-токена.
   document.querySelector("form.logout")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     try {
@@ -199,6 +207,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
   const inspect = document.getElementById("inspect");
+  // Осмотр регистрируется отдельно от открытия страницы. Роль проверяет сервер.
   if (inspect) inspect.onclick = async () => {
     inspect.disabled = true;
     const message = document.getElementById("inspection");

@@ -1,7 +1,9 @@
-"""Журнал обращений и событий ИБ: страницы и API раздела 11 ТЗ."""
+"""Журнал событий, карточки и попытки доставки для специалиста и аудитора.
+Для отметки осмотра нужна роль специалиста. Сводный мониторинг доступен
+и администратору через отдельную проверку роли.
+"""
 from __future__ import annotations
 
-import asyncio
 from datetime import datetime, timedelta
 from typing import Literal
 from uuid import UUID
@@ -10,17 +12,18 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import HTMLResponse
 
 from src.common.clock import utcnow
-from src.common.delivery import registry_available
 from src.common.errors import NotFound
 from src.filter.api.deps import Core, get_core, journal_session, monitoring_session
 from src.filter.api.security import require_csrf, require_origin
 from src.filter.repositories.accounts import Session
 from src.filter.repositories.journal import EventFilters
+from src.filter.services.monitoring import registry_ready
 
 router = APIRouter()
 
 
 def _detail(core: Core, event_id: UUID) -> dict:
+    """Преобразует отсутствие события в единый ответ для страницы и API."""
     detail = core.journal.event_detail(event_id)
     if detail is None:
         raise NotFound("Событие не найдено")
@@ -35,6 +38,7 @@ def journal_page(request: Request, limit: int = Query(15, ge=1, le=100),
                  sort: Literal["new", "old"] = "new",
                  session: Session = Depends(journal_session),
                  core: Core = Depends(get_core)):
+    """Загружает обращения и отдельную страницу событий с фильтрами и сортировкой."""
     items = core.journal.messages(limit)
     filters = EventFilters(search=search.strip(), level=level or None, state=state or None)
     events, total = core.journal.events(filters, limit, offset, oldest=sort == "old")
@@ -49,6 +53,7 @@ def journal_page(request: Request, limit: int = Query(15, ge=1, le=100),
 def event_page(event_id: UUID, request: Request,
                session: Session = Depends(journal_session),
                core: Core = Depends(get_core)):
+    """Собирает для специалиста или аудитора карточку, попытки и сведения об осмотре."""
     detail = _detail(core, event_id)
     return request.app.state.templates.TemplateResponse(
         request=request, name="event.html",
@@ -60,6 +65,7 @@ def event_page(event_id: UUID, request: Request,
 @router.post("/api/v1/journal/{event_id}/inspect")
 def inspect_delivery(event_id: UUID, request: Request,
                      session: Session = Depends(journal_session), core: Core = Depends(get_core)):
+    """Фиксирует осмотр только от имени специалиста. Обычное чтение карточки аудит не создаёт."""
     core.require_roles(session, frozenset({"specialist"}))
     require_origin(request, core.settings.app_origin)
     require_csrf(request, session, core.auth)
@@ -75,6 +81,7 @@ def _filters(user_id: UUID | None = None, topic_id: str | None = Query(None, max
              level: str | None = None, state: str | None = None,
              date_from: datetime | None = None, date_to: datetime | None = None,
              before: datetime | None = None, hours: int | None = Query(None, ge=1, le=720)):
+    """Связывает параметры запроса с условиями отбора событий в репозитории."""
     if hours and date_from is None:
         date_from = utcnow() - timedelta(hours=hours)
     return EventFilters(user_id=user_id, topic_id=topic_id, phrase=phrase, reason_code=reason_code,
@@ -84,6 +91,7 @@ def _filters(user_id: UUID | None = None, topic_id: str | None = Query(None, max
 @router.get("/api/v1/journal/summary")
 def summary_api(filters: EventFilters = Depends(_filters),
                 session: Session = Depends(journal_session), core: Core = Depends(get_core)):
+    """Рассчитывает сводку по выбранным событиям журнала."""
     return core.journal.summary(filters)
 
 
@@ -91,23 +99,22 @@ def summary_api(filters: EventFilters = Depends(_filters),
 def journal_api(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0, le=10000),
                 filters: EventFilters = Depends(_filters),
                 session: Session = Depends(journal_session), core: Core = Depends(get_core)):
+    """Возвращает страницу журнала и отдельно проверяет текущую доступность реестра."""
     items, total = core.journal.events(filters, limit, offset)
-    return {"items": items, "total": total, "registry_available": _registry_ready(core)}
-
-
-def _registry_ready(core: Core) -> bool:
-    return asyncio.run(registry_available(core.settings.registry_url, core.settings.ca_file))
+    return {"items": items, "total": total, "registry_available": registry_ready(core.settings)}
 
 
 @router.get("/api/v1/calls")
 def calls_api(event_id: UUID, limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0, le=10000),
               session: Session = Depends(journal_session), core: Core = Depends(get_core)):
+    """Показывает историю вызовов для выбранного события."""
     return {"attempts": core.journal.calls(event_id, limit, offset)}
 
 
 @router.get("/api/v1/journal/{event_id}")
 def event_api(event_id: UUID, session: Session = Depends(journal_session),
               core: Core = Depends(get_core)):
+    """Предоставляет сведения одного события пользователю с правом чтения журнала."""
     detail = _detail(core, event_id)
     return {"event_id": str(detail["event_id"]), "card": detail["card"],
             "delivery_state": detail["delivery_state"], "attempts": detail["attempts"]}
@@ -116,6 +123,7 @@ def event_api(event_id: UUID, session: Session = Depends(journal_session),
 @router.get("/api/v1/journal/{event_id}/phrases")
 def phrases_api(event_id: UUID, session: Session = Depends(journal_session),
                 core: Core = Depends(get_core)):
+    """Возвращает предысторию серии и признак её усечения из сохранённой карточки."""
     card = _detail(core, event_id)["card"]
     return {"prior_events": card["prior_events"],
             "prior_truncated": card["prior_truncated"]}
@@ -124,6 +132,7 @@ def phrases_api(event_id: UUID, session: Session = Depends(journal_session),
 @router.get("/api/v1/journal/{event_id}/delivery")
 def delivery_api(event_id: UUID, session: Session = Depends(journal_session),
                  core: Core = Depends(get_core)):
+    """Возвращает состояние доставки события без запуска повторной отправки."""
     detail = _detail(core, event_id)
     return {"state": detail["delivery_state"], "attempt_count": detail["attempt_count"],
             "delivered_at": detail["delivered_at"], "last_error": detail["last_error"],
@@ -138,4 +147,4 @@ def monitoring_status(hours: int = Query(24, ge=1, le=720),
     summary = core.journal.monitoring(utcnow() - timedelta(hours=hours))
     return {**core.admin.delivery_health(), "queue": core.admin.outbox_counts(), "since": summary["since"], "messages": summary["messages"],
             "counts_by_reason": summary["events"],
-            "registry_available": _registry_ready(core)}
+            "registry_available": registry_ready(core.settings)}

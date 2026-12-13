@@ -1,6 +1,6 @@
 <a href="/admin?section=knowledge">← База знаний</a>
 <h1>{{ doc.title }}</h1>
-<section class="card">
+{# Метаданные выбранной версии и результаты независимых проверок. #}<section class="card">
   <div class="heading"><h2>Версия {{ doc.version_id }}</h2>{{ trust(doc) }}</div>
   <dl>
     <dt>Документ</dt><dd>{{ doc.document_id }}</dd>
@@ -22,7 +22,7 @@
   </dl>
   <p class="hint">Роль администратора даёт доступ к метаданным. Тексты документа и фрагментов не отображаются.</p>
 </section>
-<section class="card scroll">
+{# Утверждения относятся к этой версии документа. #}<section class="card scroll">
   <h2>Структурированные утверждения</h2>
   {% set labels = {'deadline_days':'Срок исполнения','notice_days':'Срок уведомления','condition':'Обязательное условие','department':'Ответственное подразделение','permission':'Разрешение','device_limit':'Лимит устройств'} %}
   <table><thead><tr><th>Предмет</th><th>Свойство</th><th>Значение</th><th>Область</th></tr></thead>
@@ -30,7 +30,7 @@
     <tr><td>{{ c.subject }}</td><td>{{ labels.get(c.predicate,c.predicate) }}</td><td>{{ c.value }} {{ {'day':'дн.', 'piece':'шт.'}.get(c.unit,c.unit or '') }}</td><td>{{ 'Сотрудник' if c.scope == 'employee' else c.scope }}</td></tr>
   {% else %}<tr><td colspan="4">Утверждения пока не заданы.</td></tr>{% endfor %}</tbody></table>
 </section>
-<section class="card scroll">
+{# История объединяет версии только в пределах одного источника. #}<section class="card scroll">
   <h2>История версий</h2>
   <table><thead><tr><th>Версия</th><th>Добавлена</th><th>Срок действия</th><th>Доверие</th><th>Индекс</th></tr></thead>
   <tbody>{% for d in history %}<tr>

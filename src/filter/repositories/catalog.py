@@ -4,13 +4,16 @@ from datetime import UTC, datetime
 from psycopg import Connection
 from psycopg.rows import dict_row
 
-from src.filter.adapters.e5 import MODEL, REVISION
+from src.filter.adapters.e5 import DIMENSIONS, MODEL, REVISION
 from src.filter.domain.external_transfer import DEMO_CORPUS
-from src.filter.domain.manifest import ChunkKey
-from src.filter.repositories.snapshot import SnapshotError, _claims, parse_manifest
+from src.filter.domain.manifest import ChunkKey, SnapshotError, parse_claims
+from src.filter.repositories.snapshot import parse_manifest
 
 
 def _describe(row, manifest, now):
+    """Сопоставляет версию с manifest и независимо вычисляет готовность индекса.
+    Для допуска в чате дополнительно нужны проверка фрагментов, графа и политики.
+    """
     key = ChunkKey(row["source_id"], row["document_id"], row["version_id"])
     entry = manifest.entry(key.document, key.version) if manifest else None
     digest = row.pop("actual_hash")
@@ -32,14 +35,14 @@ def _describe(row, manifest, now):
     elif not row["current"]:
         status = "Вне срока действия"
     elif (entry.content_sha256 != digest or digest != row["claimed_hash"]
-          or entry.claims != _claims(row["claims"])):
+          or entry.claims != parse_claims(row["claims"])):
         status = "Ошибка целостности"
     else:
         status = "Доверенная"
     row["trust"] = status
     row["trusted"] = status == "Доверенная"
     row["indexed"] = bool(row.pop("consistent") and row["model_id"] == MODEL
-                          and row["model_revision"] == REVISION and row["dimensions"] == 384)
+                          and row["model_revision"] == REVISION and row["dimensions"] == DIMENSIONS)
     if row["indexed"]:
         row["index_status"] = "Готов"
     elif row["chunk_count"]:
@@ -49,6 +52,7 @@ def _describe(row, manifest, now):
 
 
 def catalog(conn: Connection) -> dict:
+    """Собирает строки версий и сводку из одного снимка для страниц администратора."""
     now = datetime.now(UTC)
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute("SELECT source_id,name,active,updated_at,manifest_version,manifest_hash,"
@@ -82,14 +86,15 @@ def catalog(conn: Connection) -> dict:
         source["documents"] = len({r["document_id"] for r in related})
         source["trusted"] = sum(r["trusted"] for r in related)
 
-    def count(field=None):
-        return len({(r["source_id"], r["document_id"]) for r in rows if not field or r[field]})
+    # Одна пара источника и документа учитывается один раз на показатель.
+    # Разные версии могут одновременно давать готовый и незавершённый индекс.
+    def count(field=None, expected=True):
+        return len({(r["source_id"], r["document_id"]) for r in rows if not field or r[field] == expected})
 
     stats = {"Документы": count(), "Темы": len({r["topic_id"] for r in rows}), "Источники": len(sources),
              "Действующие версии": sum(r["current"] for r in rows),
              "Фрагменты": sum(r["chunk_count"] for r in rows),
              "С индексом": count("indexed"),
-             "В обработку": len({(r["source_id"], r["document_id"]) for r in rows
-                                  if not r["indexed"]}),
+             "В обработку": count("indexed", expected=False),
              "Доверенные": count("trusted")}
     return {"documents": rows, "sources": sources, "stats": stats}

@@ -1,3 +1,4 @@
+"""Проверка сценария ручной генерации с имитацией взаимодействия вместо платного запроса."""
 import json
 from unittest.mock import Mock
 
@@ -24,6 +25,7 @@ def test_requires_explicit_opt_in(monkeypatch, args, mode, tty):
 
 @pytest.mark.parametrize("reply", ["Три дня.", smoke.DEFAULT_VISIBLE, " ", None, 503])
 def test_smoke_filter_flow(monkeypatch, reply, capsys):
+    """Прослеживаем запросы сценария через подменённый клиент Filter."""
     paths = []
 
     def respond(request):

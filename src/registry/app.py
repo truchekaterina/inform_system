@@ -1,7 +1,6 @@
-"""Реестр карточек отказов: приём DTO v2 и выгрузка под служебным ключом.
-
-Внутренний API реестра — `/db/v1` (раздел 11 ТЗ). Ограничение размера тела и формат
-ошибок общие с Filter.
+"""HTTP-интерфейс Registry для приёма, чтения и выгрузки карточек.
+Проверяет служебный доступ и передаёт запись репозиторию отдельной базы.
+Пользовательские сессии Filter здесь не используются.
 """
 from __future__ import annotations
 
@@ -29,6 +28,7 @@ log = get_logger(__name__)
 
 
 def _authorize(request: Request, header: str | None, *, write: bool) -> None:
+    """Проверяет служебный ключ для требуемого вида доступа до обращения к данным."""
     settings: Settings = request.app.state.settings
     write_key = settings.write_key()
     read_key = settings.read_key()
@@ -37,6 +37,8 @@ def _authorize(request: Request, header: str | None, *, write: bool) -> None:
     if not header:
         raise Unauthorized("Требуется служебный ключ")
     provided = header.encode("utf-8")
+    # Для записи подходит только ключ отправителя. Чтение доступно также
+    # с отдельным ключом, который не даёт права регистрировать события.
     if write:
         if not equal(provided, write_key):
             raise Unauthorized("Неверный служебный ключ")
@@ -47,10 +49,12 @@ def _authorize(request: Request, header: str | None, *, write: bool) -> None:
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
+    """Создаёт приложение реестра с собственным пулом БД и обработчиками ошибок."""
     settings = settings or Settings.from_env()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        """Открывает подключение реестра на время работы приложения."""
         configure()
         db = Database(settings.require_registry_db(), name="registry")
         db.open()
@@ -72,33 +76,39 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
+        """Проверяет, что HTTP-процесс отвечает."""
         return {"status": "ok"}
 
     @app.get("/readyz")
     def readyz(request: Request):
+        """Проверяет доступность базы перед приёмом работы."""
         if request.app.state.db.ping():
             return {"status": "ready"}
         return JSONResponse({"status": "not_ready"}, status_code=503)
 
     @app.get("/db/v1/health")
     def health(request: Request):
+        """Сообщает состояние реестра без передачи содержимого карточек."""
         if request.app.state.db.ping():
             return {"status": "ok"}
         return JSONResponse({"status": "not_ready"}, status_code=503)
 
     @app.get("/db/v1/codes")
     def codes(request: Request, x_service_key: str | None = Header(default=None)):
+        """Возвращает справочник причин для авторизованного клиента реестра."""
         _authorize(request, x_service_key, write=False)
         return {"items": list(REASON_CODES)}
 
     @app.get("/db/v1/levels")
     def levels(request: Request, x_service_key: str | None = Header(default=None)):
+        """Предоставляет обозначения уровней событий при наличии права чтения."""
         _authorize(request, x_service_key, write=False)
         return {"items": list(LEVELS)}
 
     @app.post("/db/v1/cards")
     def accept(envelope: CardEnvelope, request: Request,
                x_service_key: str | None = Header(default=None)):
+        """Принимает проверенный по схеме конверт и подтверждает сохранение или согласованный повтор."""
         _authorize(request, x_service_key, write=True)
         ack, inserted = request.app.state.repo.accept(
             envelope.card.model_dump(mode="json"), envelope.attempt_no, envelope.payload_hash)
@@ -107,6 +117,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/db/v1/cards/{event_id}")
     def card(event_id: str, request: Request, x_service_key: str | None = Header(default=None)):
+        """Возвращает одну карточку с данными регистрации при наличии права чтения."""
         _authorize(request, x_service_key, write=False)
         row = request.app.state.repo.get(event_id)
         if row is None:
@@ -119,6 +130,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                    reason_code: str | None = Query(None, max_length=64),
                    level: str | None = Query(None, max_length=2),
                    x_service_key: str | None = Header(default=None)):
+        """Предоставляет постраничную выборку для клиентов с правом чтения."""
         _authorize(request, x_service_key, write=False)
         items = request.app.state.repo.list_cards(limit=limit, reason_code=reason_code,
                                                   level=level)
@@ -129,6 +141,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                    end: datetime | None = None,
                    reason_code: str | None = Query(None, max_length=64),
                    x_service_key: str | None = Header(default=None)):
+        """Формирует выгрузку из разрешённых полей зарегистрированных событий."""
         _authorize(request, x_service_key, write=False)
         rows = request.app.state.repo.export(start=start, end=end, reason_code=reason_code)
         buffer = io.StringIO()
@@ -145,6 +158,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.exception_handler(RequestValidationError)
     async def handle_validation(request: Request, exc: RequestValidationError):
+        """Возвращает ошибку контракта без повторения содержимого карточки."""
         log.info("validation_failed path=%s", request.url.path)
         return JSONResponse(error_body("validation_error", "Некорректные данные",
                                        trace_id(request)), status_code=422)
@@ -158,6 +172,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
 
 def main() -> None:
+    """Запускает HTTP-сервис реестра с настройками окружения."""
     import uvicorn
 
     settings = Settings.from_env()

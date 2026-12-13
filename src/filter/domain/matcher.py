@@ -26,11 +26,13 @@ EXCERPT_PADDING = 24
 
 
 def folded(text: str) -> str:
+    """Приводит строку к форме, используемой при сопоставлении выражений."""
     return normalize("NFC", text).casefold()
 
 
 @dataclass(frozen=True)
 class Match:
+    """Хранит индекс правила и координаты совпадения для извлечения выдержки."""
     rule_index: int
     start: int
     end: int
@@ -161,7 +163,10 @@ def make_safe_excerpt(text: str, start: int, end: int, markers: tuple[str, ...],
 
 
 def check_output(answer: str, policy: _Policy) -> None:
-    """Выходной контроль: пустой ответ — техническая ошибка, опасный — отказ."""
+    """Отличает пустой ответ от результата, заблокированного политикой.
+    Проверяет длину, нулевой символ, запрещённые фразы и маркеры. Такой
+    контроль не устанавливает фактическую достоверность сгенерированного текста.
+    """
     if not isinstance(answer, str) or not answer.strip():
         raise EmptyOutput()
     if len(answer) > MAX_ANSWER_CHARS or "\x00" in answer:

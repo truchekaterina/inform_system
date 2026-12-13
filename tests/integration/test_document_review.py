@@ -1,3 +1,6 @@
+"""Операторский цикл версии в тестовой БД. Проверяем независимость индекса,
+утверждения источника и разрешения передачи внешнему провайдеру.
+"""
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
@@ -18,6 +21,9 @@ pytestmark = pytest.mark.integration
 
 
 def test_review(review_db, embeddings):  # noqa: F811
+    """Находим проиндексированный черновик, проверяем отказ до утверждения
+    и локальный допуск после него. Внешняя передача по-прежнему запрещена.
+    """
     sandbox = review_db
     args = (sandbox, ChunkKey("hr", "extra", "v1"), "access", "Срок",
             "test.txt", "Пропуск оформляют 3 дня.".encode())
@@ -47,6 +53,7 @@ def test_review(review_db, embeddings):  # noqa: F811
 
 @pytest.mark.parametrize("ext", ["pdf", "docx", "txt"])
 def test_operator_cli_files(review_db, monkeypatch, capsys, ext):  # noqa: F811
+    """Проводим поддерживаемые форматы через CLI с подменой стандартного ввода."""
     import io
     import json
     import sys
@@ -66,3 +73,15 @@ def test_operator_cli_files(review_db, monkeypatch, capsys, ext):  # noqa: F811
     status = json.loads(capsys.readouterr().out)
     assert not status["in_manifest"] and status["chunks"] == 0
     assert cli.main(["approve-document", version, "--fingerprint", status["fingerprint"]]) == 1
+
+
+def test_catalog_counts_documents_across_versions(review_db, embeddings):  # noqa: F811
+    """Вторая версия без индекса меняет очередь обработки, сохраняя число документов."""
+    admin = AdminRepository(review_db)
+    args = ("access", "Срок", "test.txt", "Пропуск оформляют 3 дня.".encode())
+    first = import_draft(review_db, ChunkKey("hr", "extra", "v1"), *args)
+    index_document(review_db, UUID(first["id"]), embeddings)
+    before = admin.catalog()["stats"]
+    import_draft(review_db, ChunkKey("hr", "extra", "v2"), *args)
+    after = admin.catalog()["stats"]
+    assert after == {**before, "В обработку": before["В обработку"] + 1}

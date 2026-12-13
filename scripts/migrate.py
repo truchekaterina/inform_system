@@ -20,10 +20,15 @@ LEDGER = (
 
 
 class MigrationError(RuntimeError):
+    """Останавливает применение схемы при нарушении условий миграции."""
     pass
 
 
 def apply(conninfo: str, folder: Path, label: str) -> list[str]:
+    """Применяет файлы по порядку, пропуская имена из schema_migrations.
+    Журнал хранит имена и время, поэтому изменение уже применённого SQL
+    не обновит существующую базу. Для изменений нужен новый файл.
+    """
     applied: list[str] = []
     with psycopg.connect(conninfo, autocommit=True) as conn:
         conn.execute(LEDGER)
@@ -42,6 +47,7 @@ def apply(conninfo: str, folder: Path, label: str) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Запускает миграции двух баз с их отдельными подключениями."""
     parser = argparse.ArgumentParser(description="Миграции filter_db и registry_db")
     parser.add_argument("--filter", default=os.environ.get("DATABASE_URL_MIGRATION_FILTER"),
                         help="conninfo filter_db")

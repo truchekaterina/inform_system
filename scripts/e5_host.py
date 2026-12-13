@@ -13,20 +13,25 @@ class HostModel:
     """Контейнер CLI обменивается данными только с родительским процессом."""
 
     def _request(self, method: str, data: str | list[str]) -> list:
+        """Передаёт метод и данные хосту по стандартным потокам процесса."""
         print(json.dumps([MODEL, REVISION, method, data]), file=sys.__stdout__, flush=True)
         return json.loads(input())
 
     def offsets(self, text: str) -> list[tuple[int, int]]:
+        """Получает координаты токенов для разбивки без загрузки модели в контейнер."""
         return self._request("offsets", text)
 
     def passages(self, texts: list[str]) -> list[list[float]]:
+        """Запрашивает пакет векторов фрагментов у локального процесса."""
         return self._request("passages", texts)
 
     def query(self, text: str) -> list[float]:
+        """Получает вектор поискового запроса через тот же канал."""
         return self._request("query", text)
 
 
 def in_container() -> None:
+    """Выполняет операторскую часть команды с передачей вычислений E5 на хост."""
     args = build_parser().parse_args(sys.argv[2:])
     if args.func is not cmd_vectors:
         sys.exit("Команда не поддерживается")
@@ -35,6 +40,7 @@ def in_container() -> None:
 
 
 def main() -> int:
+    """Связывает контейнер с локальной моделью и проверяет совпадение её ревизии."""
     from src.filter.adapters.e5 import local_model
 
     if sys.argv[1:2] not in (["reindex-documents"], ["vector-search"]):

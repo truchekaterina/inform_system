@@ -140,7 +140,7 @@
 - Миграции: `sql/filter/0008_bootstrap_policy_grant.sql`.
 - Тесты: `tests/integration/test_grants.py`, `tests/unit/test_policy.py`,
   `tests/unit/test_cli.py` (новые), остальные наборы дополнены регрессиями.
-- Документы: `docs/REFACTORING_REPORT.md`, `docs/CODE_GUIDE.md`, `README.md`.
+- Документы: `docs/history/REFACTORING_REPORT.md`, `docs/CODE_GUIDE.md`, `README.md`.
 
 ## 4. Тестирование
 

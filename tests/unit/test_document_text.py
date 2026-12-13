@@ -1,3 +1,4 @@
+"""Разбор TXT, PDF и DOCX. Проверяем извлечение текста и отказ при недопустимом вводе."""
 from io import BytesIO
 from zipfile import ZIP_DEFLATED, ZipFile
 

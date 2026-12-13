@@ -10,7 +10,7 @@
 <body>
 <header class="top">
   <span class="brand">ИС «Вывод → Реестр»</span>
-  {% if account %}
+  {# Ссылки зависят от роли. Сервер повторно проверяет права при каждом переходе. #}{% if account %}
   <nav>
     <span class="role">{{ {'employee':'Сотрудник','specialist':'Специалист ИБ','auditor':'Аудитор','admin':'Администратор'}[account.role] }}</span>
     {% if account.role == "employee" %}<a href="/chat">Обращения</a>{% endif %}
@@ -22,7 +22,7 @@
   </form>
   {% endif %}
 </header>
-<main>
+{# Дочерние страницы заполняют общую область содержимого. #}<main>
   {% block content %}{% endblock %}
 </main>
 <footer>Демонстрационный контур. Все обращения проходят предгенерационную проверку.</footer>

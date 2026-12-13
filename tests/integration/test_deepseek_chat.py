@@ -1,3 +1,6 @@
+"""Проверяет последовательность допуска, записи в PostgreSQL и внешней генерации.
+HTTP провайдера заменён имитацией, чтобы видеть состав запроса без внешней передачи.
+"""
 import json
 from unittest.mock import Mock
 from uuid import uuid4
@@ -26,6 +29,9 @@ def external(filter_db, monkeypatch):
 
 
 def test_generation_after_commit(filter_db, external, owner):
+    """Из обработчика HTTP проверяем уже видимое состояние generating и отсутствие
+    открытой транзакции. Повтор обращения должен вернуть сохранённый результат.
+    """
     chat, model, handler = external
     request_id = uuid4()
 
@@ -53,6 +59,7 @@ def test_generation_after_commit(filter_db, external, owner):
 @pytest.mark.parametrize("reason", ["no_context", "source_disabled", "source_integrity_error",
                                     "knowledge_conflict", "danger_phrase", "technical_error"])
 def test_no_generation_on_denial(filter_db, owner, external, reason, monkeypatch):
+    """Создаём препятствие для допуска и проверяем причину события без вызова провайдера."""
     chat, model, handler = external
     question = QUESTION
     if reason == "source_disabled":

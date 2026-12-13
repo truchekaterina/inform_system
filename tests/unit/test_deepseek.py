@@ -1,3 +1,4 @@
+"""Контракт адаптера DeepSeek и ограничения исходящих данных на имитации HTTP."""
 import json
 from dataclasses import FrozenInstanceError, replace
 from unittest.mock import Mock
@@ -80,6 +81,7 @@ def test_bad_configuration(settings, monkeypatch, name, value):
 
 
 def test_contract(settings, decision, caplog):
+    """Проверяем состав отправленного запроса и обработку ответа провайдера без сети."""
     with pytest.raises(FrozenInstanceError):
         decision.question = "другой вопрос"
     with pytest.raises(TypeError):
@@ -178,6 +180,7 @@ def test_key_echo_blocked(settings, decision):
 
 
 def test_smoke_is_explicit_and_uses_filter(settings, monkeypatch, capsys):
+    """Проверяем, что платный сценарий требует явного запуска и проходит через Filter."""
     argv = ["smoke_deepseek"]
     monkeypatch.setattr(smoke_deepseek.sys, "argv", argv)
     monkeypatch.setattr(smoke_deepseek.sys, "stdin", Mock(isatty=lambda: True))

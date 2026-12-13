@@ -25,6 +25,7 @@ PASSWORD_ENV_PREFIX = "BOOTSTRAP_"  # nosec B105 - префикс имён пе�
 
 @dataclass
 class Summary:
+    """Счётчики операций подготовки стенда для отчёта оператору."""
     topics: int = 0
     users: list[str] = field(default_factory=list)
     policy_version: UUID | None = None
@@ -34,6 +35,7 @@ class Summary:
     graph_version: UUID | None = None
 
     def as_dict(self) -> dict[str, Any]:
+        """Подготавливает итоговые счётчики для вывода командой."""
         return {"topics": self.topics, "users": self.users,
                 "policy_version": str(self.policy_version) if self.policy_version else None,
                 "sources": self.sources, "documents": self.documents, "facts": self.facts,
@@ -58,6 +60,7 @@ def _fact_uuid(source_id: str, document_id: str, version_id: str, subject: str,
 
 
 def passwords_from_env(users: list[dict[str, str]]) -> dict[str, str]:
+    """Получает начальные пароли отдельно от описаний учебных пользователей."""
     result = {}
     for user in users:
         name = f"{PASSWORD_ENV_PREFIX}{user['login'].upper()}_PASSWORD"
@@ -68,6 +71,7 @@ def passwords_from_env(users: list[dict[str, str]]) -> dict[str, str]:
 
 
 def _upsert_topics(conn, topics: list[dict[str, Any]]) -> int:
+    """Согласует серверный справочник тем с начальными данными."""
     for topic in topics:
         conn.execute(
             "INSERT INTO topics (topic_id, name, keywords, priority, active) "
@@ -80,6 +84,7 @@ def _upsert_topics(conn, topics: list[dict[str, Any]]) -> int:
 
 def _upsert_users(conn, users: list[dict[str, str]], passwords: Mapping[str, str],
                   now: datetime, summary: Summary) -> UUID | None:
+    """Подготавливает учётные записи из описаний пользователей и заданных паролей."""
     admin_id = None
     for user in users:
         login = user["login"]
@@ -142,6 +147,7 @@ def _ensure_policy(conn, policy: dict[str, Any], admin_id: UUID | None, now: dat
 
 def _import_documents(conn, corpus: dict[str, Any], now: datetime,
                       summary: Summary) -> dict[str, list[dict[str, Any]]]:
+    """Вставляет версии с рассчитанными хешами, сохраняя ранее созданные записи."""
     by_source: dict[str, list[dict[str, Any]]] = {}
     for document in corpus["documents"]:
         document_uuid = _document_uuid(document["source_id"], document["document_id"],
@@ -160,6 +166,7 @@ def _import_documents(conn, corpus: dict[str, Any], now: datetime,
 
 
 def _import_facts(conn, corpus: dict[str, Any], now: datetime, summary: Summary) -> None:
+    """Готовит начальную версию графа и указатель на неё."""
     row = conn.execute("SELECT graph_version FROM graph_meta").fetchone()
     if row:
         summary.graph_version = row[0]
@@ -172,6 +179,7 @@ def _import_facts(conn, corpus: dict[str, Any], now: datetime, summary: Summary)
 
 
 def _insert_facts(conn, corpus: dict[str, Any], graph_version: UUID, summary: Summary) -> None:
+    """Связывает загружаемые факты с конкретной версией графа."""
     for fact in corpus["facts"]:
         document = next((item for item in corpus["documents"]
                          if item["source_id"] == fact["source_id"]
@@ -197,6 +205,7 @@ def _insert_facts(conn, corpus: dict[str, Any], graph_version: UUID, summary: Su
 def _upsert_sources(conn, corpus: dict[str, Any],
                     by_source: dict[str, list[dict[str, Any]]], now: datetime,
                     summary: Summary) -> None:
+    """Собирает manifest из подготовленных документов с привязкой к источнику."""
     for source in corpus["sources"]:
         manifest_version = uuid5(NAMESPACE_URL, f"manifest:fixtures:{source['source_id']}:v1")
         documents = [{
@@ -236,6 +245,7 @@ def _upsert_sources(conn, corpus: dict[str, Any],
 
 def bootstrap(db: Database, *, directory: Path = FIXTURES,
               passwords: Mapping[str, str] | None = None) -> Summary:
+    """Выполняет начальную настройку filter_db из набора файлов и возвращает сводку."""
     passwords = dict(passwords or {})
     topics = _read("topics.json", directory)
     policy = _read("policy.json", directory)
@@ -254,6 +264,7 @@ def bootstrap(db: Database, *, directory: Path = FIXTURES,
 
 
 def main() -> None:
+    """Запускает подготовку данных с операторским подключением."""
     from src.common.config import Settings
 
     settings = Settings.from_env()

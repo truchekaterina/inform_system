@@ -46,6 +46,9 @@ def lab(owner, prepared, clean):
 
 @pytest.mark.parametrize("case", CASES)
 def test_negative(lab, embeddings, case):
+    """Вносим одно нарушение в откатываемом сценарии и проверяем, где оно остановит обработку.
+    Для запрещённой передачи допустимый локально текст должен остаться внутри Filter.
+    """
     conflict = case in ("graph", "contradiction")
     days = 9 if conflict else 3
     body = "Пропуск готовят 9 дней." if conflict else "Срок оформления пропуска — 3 дня."

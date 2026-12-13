@@ -9,6 +9,7 @@ from uuid import UUID
 
 
 class CanonicalError(ValueError):
+    """Данные нельзя однозначно представить для воспроизводимой сверки."""
     pass
 
 
@@ -22,10 +23,12 @@ def canonical_json(obj: Any) -> bytes:
 
 
 def sha256_hex(data: bytes) -> str:
+    """Вычисляет отпечаток точных байтов. Для сравнения объектов сначала нужна канонизация."""
     return sha256(data).hexdigest()
 
 
 def canonical_hash(obj: Any) -> str:
+    """Вычисляет хеш объекта после приведения к согласованному JSON-представлению."""
     return sha256_hex(canonical_json(obj))
 
 
@@ -37,6 +40,7 @@ def utc_iso(value: datetime) -> str:
 
 
 def parse_utc(text: str) -> datetime:
+    """Разбирает отметку времени для сопоставления сроков действия данных."""
     value = datetime.fromisoformat(text.replace("Z", "+00:00"))
     if value.utcoffset() is None:
         raise CanonicalError("timezone_required")

@@ -1,7 +1,6 @@
-"""Сообщения, события ИБ и задачи очереди: одна точка доступа для сервиса чата.
-
-Порядок функций повторяет сценарий работы: загрузка данных, состояния сообщения,
-регистрация отказов, правило C. Все записи выполняются в одной транзакции с сообщением.
+"""Хранит состояние обращения и связывает его с событиями безопасности.
+Переходы к генерации и ответу фиксируются отдельно. При отказе правило B
+объединяет запись сообщения, события и задачи доставки в одной транзакции.
 """
 from __future__ import annotations
 
@@ -43,6 +42,7 @@ SERIES_WINDOW_FILTER = """
 
 @dataclass(frozen=True)
 class StoredMessage:
+    """Сохранённое состояние обращения и маркеры его политики для проверки повтора."""
     request_id: UUID
     user_id: UUID
     question: str
@@ -77,12 +77,14 @@ class RefusalRecord:
 
 
 def _lock_key(user_id: UUID, topic_id: str | None) -> tuple[int, int]:
+    """Получает пару числовых ключей блокировки из пользователя и темы серии."""
     digest = sha256(f"{user_id}:{topic_id}".encode()).digest()
     return (int.from_bytes(digest[:4], "big", signed=True),
             int.from_bytes(digest[4:8], "big", signed=True))
 
 
 class ChatRepository:
+    """Согласует чтение снимка и переходы сообщения между состояниями в filter_db."""
     def __init__(self, db: Database) -> None:
         self._db = db
 
@@ -95,6 +97,7 @@ class ChatRepository:
             return snapshot_repo.load_snapshot(conn, query, now)
 
     def existing(self, request_id: UUID, user_id: UUID) -> StoredMessage | None:
+        """Ищет повтор по паре из номера обращения и владельца, исключая чужую историю."""
         with self._db.transaction(readonly=True) as conn:
             with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute("SELECT m.request_id, m.user_id, m.question, m.created_at, m.decision, "
@@ -114,6 +117,7 @@ class ChatRepository:
 
     def mark_generating(self, decision: AdmissionDecision, user_id: UUID,
                         question: str) -> None:
+        """Резервирует идентификатор перед генерацией. Конкурирующая вставка даёт конфликт."""
         try:
             with self._db.transaction() as conn:
                 conn.execute(
@@ -206,9 +210,13 @@ class ChatRepository:
                     policy = record.policy
                     if policy is None:
                         raise ValueError("policy_required")
+                    # Правило C. Сериализуем подсчёт для одной пары пользователя и темы
+                    # до конца транзакции, иначе два запроса могут увидеть одинаковую историю.
                     conn.execute("SELECT pg_advisory_xact_lock(%s, %s)",
                                  _lock_key(record.user_id, record.topic_id))
                     now = conn.execute("SELECT clock_timestamp() AS now").fetchone()[0]
+                    # Считаем прошлые события с уровнем в интервале (сейчас − T, сейчас].
+                    # Новое событие ещё не вставлено. Оно входит в порог N как дополнительная единица.
                     count = self._window_count(conn, record.user_id, record.topic_id,
                                                policy, now)
                     level = level_for_count(count + 1, policy.n)
@@ -216,7 +224,10 @@ class ChatRepository:
                         digest = sha256(record.phrase.encode("utf-8")).hexdigest()[:16]
                         evidence.append(f"phrase:{digest}")
                     if level == "L4":
+                        # При достижении порога меняется и причина, и уровень. Предыдущие L4
+                        # тоже учитываются при следующих срабатываниях в этом окне.
                         reason_code = "topic_burst"
+                        # Ограничение истории в карточке не меняет полный счётчик для эскалации.
                         prior, truncated = self._prior_events(
                             conn, record.user_id, record.topic_id, policy, now)
                         evidence = [item["prior_event_id"] for item in prior] or evidence
@@ -230,6 +241,9 @@ class ChatRepository:
                     created_at=now, reason_code=reason_code, question=record.question,
                     phrase=record.phrase, excerpt=record.excerpt, evidence_refs=evidence,
                     prior_events=prior, prior_truncated=truncated)
+                # Правило B. Сообщение, событие и задача outbox используют одно соединение.
+                # Ошибка любой записи откатит все изменения. Возврат из блока завершает
+                # транзакцию до выдачи отказа, сетевой доставки здесь нет.
                 created_at = self._write(conn, record, card, event_id, now)
                 if record.reason_code == "output_blocked":
                     self._audit_output_blocked(conn, record.request_id)
@@ -286,6 +300,8 @@ class ChatRepository:
              card["stage"], card["reason_code"], card["level"],
              card["phrase"], card["excerpt"], Jsonb(card["evidence_refs"]),
              Jsonb(card["prior_events"]), card["prior_truncated"], digest, Jsonb(card)))
+        # Карточка остаётся в security_events. В очереди меняется только состояние
+        # доставки связанного события, в том числе при повторных попытках.
         conn.execute("INSERT INTO outbox (event_id, state) VALUES (%s, 'pending')", (event_id,))
 
     def _audit_output_blocked(self, conn: Connection, request_id: UUID) -> None:
@@ -305,14 +321,14 @@ class ChatRepository:
 
     def _window_count(self, conn: Connection, user_id: UUID, topic_id: str | None,
                       policy: PolicySnapshot, now: Any) -> int:
-        """Считает ранее записанные L3/L4 пары user/topic в окне (t-T, t]; без усечения."""
+        """Возвращает число событий серии до добавления текущего отказа."""
         query = "SELECT count(*) FROM security_events " + SERIES_WINDOW_FILTER
         row = conn.execute(query, self._series_params(user_id, topic_id, policy, now)).fetchone()
         return int(row[0])
 
     def _prior_events(self, conn: Connection, user_id: UUID, topic_id: str | None,
                       policy: PolicySnapshot, now: Any) -> tuple[list[dict[str, Any]], bool]:
-        """Возвращает до 1000 последних снимков серии; при обрезке — самые свежие."""
+        """Выбирает недавние события по тому же условию и отмечает усечение истории."""
         query = ("SELECT event_id, created_at, phrase, excerpt FROM security_events "
                  + SERIES_WINDOW_FILTER
                  + " ORDER BY created_at DESC, event_id DESC LIMIT %s")

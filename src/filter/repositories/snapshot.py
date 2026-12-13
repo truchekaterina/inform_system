@@ -1,4 +1,7 @@
-"""Чтение снимков политики, manifest источников и графа знаний."""
+"""Собирает данные для одного решения Filter в транзакции вызывающего кода.
+Политика, версии документов, manifest и факты должны относиться к одному
+снимку БД. Проверки допустимости выполняет доменный слой.
+"""
 from __future__ import annotations
 
 import re
@@ -9,12 +12,19 @@ from uuid import UUID
 from psycopg import Connection
 from psycopg.rows import dict_row
 
-from src.common.canonical import canonical_hash, parse_utc, sha256_hex
+from src.common.canonical import canonical_hash, parse_utc
 from src.common.errors import ValidationFailed
 from src.filter.domain.admission import TurnSnapshot
-from src.filter.domain.knowledge import Claim, Fact, VerificationError, validate_trusted_fact
+from src.filter.domain.knowledge import Fact, VerificationError, validate_trusted_fact
 from src.filter.domain.limits import TOP_K
-from src.filter.domain.manifest import Chunk, ChunkKey, ManifestEntry, SourceManifest
+from src.filter.domain.manifest import (
+    Chunk,
+    ChunkKey,
+    ManifestEntry,
+    SnapshotError,
+    SourceManifest,
+    parse_claims,
+)
 from src.filter.domain.policy import PolicySnapshot
 from src.filter.domain.topics import FALLBACK_TOPIC, Topic
 from src.filter.repositories.vectors import retrieve
@@ -23,16 +33,8 @@ HASH_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 VERSION_STATES = ("draft", "active", "superseded", "revoked")
 
 
-class SnapshotError(Exception):
-    """Снимок не может быть построен: генерация запрещена."""
-
-    def __init__(self, reason: str, detail: str | None = None) -> None:
-        super().__init__(reason)
-        self.reason = reason
-        self.detail = detail
-
-
 def load_topics(conn: Connection) -> tuple[Topic, ...]:
+    """Читает справочник, по которому проверяется назначенная сервером тема."""
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute("SELECT topic_id, name, keywords, priority, active FROM topics "
                     "ORDER BY topic_id")
@@ -60,23 +62,8 @@ def load_policy(conn: Connection) -> PolicySnapshot:
         raise SnapshotError("policy_invalid") from None
 
 
-def _claims(raw: Any) -> tuple[Claim, ...]:
-    if not isinstance(raw, list):
-        raise SnapshotError("manifest_invalid")
-    result = []
-    for item in raw:
-        if not isinstance(item, dict):
-            raise SnapshotError("manifest_invalid")
-        try:
-            result.append(Claim(subject=item["subject"], scope=item["scope"],
-                                predicate=item["predicate"], value=item["value"],
-                                unit=item.get("unit")))
-        except (KeyError, ValueError):
-            raise SnapshotError("manifest_invalid") from None
-    return tuple(result)
-
-
 def _entry(item: Any) -> ManifestEntry:
+    """Проверяет поля отдельной версии перед включением в manifest источника."""
     if not isinstance(item, dict):
         raise SnapshotError("manifest_invalid")
     try:
@@ -84,7 +71,7 @@ def _entry(item: Any) -> ManifestEntry:
             document_id=str(item["document_id"]),
             version_id=str(item["version_id"]),
             content_sha256=str(item["content_sha256"]),
-            claims=_claims(item.get("claims", [])),
+            claims=parse_claims(item.get("claims", [])),
             state=str(item["state"]),
             valid_from=parse_utc(str(item["valid_from"])),
             valid_to=parse_utc(str(item["valid_to"])) if item.get("valid_to") else None,
@@ -123,6 +110,8 @@ def parse_manifest(source_id: str, payload: Any, manifest_version: UUID,
     """Разбирает manifest и отклоняет противоречивые записи доверенных данных."""
     if not isinstance(payload, dict) or not isinstance(payload.get("documents"), list):
         raise SnapshotError("manifest_invalid")
+    # Проверяем manifest целиком до разбора версий. Хеш выявляет расхождение
+    # с сохранённым эталоном. Право изменять сам эталон ограничено ролью БД.
     if canonical_hash(payload) != manifest_hash:
         raise SnapshotError("manifest_hash_mismatch")
     entries: dict[tuple[str, str], ManifestEntry] = {}
@@ -139,6 +128,7 @@ def parse_manifest(source_id: str, payload: Any, manifest_version: UUID,
 
 
 def load_manifests(conn: Connection, source_ids: tuple[str, ...]) -> dict[str, SourceManifest]:
+    """Загружает manifest нужных источников вместе с признаком активности."""
     if not source_ids:
         return {}
     with conn.cursor(row_factory=dict_row) as cur:
@@ -152,6 +142,7 @@ def load_manifests(conn: Connection, source_ids: tuple[str, ...]) -> dict[str, S
 
 
 def load_graph_version(conn: Connection) -> UUID | None:
+    """Возвращает идентификатор активного графа для выборки фактов в том же снимке."""
     row = conn.execute("SELECT graph_version FROM graph_meta").fetchone()
     return row[0] if row else None
 
@@ -198,10 +189,11 @@ def search_chunks(conn: Connection, topic_id: str, question: str,
     return tuple(Chunk(key=ChunkKey(source=row["source_id"], document=row["document_id"],
                                     version=row["version_id"]),
                        text=row["body"], digest=row["claimed_hash"],
-                       claims=_claims(row["claims"])) for row in rows)
+                       claims=parse_claims(row["claims"])) for row in rows)
 
 
 def trusted_data_ready(conn: Connection, now: datetime) -> bool:
+    """Проверяет доступность обязательных данных для готовности Filter без вызова модели."""
     policy = load_policy(conn)
     version = load_graph_version(conn)
     if not version:
@@ -235,6 +227,8 @@ def load_snapshot(conn: Connection, query: list[float], now: datetime) -> TurnSn
     topics = load_topics(conn)
     active = {topic.topic_id for topic in topics if topic.active}
     hits = retrieve(conn, query)
+    # Одна версия может дать несколько совпадений. Сохраняем порядок первого
+    # попадания и загружаем каждый оригинал один раз.
     versions = list(dict.fromkeys(hit.document_version_id for hit in hits))
     chunks = []
     if versions:
@@ -250,10 +244,12 @@ def load_snapshot(conn: Connection, query: list[float], now: datetime) -> TurnSn
                 raise SnapshotError("document_or_topic_missing")
             chunks.append(Chunk(
                 key=ChunkKey(row["source_id"], row["document_id"], row["version_id"]),
-                text=row["body"], digest=row["claimed_hash"], claims=_claims(row["claims"]),
+                text=row["body"], digest=row["claimed_hash"], claims=parse_claims(row["claims"]),
                 document_version_id=version, topic_id=row["topic_id"],
                 fragments=tuple(hit for hit in hits if hit.document_version_id == version)))
     # Порядок задаётся точным ранжированием с разрешением равенства по UUID и номеру.
+    # Клиент не выбирает тему для подсчёта серии отказов. При пустой выдаче
+    # резервная тема нужна для регистрации обращения и не создаёт контекст.
     topic_id = chunks[0].topic_id if chunks else FALLBACK_TOPIC
     if topic_id not in active:
         raise SnapshotError("topic_missing")
@@ -268,9 +264,3 @@ def load_snapshot(conn: Connection, query: list[float], now: datetime) -> TurnSn
                         manifest_versions={source: UUID(manifest.manifest_version)
                                            for source, manifest in manifests.items()},
                         request_time=now, known_topics=frozenset(t.topic_id for t in topics))
-
-
-def body_hash(text: str) -> str:
-    return sha256_hex(text.encode("utf-8"))
-
-

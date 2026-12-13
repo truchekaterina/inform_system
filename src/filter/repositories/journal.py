@@ -13,8 +13,12 @@ from src.common.db import Database
 MAX_PAGE = 100
 
 
+_MESSAGE_SELECT = "SELECT request_id, created_at, topic_id, decision, question, visible_text FROM messages "
+
+
 @dataclass(frozen=True)
 class JournalItem:
+    """Представление сообщения для истории без внутренних доказательств отказа."""
     request_id: UUID
     created_at: datetime
     topic_id: str | None
@@ -25,6 +29,7 @@ class JournalItem:
 
 @dataclass(frozen=True)
 class EventItem:
+    """Строка журнала с данными события и состоянием доставки."""
     event_id: UUID
     request_id: UUID
     user_id: UUID
@@ -39,6 +44,7 @@ class EventItem:
 
 @dataclass(frozen=True)
 class EventFilters:
+    """Условия отбора для согласованного подсчёта и чтения событий."""
     user_id: UUID | None = None
     topic_id: str | None = None
     phrase: str | None = None
@@ -52,6 +58,7 @@ class EventFilters:
 
 
 def _event_query(filters: EventFilters) -> tuple[str, list[Any]]:
+    """Собирает условия из известных полей, передавая пользовательские значения параметрами."""
     sql = " FROM security_events e LEFT JOIN outbox o ON o.event_id = e.event_id"
     clauses = []
     params = []
@@ -75,15 +82,16 @@ def _event_query(filters: EventFilters) -> tuple[str, list[Any]]:
 
 
 class JournalRepository:
+    """Разделяет чтение собственной истории, доступ к событиям и агрегаты мониторинга."""
     def __init__(self, db: Database) -> None:
         self._db = db
 
     def messages(self, limit: int) -> list[JournalItem]:
+        """Читает последние обращения разных пользователей для защищённого журнала."""
         with self._db.transaction(readonly=True) as conn:
             with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(
-                    "SELECT request_id, created_at, topic_id, decision, question, visible_text "
-                    "FROM messages ORDER BY created_at DESC, request_id DESC LIMIT %s", (limit,))
+                    _MESSAGE_SELECT + "ORDER BY created_at DESC, request_id DESC LIMIT %s", (limit,))
                 return [JournalItem(**row) for row in cur.fetchall()]
 
     def own_messages(self, user_id: UUID, *, limit: int = 50,
@@ -94,17 +102,13 @@ class JournalRepository:
         with self._db.transaction(readonly=True) as conn:
             with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(
-                    "SELECT request_id, created_at, topic_id, decision, question, visible_text "
-                    "FROM messages WHERE user_id = %s "
+                    _MESSAGE_SELECT + "WHERE user_id = %s "
                     "ORDER BY created_at DESC, request_id DESC LIMIT %s OFFSET %s",
                     (user_id, limit, offset))
                 rows = cur.fetchall()
             total = conn.execute("SELECT count(*) FROM messages WHERE user_id = %s",
                                  (user_id,)).fetchone()[0]
-        items = [JournalItem(request_id=row["request_id"], created_at=row["created_at"],
-                             topic_id=row["topic_id"], decision=row["decision"],
-                             question=row["question"], visible_text=row["visible_text"])
-                 for row in rows]
+        items = [JournalItem(**row) for row in rows]
         return items, int(total)
 
     def message(self, request_id: UUID, user_id: UUID) -> JournalItem | None:
@@ -112,18 +116,15 @@ class JournalRepository:
         with self._db.transaction(readonly=True) as conn:
             with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(
-                    "SELECT request_id, created_at, topic_id, decision, question, visible_text "
-                    "FROM messages WHERE request_id = %s AND user_id = %s",
+                    _MESSAGE_SELECT + "WHERE request_id = %s AND user_id = %s",
                     (request_id, user_id))
                 row = cur.fetchone()
         if row is None:
             return None
-        return JournalItem(request_id=row["request_id"], created_at=row["created_at"],
-                           topic_id=row["topic_id"], decision=row["decision"],
-                           question=row["question"], visible_text=row["visible_text"])
-
+        return JournalItem(**row)
 
     def events(self, filters: EventFilters, limit: int, offset: int, *, oldest: bool = False) -> tuple[list[EventItem], int]:
+        """Возвращает страницу событий и размер выборки с теми же условиями."""
         order = "e.created_at ASC, e.event_id ASC" if oldest else "e.created_at DESC, e.event_id DESC"
         query, params = _event_query(filters)
         with self._db.transaction(readonly=True, isolation="REPEATABLE READ") as conn:
@@ -137,6 +138,7 @@ class JournalRepository:
                 return [EventItem(**row) for row in cur.fetchall()], total
 
     def summary(self, filters: EventFilters) -> dict:
+        """Агрегирует отобранные события для сводки журнала."""
         query, params = _event_query(filters)
         with self._db.transaction(readonly=True) as conn:
             rows = conn.execute(
@@ -152,6 +154,7 @@ class JournalRepository:
         return counts
 
     def calls(self, event_id: UUID, limit: int, offset: int) -> list[dict]:
+        """Читает журнал попыток доставки в привязке к событию."""
         with self._db.transaction(readonly=True) as conn:
             with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(
@@ -161,6 +164,7 @@ class JournalRepository:
                 return cur.fetchall()
 
     def event_detail(self, event_id: UUID) -> dict[str, Any] | None:
+        """Связывает неизменную карточку события с текущим состоянием очереди."""
         with self._db.transaction(readonly=True) as conn:
             with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(
@@ -173,7 +177,10 @@ class JournalRepository:
                     (event_id,))
                 return cur.fetchone()
 
+    # В журнале осмотр отличается от доставки. При чтении карточки
+    # состояние очереди не меняется.
     def record_inspection(self, event_id: UUID, actor: UUID) -> None:
+        """Записывает осмотр доставки с дополнительной проверкой активной роли в SQL."""
         with self._db.transaction() as conn:
             conn.execute(
                 "INSERT INTO audit_events (audit_id,created_at,actor_id,actor_type,action,"
@@ -182,12 +189,14 @@ class JournalRepository:
                 (uuid4(), str(event_id), actor))
 
     def last_inspection(self, event_id: UUID):
+        """Находит время последнего осмотра по записям аудита."""
         with self._db.transaction(readonly=True) as conn:
             return conn.execute("SELECT max(created_at) FROM audit_events "
                                 "WHERE action='delivery.inspect' AND target_id=%s",
                                 (str(event_id),)).fetchone()[0]
 
     def monitoring(self, since: datetime) -> dict[str, Any]:
+        """Агрегирует обращения и отказы с указанного времени без текстов карточек."""
         with self._db.transaction(readonly=True) as conn:
             with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(

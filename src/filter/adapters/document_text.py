@@ -1,4 +1,7 @@
-"""Чтение локального файла из stdin без обращения к путям внутри документа."""
+"""Извлекает текст PDF, DOCX и TXT в дочернем процессе с ограничением времени.
+Файл передаётся по стандартному вводу. Адаптер не записывает версии в БД
+и не решает, можно ли доверять извлечённому тексту.
+"""
 import logging
 import re
 import subprocess
@@ -18,6 +21,7 @@ WORD = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
 
 class ImportFailure(ValueError):
+    """Описывает отказ импорта в форме, пригодной для сообщения оператору."""
     pass
 
 
@@ -27,6 +31,9 @@ def _check_size(text: str) -> None:
 
 
 def _docx(data: bytes) -> str:
+    """Ограничивает распаковку архива и проверяет структуру пакета до извлечения текста.
+    Читает основной XML документа без запуска вложенных объектов.
+    """
     if not data.startswith(b"PK\x03\x04"):
         raise ImportFailure("Файл не является DOCX.")
     with ZipFile(BytesIO(data)) as archive:
@@ -71,6 +78,9 @@ def _docx(data: bytes) -> str:
 
 
 def _pdf(data: bytes) -> str:
+    """Извлекает текст по страницам. Зашифрованный файл или страница без текста
+    прерывают импорт, чтобы оператор не утвердил неполную версию.
+    """
     from pypdf import PdfReader
 
     if not data.startswith(b"%PDF-") or not data.rstrip().endswith(b"%%EOF"):
@@ -91,6 +101,9 @@ def _pdf(data: bytes) -> str:
 
 
 def extract(name: str, data: bytes) -> str:
+    """Проверяет имя и размер, разбирает выбранный формат и проверяет итоговый текст.
+    Недопустимый ввод преобразуется в ошибку импорта.
+    """
     if not data or len(data) > MAX_UPLOAD:
         raise ImportFailure("Файл пуст или превышает 5 МиБ.")
     if not re.fullmatch(r"[\w ()-][\w ().-]{0,150}\.(pdf|docx|txt)", name, re.I):

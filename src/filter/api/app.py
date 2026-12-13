@@ -1,4 +1,6 @@
-"""Сборка FastAPI-приложения Filter (веб и API)."""
+"""Точка входа Filter. Связывает маршруты FastAPI, шаблоны, защиту HTTP и сервисы.
+При запуске открывает пул filter_db и закрывает прерванные обращения до приёма новых.
+"""
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
@@ -29,10 +31,12 @@ log = get_logger(__name__)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
+    """Создаёт приложение с заданными настройками или конфигурацией окружения."""
     settings = settings or Settings.from_env()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        """Ограничивает время жизни соединений и сервисов временем работы приложения."""
         configure()
         db = Database(settings.require_filter_db(), name="filter")
         db.open()
@@ -67,6 +71,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.exception_handler(RequestValidationError)
     async def handle_validation(request: Request, exc: RequestValidationError) -> JSONResponse:
+        """Преобразует ошибки проверки входных полей в единый ответ Filter."""
         log.info("validation_failed fields=%s",
                  sorted({str(item["loc"][-1]) for item in exc.errors()}))
         return JSONResponse(error_body("validation_error", "Некорректные данные",
@@ -74,6 +79,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.exception_handler(Exception)
     async def handle_unexpected(request: Request, exc: Exception) -> JSONResponse:
+        """Скрывает внутренние детали необработанной ошибки от клиента."""
         log.exception("unhandled_error path=%s", request.url.path)
         return JSONResponse(error_body("internal_error", "Внутренняя ошибка",
                                        trace_id(request)), status_code=500)
@@ -82,6 +88,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
 
 def main() -> None:
+    """Запускает сервер Filter при прямом вызове модуля."""
     import uvicorn
 
     settings = Settings.from_env()

@@ -41,6 +41,7 @@ def sandbox(prepared, clean, operator_conninfo):
 
 
 def test_publish(sandbox):
+    """Двойная публикация должна сохранить прежний граф и не дублировать документы."""
     conn = sandbox.conn
     old = conn.execute("SELECT graph_version FROM graph_meta").fetchone()[0]
     assert approve(sandbox) == 38
@@ -70,6 +71,9 @@ def test_publish(sandbox):
 
 @pytest.mark.skipif(os.getenv("RUN_E5") != "1", reason="Локальная E5")
 def test_index(sandbox, monkeypatch):
+    """Дважды строим индекс реальной E5, сверяем идентификаторы и проводим
+    каждый найденный фрагмент через допуск и проверку разрешения передачи.
+    """
     assert approve(sandbox) == 38
     conn = sandbox.conn
     model = local_model()

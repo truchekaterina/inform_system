@@ -7,10 +7,9 @@ from src.common.canonical import canonical_hash, sha256_hex
 from src.common.db import Database
 from src.common.errors import ValidationFailed
 from src.filter.domain.admission import TurnSnapshot, admit
-from src.filter.domain.manifest import Chunk, ChunkKey
+from src.filter.domain.manifest import Chunk, ChunkKey, parse_claims
 from src.filter.domain.policy import PolicySnapshot
 from src.filter.repositories.snapshot import (
-    _claims,
     load_facts,
     load_graph_version,
     load_manifests,
@@ -34,6 +33,7 @@ GRAPH = uuid5(NAMESPACE_URL, "graph:demo:" + PACKAGE)
 
 
 def _extend_policy(conn, topics, now):
+    """Дополняет правила для демонстрационных тем с проверкой конфликтов предикатов."""
     current = load_policy(conn)
     specs = current.specs()
     required = [t["topic_id"] for t in topics]
@@ -62,6 +62,7 @@ def _extend_policy(conn, topics, now):
 
 
 def _verify(conn, corpus, now):
+    """Сравнивает опубликованные факты с ожидаемыми и проверяет документы до фиксации."""
     policy = load_policy(conn)
     topics = frozenset(t.topic_id for t in load_topics(conn) if t.active)
     manifests = load_manifests(conn, tuple(s["source_id"] for s in corpus["sources"]))
@@ -89,7 +90,7 @@ def _verify(conn, corpus, now):
             raise ValidationFailed("Версия не совпадает с утверждённым комплектом")
         if doc["topic_id"] not in topics:
             raise ValidationFailed("Тема недоступна")
-        chunks.append(Chunk(key, doc["body"], digest, _claims(doc["claims"]),
+        chunks.append(Chunk(key, doc["body"], digest, parse_claims(doc["claims"]),
                             topic_id=doc["topic_id"]))
     manifests.update(load_manifests(conn, ("hr",)))
     admit(uuid4(), TurnSnapshot(policy, "other", manifests, tuple(chunks), facts,
@@ -97,6 +98,9 @@ def _verify(conn, corpus, now):
 
 
 def approve(db: Database) -> int:
+    """Проверяет отпечаток подготовленного набора и публикует его одной транзакцией.
+    Возвращает число добавленных документов. Векторизация выполняется отдельно.
+    """
     corpus = _read("demo41.json", FIXTURES)
     if canonical_hash(corpus) != PACKAGE:
         raise ValidationFailed("Неизвестный комплект документов")

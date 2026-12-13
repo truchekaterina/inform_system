@@ -1,6 +1,6 @@
-"""Конвейер обращения: снимок -> допуск -> генерация -> контроль -> фиксация.
-
-Весь сценарий виден в `ask()`: сервис не содержит SQL и не дублирует доменные проверки.
+"""Сценарий вопроса сотрудника в Filter.
+Сервис связывает локальный поиск, доменный допуск и генерацию. Репозиторий
+фиксирует состояние обращения, чтобы повтор запроса не вызывал модель заново.
 """
 from __future__ import annotations
 
@@ -49,10 +49,12 @@ class Answer:
 
 
 class Model(Protocol):
+    """Получает решение о допуске. Проверку результата выполняет вызывающий сервис."""
     def generate(self, decision: AdmissionDecision) -> str: ...
 
 
 class ChatService:
+    """Управляет обработкой обращения от проверки повтора до сохранения ответа или отказа."""
     def __init__(self, repo: ChatRepository, model: Model | None = None,
                  limiter: RateWindow | None = None,
                  clock: Callable[[], datetime] = utcnow) -> None:
@@ -61,7 +63,10 @@ class ChatService:
         self._limiter = limiter or RateWindow(clock=clock)
 
     def ask(self, account: Account, request_id: UUID, question: str) -> Answer:
-        """Один вопрос: снимок, допуск, генерация, выходной контроль, фиксация."""
+        """Обрабатывает вопрос с идентификатором повторной отправки.
+        Предметный отказ даёт нейтральное сообщение после регистрации события.
+        Сбой обязательной проверки прерывает обработку, даже если генератор доступен.
+        """
         self._limiter.hit(str(account.user_id))
 
         existing = self._repo.existing(request_id, account.user_id)
@@ -69,6 +74,8 @@ class ChatService:
             return self._replay(existing, question)
 
         try:
+            # Вычисляем вектор до открытия транзакции. При сбое поиск по словам
+            # не подменяет семантический поиск.
             embedder = local_model()
             query = embedder.query(question)
             snapshot = self._repo.load(query)
@@ -79,6 +86,8 @@ class ChatService:
                             message="Проверка контекста недоступна")
 
         policy = snapshot.policy
+        # В историю передаём маскированный вопрос. Для допуска нужен исходный
+        # текст, иначе проверка внешней передачи не увидит чувствительные маркеры.
         safe_question = policy.redact(question)
         try:
             decision = admit(request_id, snapshot, embedder.offsets, question=question)
@@ -94,8 +103,11 @@ class ChatService:
             self._technical(account, request_id, safe_question, policy,
                             topic_id=snapshot.topic_id, message="Проверка контекста недоступна")
 
+        # Сначала фиксируем допуск и ссылки на снимок. Вызов модели идёт уже
+        # вне транзакции, а незавершённое обращение можно обнаружить при запуске.
         self._repo.mark_generating(decision, account.user_id, safe_question)
         try:
+            # Результат даже доверенного адаптера нельзя показывать до выходной проверки.
             text = self._model.generate(decision)
             check_output(text, policy)
         except ExternalTransferDenied:

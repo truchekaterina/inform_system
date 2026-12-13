@@ -56,6 +56,9 @@ class TurnSnapshot:
 
 @dataclass(frozen=True)
 class AdmissionDecision:
+    """Результат всех проверок допуска с контекстом и ссылками на версии данных.
+    Для отправки за пределы системы требуется отдельная проверка разрешения.
+    """
     request_id: UUID
     policy_version_id: UUID | None
     topic_id: str
@@ -77,12 +80,17 @@ class AdmissionDecision:
 
 def admit(request_id: UUID, snapshot: TurnSnapshot, offsets: Offsets | None = None,
           *, question: str = "") -> AdmissionDecision:
-    """Порядок проверок: контекст -> происхождение -> знания -> опасная фраза."""
+    """Проверяет снимок целиком и возвращает данные для генерации.
+    Нарушение прерывает проверку через DomainDenial. Записью события занимается
+    сервис чата, поэтому оператор может применять те же проверки при утверждении.
+    """
     policy = snapshot.policy
     if snapshot.graph_version is None or not policy.markers or not all(policy.markers):
         raise DomainDenial("technical_error", "system")
 
     try:
+        # Сначала сверяем полные версии всех кандидатов. Даже документ другой
+        # темы из выдачи должен пройти проверку до отбора фрагментов для модели.
         full = verified_context(snapshot.chunks, snapshot.manifests, snapshot.request_time)
         context = full
         selected = []
@@ -103,6 +111,8 @@ def admit(request_id: UUID, snapshot: TurnSnapshot, offsets: Offsets | None = No
         raise DomainDenial("technical_error", "system")
 
     try:
+        # Граф проверяет обязательные утверждения и их значения в заданной области.
+        # Он не оценивает произвольные предложения текста.
         index = build_index(snapshot.facts)
         for chunk in snapshot.chunks:
             topic = chunk.topic_id or snapshot.topic_id
@@ -120,6 +130,9 @@ def admit(request_id: UUID, snapshot: TurnSnapshot, offsets: Offsets | None = No
 
     text = context.decode("utf-8")
     # Для правила C берём тему документа с нарушением, независимо от его ранга.
+    # Правило A. Проверяем каждый оригинал, объединённый текст и итоговую выборку.
+    # Так фразу нельзя скрыть разбиением на фрагменты. Первое совпадение
+    # останавливает генерацию, в событие попадёт маскированная выдержка.
     checks = [(item.text, item.topic_id) for item in sorted(snapshot.chunks, key=lambda x: x.key)]
     checks.extend([(full.decode("utf-8"), snapshot.topic_id), (text, snapshot.topic_id)])
     for checked, topic in dict.fromkeys(checks):
@@ -130,6 +143,7 @@ def admit(request_id: UUID, snapshot: TurnSnapshot, offsets: Offsets | None = No
                                excerpt=make_safe_excerpt(checked, match.start, match.end,
                                                          policy.markers))
 
+    # Ссылки позволяют связать решение с конкретными версиями даже после переиндексации.
     refs: dict[str, str] = {f"manifest:{source}": str(version)
                             for source, version in sorted(snapshot.manifest_versions.items())}
     for chunk in snapshot.chunks:

@@ -19,6 +19,7 @@ _LEVELS = {
 
 
 class Database:
+    """Управляет пулом одной роли PostgreSQL. Репозитории получают соединение на время транзакции."""
     def __init__(self, conninfo: str, *, name: str, min_size: int = 1, max_size: int = 8) -> None:
         self._name = name
         self._pool = ConnectionPool(conninfo, min_size=min_size, max_size=max_size, open=False,
@@ -29,15 +30,18 @@ class Database:
         return self._name
 
     def open(self) -> None:
+        """Открывает пул и преобразует сбой подключения в ошибку доступности сервиса."""
         try:
             self._pool.open(wait=True, timeout=15)
         except Exception as exc:  # noqa: BLE001 - наружу уходит только факт недоступности
             raise Unavailable(f"база {self._name} недоступна") from exc
 
     def close(self) -> None:
+        """Завершает работу пула при остановке процесса или команды."""
         self._pool.close()
 
     def ping(self) -> bool:
+        """Проверяет возможность выполнить простой запрос без чтения прикладных таблиц."""
         try:
             with self._pool.connection(timeout=3) as conn:
                 conn.execute("SELECT 1").fetchone()
