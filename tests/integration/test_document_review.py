@@ -1,0 +1,41 @@
+from datetime import UTC, datetime
+from uuid import UUID, uuid4
+
+import pytest
+from src.common.errors import DomainDenial
+from src.filter.adapters.document_text import ImportFailure
+from src.filter.domain.admission import admit
+from src.filter.domain.external_transfer import ExternalTransferDenied, demo_payload
+from src.filter.domain.manifest import ChunkKey
+from src.filter.repositories.admin import AdminRepository
+from src.filter.repositories.snapshot import load_snapshot
+from src.filter.services.document_import import import_draft
+from src.filter.services.document_review import approve_document, index_document, inspect_document
+
+from tests.integration.test_demo41 import sandbox  # noqa: F401
+
+pytestmark = pytest.mark.integration
+
+
+def test_review(sandbox, embeddings):
+    args = (sandbox, ChunkKey("hr", "extra", "v1"), "access", "Срок",
+            "test.txt", "Пропуск оформляют 3 дня.".encode())
+    claims = [dict(subject="access", scope="employee", predicate="deadline_days", value=3, unit="day")]
+    version = UUID(import_draft(*args, claims=claims)["id"])
+    with pytest.raises(ImportFailure):
+        import_draft(*args)
+    assert index_document(sandbox, version, embeddings) == 1
+    query = embeddings.query("Пропуск")
+    before = load_snapshot(sandbox.conn, query, datetime.now(UTC))
+    with pytest.raises(DomainDenial, match="source_invalid_version"):
+        admit(uuid4(), before, embeddings.offsets)
+    with pytest.raises(ImportFailure):
+        approve_document(sandbox, version, "invalid")
+    approve_document(sandbox, version, inspect_document(sandbox, version)["fingerprint"])
+    assert inspect_document(sandbox, version)["in_manifest"]
+    after = load_snapshot(sandbox.conn, query, datetime.now(UTC))
+    decision = admit(uuid4(), after, embeddings.offsets)
+    with pytest.raises(ExternalTransferDenied):
+        demo_payload(decision, enabled=True, api_key="dummy")
+    stats = AdminRepository(sandbox).catalog()["stats"]
+    assert stats["Доверенные"] == 3 and stats["С индексом"] == 1

@@ -173,19 +173,38 @@ def _prepare_console() -> None:
 
 
 def cmd_import(args: argparse.Namespace) -> int:
+    from src.common.errors import DomainDenial
     from src.filter.adapters.document_text import MAX_UPLOAD, ImportFailure
     from src.filter.domain.manifest import ChunkKey
+    from src.filter.repositories.snapshot import SnapshotError
     from src.filter.services.document_import import import_draft
+    from src.filter.services.document_review import (
+        approve_document,
+        index_document,
+        inspect_document,
+    )
 
-    data = sys.stdin.buffer.read(MAX_UPLOAD + 1)
     db = _db()
     try:
-        key = ChunkKey(args.source, args.document, args.version)
-        result = import_draft(db, key, args.topic, args.title, args.name, data, index=args.index)
+        if args.command == "inspect-document":
+            result = inspect_document(db, args.id)
+        elif args.command == "approve-document":
+            result = {"manifest": approve_document(db, args.id, args.fingerprint)}
+        elif args.command == "index-document":
+            from src.filter.adapters.e5 import local_model
+            result = {"chunks": index_document(db, args.id, local_model())}
+        else:
+            data = sys.stdin.buffer.read(MAX_UPLOAD + 1)
+            key = ChunkKey(args.source, args.document, args.version)
+            result = import_draft(db, key, args.topic, args.title, args.name, data,
+                                  index=args.index, claims=json.loads(args.claims))
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     except ImportFailure as error:
         print(str(error), file=sys.stderr)
+        return 1
+    except (ValueError, SnapshotError, DomainDenial):
+        print("Проверьте JSON, срок версии, manifest, политику и факты графа.", file=sys.stderr)
         return 1
     finally:
         db.close()
@@ -203,7 +222,14 @@ def build_parser() -> argparse.ArgumentParser:
     for field in ("name", "source", "document", "version", "topic", "title"):
         draft.add_argument("--" + field, required=True)
     draft.add_argument("--index", action="store_true", help="индексировать только эту версию")
+    draft.add_argument("--claims", default="[]", help="проверяемые утверждения в JSON")
     draft.set_defaults(func=cmd_import)
+    for action in ("inspect-document", "approve-document", "index-document"):
+        command = sub.add_parser(action)
+        command.add_argument("id", type=UUID)
+        if action == "approve-document":
+            command.add_argument("--fingerprint", required=True)
+        command.set_defaults(func=cmd_import)
 
     users = sub.add_parser("users", help="пользователи")
     users.add_argument("action",
