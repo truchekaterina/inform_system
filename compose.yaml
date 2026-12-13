@@ -74,6 +74,7 @@ services:
       APP_ENV: local
       APP_ORIGIN: https://localhost:8443
       MODEL_TYPE: ${MODEL_TYPE-template}
+      DEEPSEEK_DEMO_ONLY: ${DEEPSEEK_DEMO_ONLY-0}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY-}
       DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL-https://api.deepseek.com}
       DEEPSEEK_MODEL: ${DEEPSEEK_MODEL-deepseek-flash}

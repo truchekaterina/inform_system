@@ -29,14 +29,22 @@ def main() -> int:
         return 2
     host = os.environ.get("PGHOST", "127.0.0.1")
     port = int(os.environ.get("PGPORT", "5432"))
+    lines = provision(host, port, password, reset=True)
+    (ROOT / ".env.test").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print("готово: .env.test")
+    return 0
+
+
+def provision(host: str, port: int, password: str, *, reset: bool = False) -> list[str]:
     secrets_map = {"owner": _secret(), "api": _secret(), "worker": _secret(),
                    "operator": _secret(), "registry": _secret()}
     with psycopg.connect(host=host, port=port, user="postgres", password=password,
                          dbname="postgres", autocommit=True) as conn:
-        for database in DATABASES:
-            conn.execute(sql.SQL("DROP DATABASE IF EXISTS {}").format(sql.Identifier(database)))
-        for role in ROLES:
-            conn.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(role)))
+        if reset:
+            for database in DATABASES:
+                conn.execute(sql.SQL("DROP DATABASE IF EXISTS {}").format(sql.Identifier(database)))
+            for role in ROLES:
+                conn.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(role)))
         for role, key in ROLES.items():
             conn.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
                 sql.Identifier(role), sql.Literal(secrets_map[key])))
@@ -81,9 +89,7 @@ def main() -> int:
         f"TEST_DATABASE_URL_MIGRATION_REGISTRY=host={host} port={port} dbname=registry_test user=test_owner",
         f"TEST_DATABASE_PASSWORD_OWNER={secrets_map['owner']}",
     ]
-    (ROOT / ".env.test").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print("готово: .env.test")
-    return 0
+    return lines
 
 
 if __name__ == "__main__":

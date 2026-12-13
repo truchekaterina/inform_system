@@ -65,6 +65,7 @@ class AdmissionDecision:
     question: str = field(repr=False)
     documents: tuple[ChunkKey, ...]
     has_sensitive_markers: bool
+    context_parts: tuple[str, ...] = field(default=(), repr=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "snapshot_refs", MappingProxyType(dict(self.snapshot_refs)))
@@ -84,8 +85,8 @@ def admit(request_id: UUID, snapshot: TurnSnapshot, offsets: Offsets | None = No
     try:
         full = verified_context(snapshot.chunks, snapshot.manifests, snapshot.request_time)
         context = full
+        selected = []
         if offsets is not None:
-            selected = []
             for chunk in snapshot.chunks:
                 fragment = verified_fragments(chunk, offsets)
                 if chunk.topic_id == snapshot.topic_id:
@@ -139,5 +140,5 @@ def admit(request_id: UUID, snapshot: TurnSnapshot, offsets: Offsets | None = No
     sensitive = policy.redact(question) != question or policy.redact(text) != text
     return AdmissionDecision(request_id=request_id, policy_version_id=policy.version_id,
                              question=question, documents=documents, has_sensitive_markers=sensitive,
-                             topic_id=snapshot.topic_id, context_text=text,
+                             topic_id=snapshot.topic_id, context_text=text, context_parts=tuple(selected),
                              context_hash=context_digest(context), snapshot_refs=refs)

@@ -11,11 +11,12 @@ from typing import NoReturn, Protocol
 from uuid import UUID
 
 from src.common.clock import utcnow
-from src.common.errors import Conflict, DomainDenial, Unavailable
+from src.common.errors import Conflict, DomainDenial, Forbidden, Unavailable
 from src.common.logging import get_logger
 from src.filter.adapters.e5 import local_model
 from src.filter.adapters.model import TemplateModel
 from src.filter.domain.admission import AdmissionDecision, admit
+from src.filter.domain.external_transfer import ExternalTransferDenied
 from src.filter.domain.matcher import EmptyOutput, OutputBlocked, check_output, redact_markers
 from src.filter.domain.policy import PolicySnapshot
 from src.filter.repositories.accounts import Account
@@ -97,6 +98,13 @@ class ChatService:
         try:
             text = self._model.generate(decision)
             check_output(text, policy)
+        except ExternalTransferDenied:
+            # Сохраняем совместимость контракта карточки, различие фиксируем в evidence.
+            self._record(account, request_id, safe_question, policy,
+                         DomainDenial("technical_error", "system",
+                                      evidence=("external_transfer_denied",)),
+                         topic_id=decision.topic_id)
+            raise Forbidden(DEFAULT_VISIBLE) from None
         except EmptyOutput:
             self._technical(account, request_id, safe_question, policy,
                             topic_id=decision.topic_id, message="Модель вернула пустой ответ")

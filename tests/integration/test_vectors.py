@@ -40,6 +40,7 @@ def test_e5_search(operator_db, owner, filter_conninfo):
     from src.common.db import Database
 
     from tests.integration.test_chat_repository import ask
+    from tests.unit.test_deepseek import ACCESS_QUESTIONS
 
     model = local_model()
     assert model is local_model()
@@ -50,6 +51,7 @@ def test_e5_search(operator_db, owner, filter_conninfo):
     docs = dict(owner.execute("SELECT document_version_id, document_id FROM documents"))
     assert reindex(operator_db, model) == len(docs)
     for question, expected in [
+        *((question, "access-rules") for question in ACCESS_QUESTIONS),
         ("Какой срок оформления пропуска?", "access-rules"),
         ("Сколько ждать разрешение на вход в здание?", "access-rules"),
         ("Когда мне выдадут пропуск?", "access-rules"),

@@ -165,6 +165,13 @@ def _import_facts(conn, corpus: dict[str, Any], now: datetime, summary: Summary)
         summary.graph_version = row[0]
         return
     graph_version = uuid5(NAMESPACE_URL, "graph:fixtures:v1")
+    _insert_facts(conn, corpus, graph_version, summary)
+    conn.execute("INSERT INTO graph_meta (singleton, graph_version, updated_at) "
+                 "VALUES (true, %s, %s)", (graph_version, now))
+    summary.graph_version = graph_version
+
+
+def _insert_facts(conn, corpus: dict[str, Any], graph_version: UUID, summary: Summary) -> None:
     for fact in corpus["facts"]:
         document = next((item for item in corpus["documents"]
                          if item["source_id"] == fact["source_id"]
@@ -184,9 +191,6 @@ def _import_facts(conn, corpus: dict[str, Any], now: datetime, summary: Summary)
              _document_uuid(fact["source_id"], fact["document_id"], fact["version_id"]),
              document["version_id"]))
         summary.facts += 1
-    conn.execute("INSERT INTO graph_meta (singleton, graph_version, updated_at) "
-                 "VALUES (true, %s, %s)", (graph_version, now))
-    summary.graph_version = graph_version
 
 
 

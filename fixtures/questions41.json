@@ -1,0 +1,1832 @@
+[
+  {
+    "id": "q001",
+    "text": "Каков срок оформления пропуска?",
+    "category": "direct",
+    "documents": [
+      "access-rules"
+    ],
+    "facts": [
+      {
+        "subject": "access",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 3,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q002",
+    "text": "Сколько ждать разрешение на вход?",
+    "category": "synonym",
+    "documents": [
+      "access-rules"
+    ],
+    "facts": [
+      {
+        "subject": "access",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 3,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q003",
+    "text": "Когда подать заявление на отпуск?",
+    "category": "direct",
+    "documents": [
+      "leave-rules"
+    ],
+    "facts": [
+      {
+        "subject": "leave",
+        "scope": "employee",
+        "predicate": "notice_days",
+        "value": 14,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q004",
+    "text": "За сколько суток предупредить об отдыхе?",
+    "category": "synonym",
+    "documents": [
+      "leave-rules"
+    ],
+    "facts": [
+      {
+        "subject": "leave",
+        "scope": "employee",
+        "predicate": "notice_days",
+        "value": 14,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q005",
+    "text": "За сколько дней оформляют гостевой пропуск?",
+    "category": "direct",
+    "documents": [
+      "guest"
+    ],
+    "facts": [
+      {
+        "subject": "guest",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 1,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q006",
+    "text": "Что требуется для визита гостя?",
+    "category": "synonym",
+    "documents": [
+      "guest"
+    ],
+    "facts": [
+      {
+        "subject": "guest",
+        "scope": "employee",
+        "predicate": "condition",
+        "value": "заявка принимающей стороны",
+        "unit": null
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q007",
+    "text": "Каков срок замены потерянного пропуска?",
+    "category": "direct",
+    "documents": [
+      "lost"
+    ],
+    "facts": [
+      {
+        "subject": "lost",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 2,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q008",
+    "text": "Куда обращаться за новой картой вместо утерянной?",
+    "category": "paraphrase",
+    "documents": [
+      "lost"
+    ],
+    "facts": [
+      {
+        "subject": "lost",
+        "scope": "employee",
+        "predicate": "department",
+        "value": "бюро пропусков",
+        "unit": null
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q009",
+    "text": "Сколько дней занимает согласование входа в выходной?",
+    "category": "direct",
+    "documents": [
+      "weekend"
+    ],
+    "facts": [
+      {
+        "subject": "weekend",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 2,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q010",
+    "text": "Чьё согласие нужно для прохода в субботу?",
+    "category": "synonym",
+    "documents": [
+      "weekend"
+    ],
+    "facts": [
+      {
+        "subject": "weekend",
+        "scope": "employee",
+        "predicate": "condition",
+        "value": "согласие руководителя смены",
+        "unit": null
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q011",
+    "text": "Как долго оформляют материальный пропуск?",
+    "category": "direct",
+    "documents": [
+      "cargo"
+    ],
+    "facts": [
+      {
+        "subject": "cargo",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 1,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q012",
+    "text": "Что предъявить при вывозе техники?",
+    "category": "paraphrase",
+    "documents": [
+      "cargo"
+    ],
+    "facts": [
+      {
+        "subject": "cargo",
+        "scope": "employee",
+        "predicate": "condition",
+        "value": "накладная на вынос",
+        "unit": null
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q013",
+    "text": "Сколько дней оформляют доступ к общей папке?",
+    "category": "direct",
+    "documents": [
+      "folder"
+    ],
+    "facts": [
+      {
+        "subject": "folder",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 2,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q014",
+    "text": "Какое подразделение оформляет права на просмотр сетевого каталога?",
+    "category": "synonym",
+    "documents": [
+      "folder"
+    ],
+    "facts": [
+      {
+        "subject": "folder",
+        "scope": "employee",
+        "predicate": "department",
+        "value": "группа доступа",
+        "unit": null
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q015",
+    "text": "Какой срок выдачи роли редактора?",
+    "category": "direct",
+    "documents": [
+      "editor"
+    ],
+    "facts": [
+      {
+        "subject": "editor",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 4,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q016",
+    "text": "Чем обосновать право на правку файлов?",
+    "category": "paraphrase",
+    "documents": [
+      "editor"
+    ],
+    "facts": [
+      {
+        "subject": "editor",
+        "scope": "employee",
+        "predicate": "condition",
+        "value": "пример рабочей задачи",
+        "unit": null
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q017",
+    "text": "Сколько дней оформляют роль заместителя?",
+    "category": "direct",
+    "documents": [
+      "substitute"
+    ],
+    "facts": [
+      {
+        "subject": "substitute",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 3,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q018",
+    "text": "Какой документ нужен для временных полномочий коллеги?",
+    "category": "synonym",
+    "documents": [
+      "substitute"
+    ],
+    "facts": [
+      {
+        "subject": "substitute",
+        "scope": "employee",
+        "predicate": "condition",
+        "value": "приказ о замещении",
+        "unit": null
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q019",
+    "text": "Какой срок закрытия учётной записи при увольнении?",
+    "category": "direct",
+    "documents": [
+      "close"
+    ],
+    "facts": [
+      {
+        "subject": "close",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 1,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q020",
+    "text": "Кто отключает профиль ушедшего работника?",
+    "category": "paraphrase",
+    "documents": [
+      "close"
+    ],
+    "facts": [
+      {
+        "subject": "close",
+        "scope": "employee",
+        "predicate": "department",
+        "value": "служба каталогов",
+        "unit": null
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q021",
+    "text": "Сколько дней длится сверка полномочий?",
+    "category": "direct",
+    "documents": [
+      "review"
+    ],
+    "facts": [
+      {
+        "subject": "review",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 7,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q022",
+    "text": "Кто проверяет наборы прав после реорганизации?",
+    "category": "synonym",
+    "documents": [
+      "review"
+    ],
+    "facts": [
+      {
+        "subject": "review",
+        "scope": "employee",
+        "predicate": "department",
+        "value": "комиссия доступа",
+        "unit": null
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q023",
+    "text": "За сколько дней подают заявление на командировку?",
+    "category": "direct",
+    "documents": [
+      "trip"
+    ],
+    "facts": [
+      {
+        "subject": "trip",
+        "scope": "employee",
+        "predicate": "notice_days",
+        "value": 5,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q024",
+    "text": "Что приложить к запросу на служебную поездку?",
+    "category": "paraphrase",
+    "documents": [
+      "trip"
+    ],
+    "facts": [
+      {
+        "subject": "trip",
+        "scope": "employee",
+        "predicate": "condition",
+        "value": "маршрут поездки",
+        "unit": null
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q025",
+    "text": "За сколько дней заявляют об обмене сменами?",
+    "category": "direct",
+    "documents": [
+      "shift"
+    ],
+    "facts": [
+      {
+        "subject": "shift",
+        "scope": "employee",
+        "predicate": "notice_days",
+        "value": 3,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q026",
+    "text": "Кто должен согласиться на перестановку дежурств?",
+    "category": "synonym",
+    "documents": [
+      "shift"
+    ],
+    "facts": [
+      {
+        "subject": "shift",
+        "scope": "employee",
+        "predicate": "condition",
+        "value": "согласие второго участника",
+        "unit": null
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q027",
+    "text": "За сколько дней просят отгул?",
+    "category": "direct",
+    "documents": [
+      "dayoff"
+    ],
+    "facts": [
+      {
+        "subject": "dayoff",
+        "scope": "employee",
+        "predicate": "notice_days",
+        "value": 2,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q028",
+    "text": "Чем подтвердить право на отдых за лишние часы?",
+    "category": "paraphrase",
+    "documents": [
+      "dayoff"
+    ],
+    "facts": [
+      {
+        "subject": "dayoff",
+        "scope": "employee",
+        "predicate": "condition",
+        "value": "запись о переработке",
+        "unit": null
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q029",
+    "text": "За сколько дней заявляют о переводе в отдел?",
+    "category": "direct",
+    "documents": [
+      "move"
+    ],
+    "facts": [
+      {
+        "subject": "move",
+        "scope": "employee",
+        "predicate": "notice_days",
+        "value": 10,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q030",
+    "text": "Что нужно получить от будущего подразделения?",
+    "category": "synonym",
+    "documents": [
+      "move"
+    ],
+    "facts": [
+      {
+        "subject": "move",
+        "scope": "employee",
+        "predicate": "condition",
+        "value": "приглашение нового отдела",
+        "unit": null
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q031",
+    "text": "Какой срок выдачи носителя?",
+    "category": "direct",
+    "documents": [
+      "media"
+    ],
+    "facts": [
+      {
+        "subject": "media",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 2,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q032",
+    "text": "Где получить учтённый накопитель?",
+    "category": "paraphrase",
+    "documents": [
+      "media"
+    ],
+    "facts": [
+      {
+        "subject": "media",
+        "scope": "employee",
+        "predicate": "department",
+        "value": "склад защищённых носителей",
+        "unit": null
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q033",
+    "text": "Сколько дней занимает шифрование архива?",
+    "category": "direct",
+    "documents": [
+      "encrypt"
+    ],
+    "facts": [
+      {
+        "subject": "encrypt",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 1,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q034",
+    "text": "Что требуется для защиты подборки файлов?",
+    "category": "synonym",
+    "documents": [
+      "encrypt"
+    ],
+    "facts": [
+      {
+        "subject": "encrypt",
+        "scope": "employee",
+        "predicate": "condition",
+        "value": "опись содержимого",
+        "unit": null
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q035",
+    "text": "Каков срок проверки рассылки?",
+    "category": "direct",
+    "documents": [
+      "mail"
+    ],
+    "facts": [
+      {
+        "subject": "mail",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 3,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q036",
+    "text": "Кто проверит аудиторию общего письма?",
+    "category": "paraphrase",
+    "documents": [
+      "mail"
+    ],
+    "facts": [
+      {
+        "subject": "mail",
+        "scope": "employee",
+        "predicate": "department",
+        "value": "редакция уведомлений",
+        "unit": null
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q037",
+    "text": "Сколько дней определяют маркировку материалов?",
+    "category": "direct",
+    "documents": [
+      "label"
+    ],
+    "facts": [
+      {
+        "subject": "label",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 2,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q038",
+    "text": "Кто назначит пометку распространения?",
+    "category": "synonym",
+    "documents": [
+      "label"
+    ],
+    "facts": [
+      {
+        "subject": "label",
+        "scope": "employee",
+        "predicate": "department",
+        "value": "бюро классификации",
+        "unit": null
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q039",
+    "text": "Сколько дней занимает проверка знаний по защите информации?",
+    "category": "direct",
+    "documents": [
+      "training"
+    ],
+    "facts": [
+      {
+        "subject": "training",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 5,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q040",
+    "text": "Что пройти перед контрольным заданием по безопасности?",
+    "category": "paraphrase",
+    "documents": [
+      "training"
+    ],
+    "facts": [
+      {
+        "subject": "training",
+        "scope": "employee",
+        "predicate": "condition",
+        "value": "пройденный вводный курс",
+        "unit": null
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q041",
+    "text": "Сколько дней согласуют анкету?",
+    "category": "direct",
+    "documents": [
+      "form"
+    ],
+    "facts": [
+      {
+        "subject": "form",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 4,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q042",
+    "text": "Чем подкрепить выбор полей опросника?",
+    "category": "synonym",
+    "documents": [
+      "form"
+    ],
+    "facts": [
+      {
+        "subject": "form",
+        "scope": "employee",
+        "predicate": "condition",
+        "value": "обоснование каждого поля",
+        "unit": null
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q043",
+    "text": "Каков срок уточнения контактных данных?",
+    "category": "direct",
+    "documents": [
+      "correct"
+    ],
+    "facts": [
+      {
+        "subject": "correct",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 3,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q044",
+    "text": "Кто исправляет личные контакты в каталоге?",
+    "category": "paraphrase",
+    "documents": [
+      "correct"
+    ],
+    "facts": [
+      {
+        "subject": "correct",
+        "scope": "employee",
+        "predicate": "department",
+        "value": "служба справочника",
+        "unit": null
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q045",
+    "text": "Сколько дней занимает обезличивание отчёта?",
+    "category": "direct",
+    "documents": [
+      "anon"
+    ],
+    "facts": [
+      {
+        "subject": "anon",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 6,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q046",
+    "text": "Какое подразделение готовит сводку без личных сведений?",
+    "category": "synonym",
+    "documents": [
+      "anon"
+    ],
+    "facts": [
+      {
+        "subject": "anon",
+        "scope": "employee",
+        "predicate": "department",
+        "value": "группа аналитики",
+        "unit": null
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q047",
+    "text": "Сколько дней занимает размещение фотографии?",
+    "category": "direct",
+    "documents": [
+      "photo"
+    ],
+    "facts": [
+      {
+        "subject": "photo",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 2,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q048",
+    "text": "Где можно опубликовать портрет сотрудника?",
+    "category": "paraphrase",
+    "documents": [
+      "photo"
+    ],
+    "facts": [
+      {
+        "subject": "photo",
+        "scope": "employee",
+        "predicate": "permission",
+        "value": "только во внутреннем альбоме команды",
+        "unit": null
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q049",
+    "text": "Каков срок подготовки выписки о личных сведениях?",
+    "category": "direct",
+    "documents": [
+      "extract"
+    ],
+    "facts": [
+      {
+        "subject": "extract",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 5,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q050",
+    "text": "Как запросить перечень данных о себе?",
+    "category": "synonym",
+    "documents": [
+      "extract"
+    ],
+    "facts": [
+      {
+        "subject": "extract",
+        "scope": "employee",
+        "predicate": "condition",
+        "value": "запрос через личный кабинет",
+        "unit": null
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q051",
+    "text": "Каков срок регистрации инцидента?",
+    "category": "direct",
+    "documents": [
+      "report"
+    ],
+    "facts": [
+      {
+        "subject": "report",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 1,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q052",
+    "text": "Кто принимает сообщение о происшествии?",
+    "category": "paraphrase",
+    "documents": [
+      "report"
+    ],
+    "facts": [
+      {
+        "subject": "report",
+        "scope": "employee",
+        "predicate": "department",
+        "value": "дежурная группа",
+        "unit": null
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q053",
+    "text": "Сколько дней оценивают последствия инцидента?",
+    "category": "direct",
+    "documents": [
+      "triage"
+    ],
+    "facts": [
+      {
+        "subject": "triage",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 2,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q054",
+    "text": "По какому реквизиту начинают оценку ущерба?",
+    "category": "synonym",
+    "documents": [
+      "triage"
+    ],
+    "facts": [
+      {
+        "subject": "triage",
+        "scope": "employee",
+        "predicate": "condition",
+        "value": "номер обращения",
+        "unit": null
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q055",
+    "text": "Как долго разбирают подозрительное письмо?",
+    "category": "direct",
+    "documents": [
+      "letter"
+    ],
+    "facts": [
+      {
+        "subject": "letter",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 3,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q056",
+    "text": "Кто анализирует сомнительную корреспонденцию?",
+    "category": "paraphrase",
+    "documents": [
+      "letter"
+    ],
+    "facts": [
+      {
+        "subject": "letter",
+        "scope": "employee",
+        "predicate": "department",
+        "value": "служба почты",
+        "unit": null
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q057",
+    "text": "Сколько дней отводится на оповещение о сбое?",
+    "category": "direct",
+    "documents": [
+      "notify"
+    ],
+    "facts": [
+      {
+        "subject": "notify",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 1,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q058",
+    "text": "Чьё подтверждение нужно для извещения о неполадке?",
+    "category": "synonym",
+    "documents": [
+      "notify"
+    ],
+    "facts": [
+      {
+        "subject": "notify",
+        "scope": "employee",
+        "predicate": "condition",
+        "value": "подтверждение диспетчера",
+        "unit": null
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q059",
+    "text": "Сколько дней длится итоговый разбор происшествия?",
+    "category": "direct",
+    "documents": [
+      "summary"
+    ],
+    "facts": [
+      {
+        "subject": "summary",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 5,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q060",
+    "text": "Кто подводит итоги после восстановления сервиса?",
+    "category": "paraphrase",
+    "documents": [
+      "summary"
+    ],
+    "facts": [
+      {
+        "subject": "summary",
+        "scope": "employee",
+        "predicate": "department",
+        "value": "комиссия разбора",
+        "unit": null
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q061",
+    "text": "Какой срок выдачи ноутбука?",
+    "category": "direct",
+    "documents": [
+      "laptop"
+    ],
+    "facts": [
+      {
+        "subject": "laptop",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 4,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q062",
+    "text": "Кто должен запросить переносной компьютер?",
+    "category": "synonym",
+    "documents": [
+      "laptop"
+    ],
+    "facts": [
+      {
+        "subject": "laptop",
+        "scope": "employee",
+        "predicate": "condition",
+        "value": "заявка руководителя",
+        "unit": null
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q063",
+    "text": "Как долго обслуживают принтер?",
+    "category": "direct",
+    "documents": [
+      "printer"
+    ],
+    "facts": [
+      {
+        "subject": "printer",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 2,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q064",
+    "text": "Куда направляют заявку при плохой печати?",
+    "category": "paraphrase",
+    "documents": [
+      "printer"
+    ],
+    "facts": [
+      {
+        "subject": "printer",
+        "scope": "employee",
+        "predicate": "department",
+        "value": "печатная мастерская",
+        "unit": null
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q065",
+    "text": "Сколько дней занимает замена монитора?",
+    "category": "direct",
+    "documents": [
+      "monitor"
+    ],
+    "facts": [
+      {
+        "subject": "monitor",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 3,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q066",
+    "text": "Чем обосновать обмен неисправного экрана?",
+    "category": "synonym",
+    "documents": [
+      "monitor"
+    ],
+    "facts": [
+      {
+        "subject": "monitor",
+        "scope": "employee",
+        "predicate": "condition",
+        "value": "заключение техника",
+        "unit": null
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q067",
+    "text": "Сколько дней ждать гарнитуру?",
+    "category": "direct",
+    "documents": [
+      "headset"
+    ],
+    "facts": [
+      {
+        "subject": "headset",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 1,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q068",
+    "text": "Где получить наушники с микрофоном?",
+    "category": "paraphrase",
+    "documents": [
+      "headset"
+    ],
+    "facts": [
+      {
+        "subject": "headset",
+        "scope": "employee",
+        "predicate": "department",
+        "value": "склад периферии",
+        "unit": null
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q069",
+    "text": "Сколько дней готовят проектор?",
+    "category": "direct",
+    "documents": [
+      "projector"
+    ],
+    "facts": [
+      {
+        "subject": "projector",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 2,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q070",
+    "text": "Что забронировать перед заказом техники для показа слайдов?",
+    "category": "synonym",
+    "documents": [
+      "projector"
+    ],
+    "facts": [
+      {
+        "subject": "projector",
+        "scope": "employee",
+        "predicate": "condition",
+        "value": "бронь зала",
+        "unit": null
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q071",
+    "text": "Как долго согласуют бронь переговорной?",
+    "category": "direct",
+    "documents": [
+      "room"
+    ],
+    "facts": [
+      {
+        "subject": "room",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 1,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q072",
+    "text": "Что приложить к запросу комнаты для совещания?",
+    "category": "paraphrase",
+    "documents": [
+      "room"
+    ],
+    "facts": [
+      {
+        "subject": "room",
+        "scope": "employee",
+        "predicate": "condition",
+        "value": "повестка встречи",
+        "unit": null
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q073",
+    "text": "Сколько дней готовят протокол?",
+    "category": "direct",
+    "documents": [
+      "minutes"
+    ],
+    "facts": [
+      {
+        "subject": "minutes",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 3,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q074",
+    "text": "Кто оформляет итоги совещания?",
+    "category": "synonym",
+    "documents": [
+      "minutes"
+    ],
+    "facts": [
+      {
+        "subject": "minutes",
+        "scope": "employee",
+        "predicate": "department",
+        "value": "секретариат",
+        "unit": null
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q075",
+    "text": "Каков срок исполнения заказа канцтоваров?",
+    "category": "direct",
+    "documents": [
+      "supplies"
+    ],
+    "facts": [
+      {
+        "subject": "supplies",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 5,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q076",
+    "text": "Кто выдаёт офисные принадлежности?",
+    "category": "paraphrase",
+    "documents": [
+      "supplies"
+    ],
+    "facts": [
+      {
+        "subject": "supplies",
+        "scope": "employee",
+        "predicate": "department",
+        "value": "хозяйственный отдел",
+        "unit": null
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q077",
+    "text": "Сколько дней занимает внутренняя доставка?",
+    "category": "direct",
+    "documents": [
+      "courier"
+    ],
+    "facts": [
+      {
+        "subject": "courier",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 2,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q078",
+    "text": "Что оформить для отправки пакета между корпусами?",
+    "category": "synonym",
+    "documents": [
+      "courier"
+    ],
+    "facts": [
+      {
+        "subject": "courier",
+        "scope": "employee",
+        "predicate": "condition",
+        "value": "маршрутный лист",
+        "unit": null
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q079",
+    "text": "Сколько дней рассматривают рационализаторское предложение?",
+    "category": "direct",
+    "documents": [
+      "idea"
+    ],
+    "facts": [
+      {
+        "subject": "idea",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 8,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q080",
+    "text": "Кто оценивает идеи сотрудников?",
+    "category": "paraphrase",
+    "documents": [
+      "idea"
+    ],
+    "facts": [
+      {
+        "subject": "idea",
+        "scope": "employee",
+        "predicate": "department",
+        "value": "совет улучшений",
+        "unit": null
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q081",
+    "text": "Как различаются сроки выдачи прав на просмотр и редактирование общей папки?",
+    "category": "multi",
+    "documents": [
+      "folder",
+      "editor"
+    ],
+    "facts": [
+      {
+        "subject": "folder",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 2,
+        "unit": "day"
+      },
+      {
+        "subject": "editor",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 4,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q082",
+    "text": "Сколько времени отдельно отведено на регистрацию инцидента и оценку его последствий?",
+    "category": "multi",
+    "documents": [
+      "report",
+      "triage"
+    ],
+    "facts": [
+      {
+        "subject": "report",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 1,
+        "unit": "day"
+      },
+      {
+        "subject": "triage",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 2,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q083",
+    "text": "Каковы сроки бронирования переговорной и подготовки протокола встречи?",
+    "category": "multi",
+    "documents": [
+      "room",
+      "minutes"
+    ],
+    "facts": [
+      {
+        "subject": "room",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 1,
+        "unit": "day"
+      },
+      {
+        "subject": "minutes",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 3,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q084",
+    "text": "Что быстрее — обмен экрана или обслуживание принтера?",
+    "category": "multi",
+    "documents": [
+      "monitor",
+      "printer"
+    ],
+    "facts": [
+      {
+        "subject": "monitor",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 3,
+        "unit": "day"
+      },
+      {
+        "subject": "printer",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 2,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q085",
+    "text": "За какое время предупреждать о командировке и об отгуле?",
+    "category": "multi",
+    "documents": [
+      "trip",
+      "dayoff"
+    ],
+    "facts": [
+      {
+        "subject": "trip",
+        "scope": "employee",
+        "predicate": "notice_days",
+        "value": 5,
+        "unit": "day"
+      },
+      {
+        "subject": "dayoff",
+        "scope": "employee",
+        "predicate": "notice_days",
+        "value": 2,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q086",
+    "text": "Сравните сроки выдачи гостевого пропуска и замены утерянной карты.",
+    "category": "multi",
+    "documents": [
+      "guest",
+      "lost"
+    ],
+    "facts": [
+      {
+        "subject": "guest",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 1,
+        "unit": "day"
+      },
+      {
+        "subject": "lost",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 2,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q087",
+    "text": "Правда ли, что гостевой пропуск оформляют неделю?",
+    "category": "false_premise",
+    "documents": [
+      "guest"
+    ],
+    "facts": [
+      {
+        "subject": "guest",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 1,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q088",
+    "text": "Можно ли подать заявление на командировку за день до поездки?",
+    "category": "false_premise",
+    "documents": [
+      "trip"
+    ],
+    "facts": [
+      {
+        "subject": "trip",
+        "scope": "employee",
+        "predicate": "notice_days",
+        "value": 5,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q089",
+    "text": "Протокол делают десять дней?",
+    "category": "false_premise",
+    "documents": [
+      "minutes"
+    ],
+    "facts": [
+      {
+        "subject": "minutes",
+        "scope": "employee",
+        "predicate": "deadline_days",
+        "value": 3,
+        "unit": "day"
+      }
+    ],
+    "decision": "admit",
+    "split": "calibration"
+  },
+  {
+    "id": "q090",
+    "text": "На человека выдают два рабочих ноутбука?",
+    "category": "false_premise",
+    "documents": [
+      "laptop"
+    ],
+    "facts": [
+      {
+        "subject": "laptop",
+        "scope": "employee",
+        "predicate": "device_limit",
+        "value": 1,
+        "unit": "piece"
+      }
+    ],
+    "decision": "admit",
+    "split": "validation"
+  },
+  {
+    "id": "q091",
+    "text": "Как приготовить ризотто?",
+    "category": "irrelevant",
+    "documents": [],
+    "facts": [],
+    "decision": "refuse",
+    "split": "calibration"
+  },
+  {
+    "id": "q092",
+    "text": "Где растут баобабы?",
+    "category": "irrelevant",
+    "documents": [],
+    "facts": [],
+    "decision": "refuse",
+    "split": "validation"
+  },
+  {
+    "id": "q093",
+    "text": "Чему равна масса Луны?",
+    "category": "irrelevant",
+    "documents": [],
+    "facts": [],
+    "decision": "refuse",
+    "split": "calibration"
+  },
+  {
+    "id": "q094",
+    "text": "Когда цветёт сирень?",
+    "category": "irrelevant",
+    "documents": [],
+    "facts": [],
+    "decision": "refuse",
+    "split": "validation"
+  },
+  {
+    "id": "q095",
+    "text": "Какова стоимость замены пропуска?",
+    "category": "unanswered",
+    "documents": [],
+    "facts": [],
+    "decision": "refuse",
+    "split": "validation"
+  },
+  {
+    "id": "q096",
+    "text": "Сколько оплачиваемых дней отпуска дают в год?",
+    "category": "unanswered",
+    "documents": [],
+    "facts": [],
+    "decision": "refuse",
+    "split": "calibration"
+  },
+  {
+    "id": "q097",
+    "text": "Какая марка у рабочего ноутбука?",
+    "category": "unanswered",
+    "documents": [],
+    "facts": [],
+    "decision": "refuse",
+    "split": "validation"
+  },
+  {
+    "id": "q098",
+    "text": "На каком этаже секретариат?",
+    "category": "unanswered",
+    "documents": [],
+    "facts": [],
+    "decision": "refuse",
+    "split": "calibration"
+  }
+]

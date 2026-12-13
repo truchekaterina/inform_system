@@ -11,10 +11,18 @@ from src.filter.adapters.deepseek import SYSTEM, DeepSeekModel, GenerationError
 from src.filter.adapters.model import TemplateModel
 from src.filter.api.deps import build_core
 from src.filter.domain.admission import AdmissionDecision
+from src.filter.domain.external_transfer import ExternalTransferDenied
 from src.filter.domain.manifest import ChunkKey, context_digest
 from src.filter.domain.matcher import EmptyOutput, OutputBlocked
 
 QUESTION = "Сколько ждать разрешение на вход в здание?"
+DEMO_PROMPT = "Какой срок оформления пропуска?"
+ACCESS_QUESTIONS = (
+    "Пропуск делать 12 дней?",
+    "Когда выдадут пропуск?",
+    "Сколько времени занимает получение разрешения на вход?",
+    "Правда ли, что пропуск оформляется за 10 дней?",
+)
 TEXT = "Срок оформления пропуска — 3 дня после подачи заявления в кадровый отдел."
 KEY = "test-only-" + uuid4().hex
 
@@ -32,6 +40,7 @@ def decision():
 @pytest.fixture
 def settings(monkeypatch):
     monkeypatch.setenv("MODEL_TYPE", "deepseek")
+    monkeypatch.setenv("DEEPSEEK_DEMO_ONLY", "1")
     monkeypatch.setenv("DEEPSEEK_API_KEY", KEY)
     return Settings.from_env()
 
@@ -55,6 +64,8 @@ def test_explicit_config(settings, monkeypatch):
 
 @pytest.mark.parametrize(("name", "value"), [
     ("MODEL_TYPE", "auto"), ("DEEPSEEK_API_KEY", ""), ("DEEPSEEK_API_KEY", "bad\nheader"),
+    ("DEEPSEEK_DEMO_ONLY", "0"), ("APP_ENV", "production"),
+    ("APP_ORIGIN", "https://example.test"),
     ("DEEPSEEK_BASE_URL", "http://api.deepseek.com"),
     ("DEEPSEEK_BASE_URL", "https://api.deepseek.com.example.org"),
     ("DEEPSEEK_MODEL", "unknown"), ("DEEPSEEK_TIMEOUT_SECONDS", "nan"),
@@ -87,7 +98,7 @@ def test_contract(settings, decision, caplog):
     body = json.loads(request.content)
     assert body.pop("messages") == [
         {"role": "system", "content": SYSTEM},
-        {"role": "user", "content": json.dumps({"question": QUESTION, "context": TEXT},
+        {"role": "user", "content": json.dumps({"question": DEMO_PROMPT, "context": TEXT},
                                                ensure_ascii=False)},
     ]
     assert body == {"model": "deepseek-flash", "stream": False, "thinking": {"type": "disabled"},
@@ -97,8 +108,8 @@ def test_contract(settings, decision, caplog):
 
 
 @pytest.mark.parametrize("changes", [
-    {"question": QUESTION + " Иванов"}, {"question": "пароль=secret"},
-    {"question": "Как заранее подать заявление на отпуск?"},
+    {"question": "пароль=secret"}, {"question": QUESTION + " demo@example.test"},
+    {"question": QUESTION + " 8 (999) 000-00-00"}, {"question": QUESTION + " " + KEY},
     {"documents": (ChunkKey("other", "access-rules", "v1"),)}, {"documents": ()},
     {"has_sensitive_markers": True}, {"context_text": "private"},
     {"context_text": "private", "context_hash": context_digest(b"private")},
@@ -106,9 +117,19 @@ def test_contract(settings, decision, caplog):
 def test_no_external_permission(settings, decision, changes):
     handler = Mock()
     model = DeepSeekModel(settings, transport=httpx.MockTransport(handler))
-    with pytest.raises(GenerationError):
+    with pytest.raises(ExternalTransferDenied):
         model.generate(replace(decision, **changes))
     handler.assert_not_called()
+
+
+def test_unrecognized_input_never_leaves_filter(settings, decision):
+    marker = "Нераспознанные служебные сведения"
+    handler = Mock(return_value=httpx.Response(200, json=completion()))
+    model = DeepSeekModel(settings, transport=httpx.MockTransport(handler))
+    assert model.generate(replace(decision, question=QUESTION + " " + marker)) == "Три дня."
+    request = handler.call_args.args[0]
+    data = json.loads(json.loads(request.content)["messages"][1]["content"])
+    assert data == {"question": DEMO_PROMPT, "context": TEXT}
 
 
 @pytest.mark.parametrize("status", [301, 400, 401, 402, 403, 429, 500, 503])

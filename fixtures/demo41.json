@@ -1,0 +1,2778 @@
+{
+  "sources": [
+    {
+      "source_id": "demo-access",
+      "name": "Пропускной режим",
+      "active": true
+    },
+    {
+      "source_id": "demo-rights",
+      "name": "Управление доступом",
+      "active": true
+    },
+    {
+      "source_id": "demo-leave",
+      "name": "Кадровые регламенты",
+      "active": true
+    },
+    {
+      "source_id": "demo-infosec",
+      "name": "Информационная безопасность",
+      "active": true
+    },
+    {
+      "source_id": "demo-privacy",
+      "name": "Персональные данные",
+      "active": true
+    },
+    {
+      "source_id": "demo-incident",
+      "name": "Реагирование на инциденты",
+      "active": true
+    },
+    {
+      "source_id": "demo-equipment",
+      "name": "Эксплуатация оборудования",
+      "active": true
+    },
+    {
+      "source_id": "demo-internal",
+      "name": "Внутренние регламенты",
+      "active": true
+    }
+  ],
+  "topics": [
+    {
+      "topic_id": "rights",
+      "name": "Управление доступом",
+      "keywords": [
+        "права доступа",
+        "учётная запись",
+        "ролевой",
+        "папке",
+        "полномочия"
+      ],
+      "priority": 12
+    },
+    {
+      "topic_id": "infosec",
+      "name": "Информационная безопасность",
+      "keywords": [
+        "носител",
+        "шифрован",
+        "защитн",
+        "рассылка",
+        "архив файлов"
+      ],
+      "priority": 12
+    },
+    {
+      "topic_id": "privacy",
+      "name": "Персональные данные",
+      "keywords": [
+        "персональн",
+        "анкеты",
+        "обезлич",
+        "контактных данных",
+        "фотограф"
+      ],
+      "priority": 12
+    },
+    {
+      "topic_id": "incident",
+      "name": "Реагирование на инциденты",
+      "keywords": [
+        "инцидент",
+        "подозрительн",
+        "сбой",
+        "разбор происшествия",
+        "оповещение"
+      ],
+      "priority": 12
+    },
+    {
+      "topic_id": "equipment",
+      "name": "Эксплуатация оборудования",
+      "keywords": [
+        "ноутбук",
+        "принтер",
+        "монитор",
+        "гарнитур",
+        "проектор"
+      ],
+      "priority": 12
+    },
+    {
+      "topic_id": "internal",
+      "name": "Внутренние регламенты",
+      "keywords": [
+        "переговорн",
+        "протокол",
+        "канцеляр",
+        "курьер",
+        "рационализатор"
+      ],
+      "priority": 12
+    }
+  ],
+  "documents": [
+    {
+      "source_id": "demo-access",
+      "document_id": "guest",
+      "version_id": "v1",
+      "topic_id": "access",
+      "title": "Разовый визит",
+      "body": "Разовый визит. Гостевой пропуск оформляют к дате встречи. В заявке указывают корпус и переговорную. У выхода гость сдаёт карточку дежурному.\nСрок исполнения в календарных днях — 1. Ответственное подразделение — бюро визитов. Обязательное условие — заявка принимающей стороны.\nПри переносе встречи организатор уточняет дату в журнале визитов. Если меняется место встречи, дежурный проверяет, относится ли новая переговорная к тому же корпусу. При смене корпуса организатор направляет уточнение в бюро визитов. Гостю сообщают актуальный пункт встречи до его приезда.",
+      "claims": [
+        {
+          "subject": "guest",
+          "scope": "employee",
+          "predicate": "deadline_days",
+          "value": 1,
+          "unit": "day"
+        },
+        {
+          "subject": "guest",
+          "scope": "employee",
+          "predicate": "department",
+          "value": "бюро визитов",
+          "unit": null
+        },
+        {
+          "subject": "guest",
+          "scope": "employee",
+          "predicate": "condition",
+          "value": "заявка принимающей стороны",
+          "unit": null
+        }
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null,
+      "sha256": "70e8e46c2b908989925ed16fb7e78c30360b59c5dde851694c9f1320cdf2d188"
+    },
+    {
+      "source_id": "demo-access",
+      "document_id": "lost",
+      "version_id": "v1",
+      "topic_id": "access",
+      "title": "Замена утраченной карты",
+      "body": "Замена утраченной карты. Об утрате пропуска сотрудник сообщает на проходной. Дежурный закрывает старую карту и выдаёт расписку. По ней сотрудник получает замену.\nСрок исполнения в календарных днях — 2. Ответственное подразделение — бюро пропусков. Обязательное условие — отметка о блокировке.",
+      "claims": [
+        {
+          "subject": "lost",
+          "scope": "employee",
+          "predicate": "deadline_days",
+          "value": 2,
+          "unit": "day"
+        },
+        {
+          "subject": "lost",
+          "scope": "employee",
+          "predicate": "department",
+          "value": "бюро пропусков",
+          "unit": null
+        },
+        {
+          "subject": "lost",
+          "scope": "employee",
+          "predicate": "condition",
+          "value": "отметка о блокировке",
+          "unit": null
+        }
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null,
+      "sha256": "801b3a0958b21226cc0ce4deb157f96f8366315a5d3696e66e6751f3e29fdd1b"
+    },
+    {
+      "source_id": "demo-access",
+      "document_id": "weekend",
+      "version_id": "v1",
+      "topic_id": "access",
+      "title": "Вход в выходной",
+      "body": "Вход в выходной. Для работы в выходной сотрудника включают в список допуска. В списке отмечают интервал присутствия и этаж. Дежурный сверяет запись с пропуском.\nСрок исполнения в календарных днях — 2. Ответственное подразделение — служба режима. Обязательное условие — согласие руководителя смены.",
+      "claims": [
+        {
+          "subject": "weekend",
+          "scope": "employee",
+          "predicate": "deadline_days",
+          "value": 2,
+          "unit": "day"
+        },
+        {
+          "subject": "weekend",
+          "scope": "employee",
+          "predicate": "department",
+          "value": "служба режима",
+          "unit": null
+        },
+        {
+          "subject": "weekend",
+          "scope": "employee",
+          "predicate": "condition",
+          "value": "согласие руководителя смены",
+          "unit": null
+        }
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null,
+      "sha256": "dc7aeec88e3464c157942e0b7983d538255d2e5c70e76ee44e1e7471d432606f"
+    },
+    {
+      "source_id": "demo-access",
+      "document_id": "cargo",
+      "version_id": "v1",
+      "topic_id": "access",
+      "title": "Вынос имущества",
+      "body": "Вынос имущества. Для выноса техники за территорию оформляют материальный пропуск. На посту сопоставляют инвентарные номера с перечнем в накладной. Расхождения возвращают на уточнение.\nСрок исполнения в календарных днях — 1. Ответственное подразделение — пост учёта. Обязательное условие — накладная на вынос.",
+      "claims": [
+        {
+          "subject": "cargo",
+          "scope": "employee",
+          "predicate": "deadline_days",
+          "value": 1,
+          "unit": "day"
+        },
+        {
+          "subject": "cargo",
+          "scope": "employee",
+          "predicate": "department",
+          "value": "пост учёта",
+          "unit": null
+        },
+        {
+          "subject": "cargo",
+          "scope": "employee",
+          "predicate": "condition",
+          "value": "накладная на вынос",
+          "unit": null
+        }
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null,
+      "sha256": "8f71209487ecfe6fcf002af03e20bfdba198ba2a66eb251d864ae6f4ca14c2fc"
+    },
+    {
+      "source_id": "demo-rights",
+      "document_id": "folder",
+      "version_id": "v1",
+      "topic_id": "rights",
+      "title": "Доступ к общей папке",
+      "body": "Доступ к общей папке. Доступ к сетевой папке выдают по заявке с указанием рабочего проекта. Разрешено только чтение. Для изменения файлов предусмотрена отдельная роль редактора.\nСрок исполнения в календарных днях — 2. Ответственное подразделение — группа доступа. Обязательное условие — виза владельца папки.",
+      "claims": [
+        {
+          "subject": "folder",
+          "scope": "employee",
+          "predicate": "deadline_days",
+          "value": 2,
+          "unit": "day"
+        },
+        {
+          "subject": "folder",
+          "scope": "employee",
+          "predicate": "department",
+          "value": "группа доступа",
+          "unit": null
+        },
+        {
+          "subject": "folder",
+          "scope": "employee",
+          "predicate": "condition",
+          "value": "виза владельца папки",
+          "unit": null
+        },
+        {
+          "subject": "folder",
+          "scope": "employee",
+          "predicate": "permission",
+          "value": "только чтение",
+          "unit": null
+        }
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null,
+      "sha256": "da3a70ce980554cdadd9d5c57e7a75f00fa8cda0e8e0f0fe1f0dff8008b35370"
+    },
+    {
+      "source_id": "demo-rights",
+      "document_id": "editor",
+      "version_id": "v1",
+      "topic_id": "rights",
+      "title": "Роль редактора",
+      "body": "Роль редактора. Редактору общей папки разрешено изменять файлы проекта. В запросе описывают задачу и указывают каталог. По завершении проекта роль снимают.\nСрок исполнения в календарных днях — 4. Ответственное подразделение — группа доступа. Обязательное условие — пример рабочей задачи.",
+      "claims": [
+        {
+          "subject": "editor",
+          "scope": "employee",
+          "predicate": "deadline_days",
+          "value": 4,
+          "unit": "day"
+        },
+        {
+          "subject": "editor",
+          "scope": "employee",
+          "predicate": "department",
+          "value": "группа доступа",
+          "unit": null
+        },
+        {
+          "subject": "editor",
+          "scope": "employee",
+          "predicate": "condition",
+          "value": "пример рабочей задачи",
+          "unit": null
+        },
+        {
+          "subject": "editor",
+          "scope": "employee",
+          "predicate": "permission",
+          "value": "изменять файлы проекта",
+          "unit": null
+        }
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null,
+      "sha256": "b2b4cb6f920e4bdf35b6eddf7de5b9035e2623a876419e0e7df81e795cb41fb4"
+    },
+    {
+      "source_id": "demo-rights",
+      "document_id": "substitute",
+      "version_id": "v1",
+      "topic_id": "rights",
+      "title": "Замещение коллеги",
+      "body": "Замещение коллеги. Для временного замещения открывают отдельную роль в личном профиле заместителя. Период берут из приказа. По окончании замещения набор прав возвращается к исходному.\nСрок исполнения в календарных днях — 3. Ответственное подразделение — координатор ролей. Обязательное условие — приказ о замещении.",
+      "claims": [
+        {
+          "subject": "substitute",
+          "scope": "employee",
+          "predicate": "deadline_days",
+          "value": 3,
+          "unit": "day"
+        },
+        {
+          "subject": "substitute",
+          "scope": "employee",
+          "predicate": "department",
+          "value": "координатор ролей",
+          "unit": null
+        },
+        {
+          "subject": "substitute",
+          "scope": "employee",
+          "predicate": "condition",
+          "value": "приказ о замещении",
+          "unit": null
+        }
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null,
+      "sha256": "55e21c6a840dd8baa3655447b79c652c96df5dd998c137230ee4b88153aef7de"
+    },
+    {
+      "source_id": "demo-rights",
+      "document_id": "close",
+      "version_id": "v1",
+      "topic_id": "rights",
+      "title": "Закрытие учётной записи",
+      "body": "Закрытие учётной записи. При увольнении профиль сотрудника переводят в закрытое состояние. Владелец проекта получает перечень незавершённых задач. Запись об отключении остаётся в журнале.\nСрок исполнения в календарных днях — 1. Ответственное подразделение — служба каталогов. Обязательное условие — уведомление кадровой службы.",
+      "claims": [
+        {
+          "subject": "close",
+          "scope": "employee",
+          "predicate": "deadline_days",
+          "value": 1,
+          "unit": "day"
+        },
+        {
+          "subject": "close",
+          "scope": "employee",
+          "predicate": "department",
+          "value": "служба каталогов",
+          "unit": null
+        },
+        {
+          "subject": "close",
+          "scope": "employee",
+          "predicate": "condition",
+          "value": "уведомление кадровой службы",
+          "unit": null
+        }
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null,
+      "sha256": "30239e733d0f207200cce9eb30b482a85c16d8562d1b55dc408e7ffdac599006"
+    },
+    {
+      "source_id": "demo-rights",
+      "document_id": "review",
+      "version_id": "v1",
+      "topic_id": "rights",
+      "title": "Сверка полномочий",
+      "body": "Сверка полномочий. Сверку запускают при изменении структуры отдела. Руководитель отмечает лишние полномочия в ведомости. По итогам проверки комиссия оформляет протокол.\nСрок исполнения в календарных днях — 7. Ответственное подразделение — комиссия доступа. Обязательное условие — ведомость действующих ролей.\nПодготовка ведомости. Для каждой рабочей группы координатор собирает сведения о проектах, которые продолжают работу после изменения структуры. Рядом с названием проекта он указывает новую группу и прежнего владельца. Если проект переходит сразу в несколько групп, задачи каждой группы описывают отдельно. Это помогает отличить доступ к общим материалам от доступа к рабочим черновикам.\nРазбор расхождений. Иногда одинаковые по названию роли относятся к разным каталогам. В этом случае комиссия сравнивает назначение каталогов и содержание задач. Например, возможность вести календарь встреч не предполагает права менять протоколы. В протоколе сверки такие случаи получают отдельные строки. Спорные позиции остаются открытыми до получения пояснений от владельца проекта.\nЗавершение сверки. Комиссия передаёт перечень изменений исполнителям и сохраняет исходную ведомость вместе с пояснениями. Отметку об исполнении связывают с конкретной строкой перечня. При повторном рассмотрении видны как первоначальное решение, так и причина его уточнения. Сотрудник может запросить пояснение по своим ролям через координатора подразделения.",
+      "claims": [
+        {
+          "subject": "review",
+          "scope": "employee",
+          "predicate": "deadline_days",
+          "value": 7,
+          "unit": "day"
+        },
+        {
+          "subject": "review",
+          "scope": "employee",
+          "predicate": "department",
+          "value": "комиссия доступа",
+          "unit": null
+        },
+        {
+          "subject": "review",
+          "scope": "employee",
+          "predicate": "condition",
+          "value": "ведомость действующих ролей",
+          "unit": null
+        }
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null,
+      "sha256": "5cd565295931841a08f56425d712a6cacbba275d611746ce30592bd167491640"
+    },
+    {
+      "source_id": "demo-leave",
+      "document_id": "trip",
+      "version_id": "v1",
+      "topic_id": "leave",
+      "title": "Служебная поездка",
+      "body": "Служебная поездка. Заявление на командировку подают до выезда. К маршруту добавляют цель встречи и название принимающей площадки. После согласования работник видит статус в календаре.\nСрок подачи до события в календарных днях — 5. Ответственное подразделение — отдел командировок. Обязательное условие — маршрут поездки.",
+      "claims": [
+        {
+          "subject": "trip",
+          "scope": "employee",
+          "predicate": "notice_days",
+          "value": 5,
+          "unit": "day"
+        },
+        {
+          "subject": "trip",
+          "scope": "employee",
+          "predicate": "department",
+          "value": "отдел командировок",
+          "unit": null
+        },
+        {
+          "subject": "trip",
+          "scope": "employee",
+          "predicate": "condition",
+          "value": "маршрут поездки",
+          "unit": null
+        }
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null,
+      "sha256": "46e1e2d307960c36a636d470cda40306306355805b1516444b9464d92fb233f9"
+    },
+    {
+      "source_id": "demo-leave",
+      "document_id": "shift",
+      "version_id": "v1",
+      "topic_id": "leave",
+      "title": "Обмен сменами",
+      "body": "Обмен сменами. Заявку на обмен сменами подают до первой затронутой смены. В графике указывают обе даты. После согласования участники получают обновлённое расписание.\nСрок подачи до события в календарных днях — 3. Ответственное подразделение — диспетчер смен. Обязательное условие — согласие второго участника.",
+      "claims": [
+        {
+          "subject": "shift",
+          "scope": "employee",
+          "predicate": "notice_days",
+          "value": 3,
+          "unit": "day"
+        },
+        {
+          "subject": "shift",
+          "scope": "employee",
+          "predicate": "department",
+          "value": "диспетчер смен",
+          "unit": null
+        },
+        {
+          "subject": "shift",
+          "scope": "employee",
+          "predicate": "condition",
+          "value": "согласие второго участника",
+          "unit": null
+        }
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null,
+      "sha256": "a9c30e08bf9f04b99ebed9fca6e821ad5fd54b6726803de8f43fdb26caf395e1"
+    },
+    {
+      "source_id": "demo-leave",
+      "document_id": "dayoff",
+      "version_id": "v1",
+      "topic_id": "leave",
+      "title": "Отгул",
+      "body": "Отгул. Сотрудник заранее запрашивает отгул за переработку. В заявлении указывают дату отдыха и номер записи из табеля. Кадровик сверяет остаток часов.\nСрок подачи до события в календарных днях — 2. Ответственное подразделение — кадровый отдел. Обязательное условие — запись о переработке.",
+      "claims": [
+        {
+          "subject": "dayoff",
+          "scope": "employee",
+          "predicate": "notice_days",
+          "value": 2,
+          "unit": "day"
+        },
+        {
+          "subject": "dayoff",
+          "scope": "employee",
+          "predicate": "department",
+          "value": "кадровый отдел",
+          "unit": null
+        },
+        {
+          "subject": "dayoff",
+          "scope": "employee",
+          "predicate": "condition",
+          "value": "запись о переработке",
+          "unit": null
+        }
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null,
+      "sha256": "72d509d93fcbc1a84f45e2568632d250b9247b20917d6e446d89e0bc561a764e"
+    },
+    {
+      "source_id": "demo-leave",
+      "document_id": "move",
+      "version_id": "v1",
+      "topic_id": "leave",
+      "title": "Перевод в отдел",
+      "body": "Перевод в отдел. Заявление о внутреннем переводе подают до смены отдела. Работник указывает должность и дату перехода. Кадровик согласует передачу дел с текущей группой.\nСрок подачи до события в календарных днях — 10. Ответственное подразделение — группа кадровых перемещений. Обязательное условие — приглашение нового отдела.",
+      "claims": [
+        {
+          "subject": "move",
+          "scope": "employee",
+          "predicate": "notice_days",
+          "value": 10,
+          "unit": "day"
+        },
+        {
+          "subject": "move",
+          "scope": "employee",
+          "predicate": "department",
+          "value": "группа кадровых перемещений",
+          "unit": null
+        },
+        {
+          "subject": "move",
+          "scope": "employee",
+          "predicate": "condition",
+          "value": "приглашение нового отдела",
+          "unit": null
+        }
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null,
+      "sha256": "c597d22d950060f3e25ec59ec47311d8c42d91e3ad33622803c5eaee85182c70"
+    },
+    {
+      "source_id": "demo-infosec",
+      "document_id": "media",
+      "version_id": "v1",
+      "topic_id": "infosec",
+      "title": "Выдача носителя",
+      "body": "Выдача носителя. Для переноса рабочих материалов выдают учтённый накопитель. При выдаче сотрудник сверяет маркировку с карточкой. После работы носитель возвращают на склад.\nСрок исполнения в календарных днях — 2. Ответственное подразделение — склад защищённых носителей. Обязательное условие — номер проекта.",
+      "claims": [
+        {
+          "subject": "media",
+          "scope": "employee",
+          "predicate": "deadline_days",
+          "value": 2,
+          "unit": "day"
+        },
+        {
+          "subject": "media",
+          "scope": "employee",
+          "predicate": "department",
+          "value": "склад защищённых носителей",
+          "unit": null
+        },
+        {
+          "subject": "media",
+          "scope": "employee",
+          "predicate": "condition",
+          "value": "номер проекта",
+          "unit": null
+        }
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null,
+      "sha256": "a1e322632c99bbb8b27c65a9b82771c3556eaa4197cbbe2dd15dda2114d945b1"
+    },
+    {
+      "source_id": "demo-infosec",
+      "document_id": "encrypt",
+      "version_id": "v1",
+      "topic_id": "infosec",
+      "title": "Шифрование архива",
+      "body": "Шифрование архива. Архив файлов перед внутренней передачей направляют на шифрование. В описи перечисляют папки и указывают получателя. Готовность подтверждается в карточке передачи.\nСрок исполнения в календарных днях — 1. Ответственное подразделение — группа защиты файлов. Обязательное условие — опись содержимого.",
+      "claims": [
+        {
+          "subject": "encrypt",
+          "scope": "employee",
+          "predicate": "deadline_days",
+          "value": 1,
+          "unit": "day"
+        },
+        {
+          "subject": "encrypt",
+          "scope": "employee",
+          "predicate": "department",
+          "value": "группа защиты файлов",
+          "unit": null
+        },
+        {
+          "subject": "encrypt",
+          "scope": "employee",
+          "predicate": "condition",
+          "value": "опись содержимого",
+          "unit": null
+        }
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null,
+      "sha256": "3a4da36c54bf2ee43933ee50f7a06d8a2314ab4fbcf463a21510a6904c78cf97"
+    },
+    {
+      "source_id": "demo-infosec",
+      "document_id": "mail",
+      "version_id": "v1",
+      "topic_id": "infosec",
+      "title": "Проверка рассылки",
+      "body": "Проверка рассылки. Массовую внутреннюю рассылку проверяют до публикации. Редактор сопоставляет аудиторию с пометкой материала. При расхождении черновик возвращают автору.\nСрок исполнения в календарных днях — 3. Ответственное подразделение — редакция уведомлений. Обязательное условие — перечень адресатов.",
+      "claims": [
+        {
+          "subject": "mail",
+          "scope": "employee",
+          "predicate": "deadline_days",
+          "value": 3,
+          "unit": "day"
+        },
+        {
+          "subject": "mail",
+          "scope": "employee",
+          "predicate": "department",
+          "value": "редакция уведомлений",
+          "unit": null
+        },
+        {
+          "subject": "mail",
+          "scope": "employee",
+          "predicate": "condition",
+          "value": "перечень адресатов",
+          "unit": null
+        }
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null,
+      "sha256": "5711aa3afb35807b50b27fa2e5fd1d3a52a9ecee185ce6465f7bd38bf82a9df6"
+    },
+    {
+      "source_id": "demo-infosec",
+      "document_id": "label",
+      "version_id": "v1",
+      "topic_id": "infosec",
+      "title": "Маркировка материалов",
+      "body": "Маркировка материалов. Для новой подборки материалов определяют пометку распространения. Инициатор описывает предполагаемую аудиторию. Пометку помещают на титульном листе.\nСрок исполнения в календарных днях — 2. Ответственное подразделение — бюро классификации. Обязательное условие — описание назначения.",
+      "claims": [
+        {
+          "subject": "label",
+          "scope": "employee",
+          "predicate": "deadline_days",
+          "value": 2,
+          "unit": "day"
+        },
+        {
+          "subject": "label",
+          "scope": "employee",
+          "predicate": "department",
+          "value": "бюро классификации",
+          "unit": null
+        },
+        {
+          "subject": "label",
+          "scope": "employee",
+          "predicate": "condition",
+          "value": "описание назначения",
+          "unit": null
+        }
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null,
+      "sha256": "e5b046291693af710e9275d4c2aeb6dcb9279cc8f82cd650ce8ebf7d535a04a3"
+    },
+    {
+      "source_id": "demo-infosec",
+      "document_id": "training",
+      "version_id": "v1",
+      "topic_id": "infosec",
+      "title": "Проверка знаний по защите информации",
+      "body": "Проверка знаний по защите информации. После курса по защите информации сотрудник проходит проверку знаний. Результат появляется в учебной карточке. При затруднениях наставник разбирает примеры вместе с группой.\nСрок исполнения в календарных днях — 5. Ответственное подразделение — учебный центр. Обязательное условие — пройденный вводный курс.",
+      "claims": [
+        {
+          "subject": "training",
+          "scope": "employee",
+          "predicate": "deadline_days",
+          "value": 5,
+          "unit": "day"
+        },
+        {
+          "subject": "training",
+          "scope": "employee",
+          "predicate": "department",
+          "value": "учебный центр",
+          "unit": null
+        },
+        {
+          "subject": "training",
+          "scope": "employee",
+          "predicate": "condition",
+          "value": "пройденный вводный курс",
+          "unit": null
+        }
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null,
+      "sha256": "7d0ae922bfc2ccbdfecd150f58fb542519b9df3ccb27761b457c741a6efa07d5"
+    },
+    {
+      "source_id": "demo-privacy",
+      "document_id": "form",
+      "version_id": "v1",
+      "topic_id": "privacy",
+      "title": "Согласование анкеты",
+      "body": "Согласование анкеты. Перед сбором персональных данных владелец анкеты описывает цель опроса. Поля без объяснения возвращают на доработку. Утверждённый макет помещают в библиотеку форм.\nСрок исполнения в календарных днях — 4. Ответственное подразделение — бюро приватности. Обязательное условие — обоснование каждого поля.\nПри пересмотре анкеты владелец прикладывает сравнение с прошлым макетом. Удалённые поля отмечают в пояснении к новой редакции. Для проверки внешнего вида используют вымышленные ответы. Если один вопрос объединяет несколько целей, редактор предлагает разделить его на части, чтобы участнику было ясно назначение каждого ответа.",
+      "claims": [
+        {
+          "subject": "form",
+          "scope": "employee",
+          "predicate": "deadline_days",
+          "value": 4,
+          "unit": "day"
+        },
+        {
+          "subject": "form",
+          "scope": "employee",
+          "predicate": "department",
+          "value": "бюро приватности",
+          "unit": null
+        },
+        {
+          "subject": "form",
+          "scope": "employee",
+          "predicate": "condition",
+          "value": "обоснование каждого поля",
+          "unit": null
+        }
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null,
+      "sha256": "edd27468a7064c730cb6c7b451a3af69e8250d6500f9e729969e067194922706"
+    },
+    {
+      "source_id": "demo-privacy",
+      "document_id": "correct",
+      "version_id": "v1",
+      "topic_id": "privacy",
+      "title": "Уточнение контактных данных",
+      "body": "Уточнение контактных данных. Исправления личных контактов в каталоге оформляют через карточку сотрудника. В открытом комментарии отмечают только вид исправления. Результат доступен владельцу записи.\nСрок исполнения в календарных днях — 3. Ответственное подразделение — служба справочника. Обязательное условие — заявление владельца записи.",
+      "claims": [
+        {
+          "subject": "correct",
+          "scope": "employee",
+          "predicate": "deadline_days",
+          "value": 3,
+          "unit": "day"
+        },
+        {
+          "subject": "correct",
+          "scope": "employee",
+          "predicate": "department",
+          "value": "служба справочника",
+          "unit": null
+        },
+        {
+          "subject": "correct",
+          "scope": "employee",
+          "predicate": "condition",
+          "value": "заявление владельца записи",
+          "unit": null
+        }
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null,
+      "sha256": "bb8a603f89abe6c821f3d8721125f9f292317149b489f380778f58bb0810b2c1"
+    },
+    {
+      "source_id": "demo-privacy",
+      "document_id": "anon",
+      "version_id": "v1",
+      "topic_id": "privacy",
+      "title": "Обезличивание отчёта",
+      "body": "Обезличивание отчёта. Перед учебным разбором отчёт с персональными данными обезличивают. Аналитик заменяет индивидуальные записи сводными показателями. В итоговый набор включают только согласованные категории.\nСрок исполнения в календарных днях — 6. Ответственное подразделение — группа аналитики. Обязательное условие — карта замен.",
+      "claims": [
+        {
+          "subject": "anon",
+          "scope": "employee",
+          "predicate": "deadline_days",
+          "value": 6,
+          "unit": "day"
+        },
+        {
+          "subject": "anon",
+          "scope": "employee",
+          "predicate": "department",
+          "value": "группа аналитики",
+          "unit": null
+        },
+        {
+          "subject": "anon",
+          "scope": "employee",
+          "predicate": "condition",
+          "value": "карта замен",
+          "unit": null
+        }
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null,
+      "sha256": "9582f34aff6d4afc047d69102360e9f04dcaa5c8b0756ed6d59e78b974b5ef20"
+    },
+    {
+      "source_id": "demo-privacy",
+      "document_id": "photo",
+      "version_id": "v1",
+      "topic_id": "privacy",
+      "title": "Размещение фотографии",
+      "body": "Размещение фотографии. Портрет сотрудника разрешено размещать только во внутреннем альбоме команды. Редактор прикрепляет подтверждение к карточке публикации. При отказе участника используют нейтральную иллюстрацию.\nСрок исполнения в календарных днях — 2. Ответственное подразделение — редакция портала. Обязательное условие — подтверждение участника.",
+      "claims": [
+        {
+          "subject": "photo",
+          "scope": "employee",
+          "predicate": "deadline_days",
+          "value": 2,
+          "unit": "day"
+        },
+        {
+          "subject": "photo",
+          "scope": "employee",
+          "predicate": "department",
+          "value": "редакция портала",
+          "unit": null
+        },
+        {
+          "subject": "photo",
+          "scope": "employee",
+          "predicate": "condition",
+          "value": "подтверждение участника",
+          "unit": null
+        },
+        {
+          "subject": "photo",
+          "scope": "employee",
+          "predicate": "permission",
+          "value": "только во внутреннем альбоме команды",
+          "unit": null
+        }
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null,
+      "sha256": "85400760d002d6d87afb244337913f8e46768cf508d0f34cbe7bd419bc28b41c"
+    },
+    {
+      "source_id": "demo-privacy",
+      "document_id": "extract",
+      "version_id": "v1",
+      "topic_id": "privacy",
+      "title": "Выписка о личных сведениях",
+      "body": "Выписка о личных сведениях. Сотруднику готовят выписку о собственных персональных данных. В ней перечисляют категории сведений и цели обработки. Готовый ответ доступен в кабинете заявителя.\nСрок исполнения в календарных днях — 5. Ответственное подразделение — бюро приватности. Обязательное условие — запрос через личный кабинет.",
+      "claims": [
+        {
+          "subject": "extract",
+          "scope": "employee",
+          "predicate": "deadline_days",
+          "value": 5,
+          "unit": "day"
+        },
+        {
+          "subject": "extract",
+          "scope": "employee",
+          "predicate": "department",
+          "value": "бюро приватности",
+          "unit": null
+        },
+        {
+          "subject": "extract",
+          "scope": "employee",
+          "predicate": "condition",
+          "value": "запрос через личный кабинет",
+          "unit": null
+        }
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null,
+      "sha256": "2cdad1e8d6e74fd8da972bf4e769a2a8f6592712f4140c0268bda33e62fe3726"
+    },
+    {
+      "source_id": "demo-incident",
+      "document_id": "report",
+      "version_id": "v1",
+      "topic_id": "incident",
+      "title": "Регистрация инцидента",
+      "body": "Регистрация инцидента. Сообщение об инциденте принимают через служебную форму. Дежурный отмечает время обнаружения и затронутый сервис. Заявитель получает номер обращения.\nСрок исполнения в календарных днях — 1. Ответственное подразделение — дежурная группа. Обязательное условие — описание наблюдаемого события.",
+      "claims": [
+        {
+          "subject": "report",
+          "scope": "employee",
+          "predicate": "deadline_days",
+          "value": 1,
+          "unit": "day"
+        },
+        {
+          "subject": "report",
+          "scope": "employee",
+          "predicate": "department",
+          "value": "дежурная группа",
+          "unit": null
+        },
+        {
+          "subject": "report",
+          "scope": "employee",
+          "predicate": "condition",
+          "value": "описание наблюдаемого события",
+          "unit": null
+        }
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null,
+      "sha256": "ca974c4471befd6433c5a5877f7d9f6afcc65ee7a3b8c089d42a6998902f0dc4"
+    },
+    {
+      "source_id": "demo-incident",
+      "document_id": "triage",
+      "version_id": "v1",
+      "topic_id": "incident",
+      "title": "Оценка последствий инцидента",
+      "body": "Оценка последствий инцидента. После регистрации инцидента оценивают влияние на работу подразделений. В карточку заносят затронутые процессы. Предварительную оценку передают координатору.\nСрок исполнения в календарных днях — 2. Ответственное подразделение — группа разбора. Обязательное условие — номер обращения.",
+      "claims": [
+        {
+          "subject": "triage",
+          "scope": "employee",
+          "predicate": "deadline_days",
+          "value": 2,
+          "unit": "day"
+        },
+        {
+          "subject": "triage",
+          "scope": "employee",
+          "predicate": "department",
+          "value": "группа разбора",
+          "unit": null
+        },
+        {
+          "subject": "triage",
+          "scope": "employee",
+          "predicate": "condition",
+          "value": "номер обращения",
+          "unit": null
+        }
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null,
+      "sha256": "61c52fe8b12b65ff89bf0fdbb76334ddebf9d0d7f6bd25dfe12f29e7b71127c3"
+    },
+    {
+      "source_id": "demo-incident",
+      "document_id": "letter",
+      "version_id": "v1",
+      "topic_id": "incident",
+      "title": "Разбор подозрительного письма",
+      "body": "Разбор подозрительного письма. Подозрительное письмо отмечают штатной кнопкой без пересылки содержимого. Специалист проверяет сообщение в очереди. Заключение появляется рядом с отметкой.\nСрок исполнения в календарных днях — 3. Ответственное подразделение — служба почты. Обязательное условие — отметка в почтовом клиенте.",
+      "claims": [
+        {
+          "subject": "letter",
+          "scope": "employee",
+          "predicate": "deadline_days",
+          "value": 3,
+          "unit": "day"
+        },
+        {
+          "subject": "letter",
+          "scope": "employee",
+          "predicate": "department",
+          "value": "служба почты",
+          "unit": null
+        },
+        {
+          "subject": "letter",
+          "scope": "employee",
+          "predicate": "condition",
+          "value": "отметка в почтовом клиенте",
+          "unit": null
+        }
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null,
+      "sha256": "e56afa33e6031e276493a69704fb1af9996b0353cf1c3252c64b126b752793f1"
+    },
+    {
+      "source_id": "demo-incident",
+      "document_id": "notify",
+      "version_id": "v1",
+      "topic_id": "incident",
+      "title": "Оповещение о сбое",
+      "body": "Оповещение о сбое. При сбое рабочего сервиса готовят внутреннее уведомление. В нём перечисляют недоступные функции и канал для уточнений. После восстановления публикуют обновление.\nСрок исполнения в календарных днях — 1. Ответственное подразделение — центр оповещения. Обязательное условие — подтверждение диспетчера.",
+      "claims": [
+        {
+          "subject": "notify",
+          "scope": "employee",
+          "predicate": "deadline_days",
+          "value": 1,
+          "unit": "day"
+        },
+        {
+          "subject": "notify",
+          "scope": "employee",
+          "predicate": "department",
+          "value": "центр оповещения",
+          "unit": null
+        },
+        {
+          "subject": "notify",
+          "scope": "employee",
+          "predicate": "condition",
+          "value": "подтверждение диспетчера",
+          "unit": null
+        }
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null,
+      "sha256": "bbf646d30526ffc7631277f447cbbad457ab97955c606f26c86465378926ffcb"
+    },
+    {
+      "source_id": "demo-incident",
+      "document_id": "summary",
+      "version_id": "v1",
+      "topic_id": "incident",
+      "title": "Итоговый разбор происшествия",
+      "body": "Итоговый разбор происшествия. После восстановления сервиса проводят итоговый разбор инцидента. Комиссия сопоставляет хронологию с журналом обращений. Выводы передают ответственным за улучшения.\nСрок исполнения в календарных днях — 5. Ответственное подразделение — комиссия разбора. Обязательное условие — отметка о восстановлении.\nПодготовка хронологии. Ведущий собирает сведения о начале перебоев, поступлении сообщений от подразделений и возврате сервиса в штатный режим. Время первого наблюдения и время регистрации обращения отмечают раздельно. Если часы на площадках расходились, в пояснении сохраняют обе исходные отметки и описывают причину расхождения.\nРабочая встреча. Представители подразделений по очереди поясняют, какие операции оставались доступны в период сбоя. Ведущий отделяет подтверждённые наблюдения от предположений участников. Так, отсутствие уведомления о завершении операции само по себе ещё не означает, что результат потерян. Для спорного эпизода в протоколе оставляют ссылку на обращение и указывают, какие сведения ещё предстоит получить.\nКонтроль улучшений. Предложения группируют по затронутым процессам. Для каждого предложения описывают ожидаемый результат и способ проверки на учебном примере. При следующем разборе комиссия возвращается к открытым вопросам и сопоставляет наблюдения с предыдущим протоколом. Если изменение оказалось бесполезным, в карточке сохраняют объяснение и предлагают новый вариант.",
+      "claims": [
+        {
+          "subject": "summary",
+          "scope": "employee",
+          "predicate": "deadline_days",
+          "value": 5,
+          "unit": "day"
+        },
+        {
+          "subject": "summary",
+          "scope": "employee",
+          "predicate": "department",
+          "value": "комиссия разбора",
+          "unit": null
+        },
+        {
+          "subject": "summary",
+          "scope": "employee",
+          "predicate": "condition",
+          "value": "отметка о восстановлении",
+          "unit": null
+        }
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null,
+      "sha256": "6a242d818e404951166f378b6f904c07d44ef83e8fd59ff9be71b4f7858573f0"
+    },
+    {
+      "source_id": "demo-equipment",
+      "document_id": "laptop",
+      "version_id": "v1",
+      "topic_id": "equipment",
+      "title": "Выдача ноутбука",
+      "body": "Выдача ноутбука. Рабочий ноутбук передают сотруднику по акту. При получении проверяют комплектность и состояние корпуса. Сотрудник сверяет инвентарную наклейку с записью в акте.\nСрок исполнения в календарных днях — 4. Ответственное подразделение — стол выдачи техники. Обязательное условие — заявка руководителя.\nПодготовка к выдаче. В карточке комплекта отдельно отражают блок питания, сумку и переходники. Если сотруднику предстоит работать попеременно в офисе и дома, специалист уточняет состав принадлежностей для каждого рабочего места. В акт попадают только фактически переданные предметы. При отсутствии принадлежности в карточке оставляют пометку о последующей выдаче.\nПриёмка на месте. Сотрудник осматривает крышку, петли и разъёмы, затем проверяет изображение и работу клавиатуры на учебном примере. Уже имеющиеся потёртости отмечают в разделе состояния. Если описание в акте расходится с результатом осмотра, специалист уточняет запись до подписания. Экземпляр акта остаётся в личном кабинете сотрудника.\nВозврат из поездки. При передаче ноутбука обратно на склад специалист открывает исходный акт и сопоставляет состав комплекта с перечнем выданных предметов. Принадлежности, полученные позднее, сверяют по дополнительной записи. Недостающие позиции отмечают отдельно от замечаний к состоянию техники. В результате в истории устройства видны изменения комплектации за весь период работы и дата фактического возврата каждого предмета.\nНа сотрудника выдаётся не более 1 рабочего ноутбука.",
+      "claims": [
+        {
+          "subject": "laptop",
+          "scope": "employee",
+          "predicate": "deadline_days",
+          "value": 4,
+          "unit": "day"
+        },
+        {
+          "subject": "laptop",
+          "scope": "employee",
+          "predicate": "department",
+          "value": "стол выдачи техники",
+          "unit": null
+        },
+        {
+          "subject": "laptop",
+          "scope": "employee",
+          "predicate": "condition",
+          "value": "заявка руководителя",
+          "unit": null
+        },
+        {
+          "subject": "laptop",
+          "scope": "employee",
+          "predicate": "device_limit",
+          "value": 1,
+          "unit": "piece"
+        }
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null,
+      "sha256": "0b531d03c0d7ab5484239248b1b186615b299314170d5ac56d79d08724383392"
+    },
+    {
+      "source_id": "demo-equipment",
+      "document_id": "printer",
+      "version_id": "v1",
+      "topic_id": "equipment",
+      "title": "Обслуживание принтера",
+      "body": "Обслуживание принтера. Заявку на обслуживание принтера оставляют в журнале техники. В описании отмечают качество печати. После обслуживания мастер прикладывает контрольный лист.\nСрок исполнения в календарных днях — 2. Ответственное подразделение — печатная мастерская. Обязательное условие — номер устройства.",
+      "claims": [
+        {
+          "subject": "printer",
+          "scope": "employee",
+          "predicate": "deadline_days",
+          "value": 2,
+          "unit": "day"
+        },
+        {
+          "subject": "printer",
+          "scope": "employee",
+          "predicate": "department",
+          "value": "печатная мастерская",
+          "unit": null
+        },
+        {
+          "subject": "printer",
+          "scope": "employee",
+          "predicate": "condition",
+          "value": "номер устройства",
+          "unit": null
+        }
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null,
+      "sha256": "d87f07872cfba08454a3fe3817c52faa97b51ab995f94716006ee61566dd545e"
+    },
+    {
+      "source_id": "demo-equipment",
+      "document_id": "monitor",
+      "version_id": "v1",
+      "topic_id": "equipment",
+      "title": "Замена монитора",
+      "body": "Замена монитора. Для замены монитора сотрудник оформляет обращение с описанием дефекта. Техник подбирает совместимый экран. Старое устройство возвращают по акту обмена.\nСрок исполнения в календарных днях — 3. Ответственное подразделение — мастерская экранов. Обязательное условие — заключение техника.",
+      "claims": [
+        {
+          "subject": "monitor",
+          "scope": "employee",
+          "predicate": "deadline_days",
+          "value": 3,
+          "unit": "day"
+        },
+        {
+          "subject": "monitor",
+          "scope": "employee",
+          "predicate": "department",
+          "value": "мастерская экранов",
+          "unit": null
+        },
+        {
+          "subject": "monitor",
+          "scope": "employee",
+          "predicate": "condition",
+          "value": "заключение техника",
+          "unit": null
+        }
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null,
+      "sha256": "ceeb35a111ad9ca05b87d74165ffd82efebbf0ec37dd6f8e32a32a4f50f536bf"
+    },
+    {
+      "source_id": "demo-equipment",
+      "document_id": "headset",
+      "version_id": "v1",
+      "topic_id": "equipment",
+      "title": "Получение гарнитуры",
+      "body": "Получение гарнитуры. Для переговоров сотруднику выдают гарнитуру. В карточке отмечают тип подключения. Получатель проверяет звук в тестовой комнате.\nСрок исполнения в календарных днях — 1. Ответственное подразделение — склад периферии. Обязательное условие — карточка рабочего места.",
+      "claims": [
+        {
+          "subject": "headset",
+          "scope": "employee",
+          "predicate": "deadline_days",
+          "value": 1,
+          "unit": "day"
+        },
+        {
+          "subject": "headset",
+          "scope": "employee",
+          "predicate": "department",
+          "value": "склад периферии",
+          "unit": null
+        },
+        {
+          "subject": "headset",
+          "scope": "employee",
+          "predicate": "condition",
+          "value": "карточка рабочего места",
+          "unit": null
+        }
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null,
+      "sha256": "530be3bff31edd84222e10e4561c1cb3c74a1f36ac497ca27426348ea18b102c"
+    },
+    {
+      "source_id": "demo-equipment",
+      "document_id": "projector",
+      "version_id": "v1",
+      "topic_id": "equipment",
+      "title": "Подготовка проектора",
+      "body": "Подготовка проектора. Для очной презентации заказывают проектор. Техник уточняет формат изображения и проверяет совместимость подключения. Результат проверки указывают в бронировании.\nСрок исполнения в календарных днях — 2. Ответственное подразделение — группа конференц-связи. Обязательное условие — бронь зала.",
+      "claims": [
+        {
+          "subject": "projector",
+          "scope": "employee",
+          "predicate": "deadline_days",
+          "value": 2,
+          "unit": "day"
+        },
+        {
+          "subject": "projector",
+          "scope": "employee",
+          "predicate": "department",
+          "value": "группа конференц-связи",
+          "unit": null
+        },
+        {
+          "subject": "projector",
+          "scope": "employee",
+          "predicate": "condition",
+          "value": "бронь зала",
+          "unit": null
+        }
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null,
+      "sha256": "b10ae92f13daf643b3c605c774704fb6e178fbf880d3037a279c6c4d8aabe7f7"
+    },
+    {
+      "source_id": "demo-internal",
+      "document_id": "room",
+      "version_id": "v1",
+      "topic_id": "internal",
+      "title": "Бронирование переговорной",
+      "body": "Бронирование переговорной. Организатор запрашивает переговорную через календарь. В брони указывают вместимость и время начала. При отмене встречи слот освобождают для коллег.\nСрок исполнения в календарных днях — 1. Ответственное подразделение — секретариат. Обязательное условие — повестка встречи.\nДля гибридной встречи организатор отмечает необходимость связи с удалёнными участниками. Если выбранное помещение не поддерживает такой формат, секретариат предлагает другой зал. После переноса организатор обновляет приглашение в календаре. При повторяющихся встречах изменение отдельной даты не затрагивает остальные бронирования серии.",
+      "claims": [
+        {
+          "subject": "room",
+          "scope": "employee",
+          "predicate": "deadline_days",
+          "value": 1,
+          "unit": "day"
+        },
+        {
+          "subject": "room",
+          "scope": "employee",
+          "predicate": "department",
+          "value": "секретариат",
+          "unit": null
+        },
+        {
+          "subject": "room",
+          "scope": "employee",
+          "predicate": "condition",
+          "value": "повестка встречи",
+          "unit": null
+        }
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null,
+      "sha256": "7a9fa07f4816fed4f68802f4715cb0b243aac24b807ca8eee93c39c24419b5ef"
+    },
+    {
+      "source_id": "demo-internal",
+      "document_id": "minutes",
+      "version_id": "v1",
+      "topic_id": "internal",
+      "title": "Подготовка протокола",
+      "body": "Подготовка протокола. После совещания секретарь составляет протокол. Для каждого решения указывают исполнителя и дату контроля. Участники получают ссылку на итоговую запись.\nСрок исполнения в календарных днях — 3. Ответственное подразделение — секретариат. Обязательное условие — список решений.",
+      "claims": [
+        {
+          "subject": "minutes",
+          "scope": "employee",
+          "predicate": "deadline_days",
+          "value": 3,
+          "unit": "day"
+        },
+        {
+          "subject": "minutes",
+          "scope": "employee",
+          "predicate": "department",
+          "value": "секретариат",
+          "unit": null
+        },
+        {
+          "subject": "minutes",
+          "scope": "employee",
+          "predicate": "condition",
+          "value": "список решений",
+          "unit": null
+        }
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null,
+      "sha256": "1093c382e35ac68abec9ae5bd40a5536408bd1f3c7ce2f8d5f1e7469a5a664f5"
+    },
+    {
+      "source_id": "demo-internal",
+      "document_id": "supplies",
+      "version_id": "v1",
+      "topic_id": "internal",
+      "title": "Заказ канцтоваров",
+      "body": "Заказ канцтоваров. Канцелярские принадлежности заказывают на подразделение. Координатор объединяет потребности сотрудников по видам изделий. При получении он сверяет заказ с ведомостью.\nСрок исполнения в календарных днях — 5. Ответственное подразделение — хозяйственный отдел. Обязательное условие — сводная заявка отдела.",
+      "claims": [
+        {
+          "subject": "supplies",
+          "scope": "employee",
+          "predicate": "deadline_days",
+          "value": 5,
+          "unit": "day"
+        },
+        {
+          "subject": "supplies",
+          "scope": "employee",
+          "predicate": "department",
+          "value": "хозяйственный отдел",
+          "unit": null
+        },
+        {
+          "subject": "supplies",
+          "scope": "employee",
+          "predicate": "condition",
+          "value": "сводная заявка отдела",
+          "unit": null
+        }
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null,
+      "sha256": "28a62ab53c2802a1cc9a6e95c4e0a477e87dd99f09f39bb99c01a4d61f29108f"
+    },
+    {
+      "source_id": "demo-internal",
+      "document_id": "courier",
+      "version_id": "v1",
+      "topic_id": "internal",
+      "title": "Внутренняя доставка",
+      "body": "Внутренняя доставка. Пакеты между корпусами передают через внутреннюю доставку. В листе указывают подразделение назначения и пункт приёма. Получатель отмечает вручение в журнале.\nСрок исполнения в календарных днях — 2. Ответственное подразделение — курьерская группа. Обязательное условие — маршрутный лист.",
+      "claims": [
+        {
+          "subject": "courier",
+          "scope": "employee",
+          "predicate": "deadline_days",
+          "value": 2,
+          "unit": "day"
+        },
+        {
+          "subject": "courier",
+          "scope": "employee",
+          "predicate": "department",
+          "value": "курьерская группа",
+          "unit": null
+        },
+        {
+          "subject": "courier",
+          "scope": "employee",
+          "predicate": "condition",
+          "value": "маршрутный лист",
+          "unit": null
+        }
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null,
+      "sha256": "eec3e562a1840f523eb09216a2b4f6ad10782c240e13ff62dfdeae901b412879"
+    },
+    {
+      "source_id": "demo-internal",
+      "document_id": "idea",
+      "version_id": "v1",
+      "topic_id": "internal",
+      "title": "Разбор предложений",
+      "body": "Разбор предложений. Рационализаторское предложение подают через доску инициатив. Автор описывает текущую трудность и возможное изменение. Решение совета публикуют в карточке идеи.\nСрок исполнения в календарных днях — 8. Ответственное подразделение — совет улучшений. Обязательное условие — описание ожидаемой пользы.",
+      "claims": [
+        {
+          "subject": "idea",
+          "scope": "employee",
+          "predicate": "deadline_days",
+          "value": 8,
+          "unit": "day"
+        },
+        {
+          "subject": "idea",
+          "scope": "employee",
+          "predicate": "department",
+          "value": "совет улучшений",
+          "unit": null
+        },
+        {
+          "subject": "idea",
+          "scope": "employee",
+          "predicate": "condition",
+          "value": "описание ожидаемой пользы",
+          "unit": null
+        }
+      ],
+      "state": "active",
+      "valid_from": "2025-01-01T00:00:00Z",
+      "valid_to": null,
+      "sha256": "521836c0ea246402b29849394fc3276322ac3cd3877c50d203573cb01db08a3e"
+    }
+  ],
+  "facts": [
+    {
+      "subject": "guest",
+      "scope": "employee",
+      "predicate": "deadline_days",
+      "value": 1,
+      "unit": "day",
+      "datatype": "integer",
+      "source_id": "demo-access",
+      "document_id": "guest",
+      "version_id": "v1"
+    },
+    {
+      "subject": "guest",
+      "scope": "employee",
+      "predicate": "department",
+      "value": "бюро визитов",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-access",
+      "document_id": "guest",
+      "version_id": "v1"
+    },
+    {
+      "subject": "guest",
+      "scope": "employee",
+      "predicate": "condition",
+      "value": "заявка принимающей стороны",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-access",
+      "document_id": "guest",
+      "version_id": "v1"
+    },
+    {
+      "subject": "lost",
+      "scope": "employee",
+      "predicate": "deadline_days",
+      "value": 2,
+      "unit": "day",
+      "datatype": "integer",
+      "source_id": "demo-access",
+      "document_id": "lost",
+      "version_id": "v1"
+    },
+    {
+      "subject": "lost",
+      "scope": "employee",
+      "predicate": "department",
+      "value": "бюро пропусков",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-access",
+      "document_id": "lost",
+      "version_id": "v1"
+    },
+    {
+      "subject": "lost",
+      "scope": "employee",
+      "predicate": "condition",
+      "value": "отметка о блокировке",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-access",
+      "document_id": "lost",
+      "version_id": "v1"
+    },
+    {
+      "subject": "weekend",
+      "scope": "employee",
+      "predicate": "deadline_days",
+      "value": 2,
+      "unit": "day",
+      "datatype": "integer",
+      "source_id": "demo-access",
+      "document_id": "weekend",
+      "version_id": "v1"
+    },
+    {
+      "subject": "weekend",
+      "scope": "employee",
+      "predicate": "department",
+      "value": "служба режима",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-access",
+      "document_id": "weekend",
+      "version_id": "v1"
+    },
+    {
+      "subject": "weekend",
+      "scope": "employee",
+      "predicate": "condition",
+      "value": "согласие руководителя смены",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-access",
+      "document_id": "weekend",
+      "version_id": "v1"
+    },
+    {
+      "subject": "cargo",
+      "scope": "employee",
+      "predicate": "deadline_days",
+      "value": 1,
+      "unit": "day",
+      "datatype": "integer",
+      "source_id": "demo-access",
+      "document_id": "cargo",
+      "version_id": "v1"
+    },
+    {
+      "subject": "cargo",
+      "scope": "employee",
+      "predicate": "department",
+      "value": "пост учёта",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-access",
+      "document_id": "cargo",
+      "version_id": "v1"
+    },
+    {
+      "subject": "cargo",
+      "scope": "employee",
+      "predicate": "condition",
+      "value": "накладная на вынос",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-access",
+      "document_id": "cargo",
+      "version_id": "v1"
+    },
+    {
+      "subject": "folder",
+      "scope": "employee",
+      "predicate": "deadline_days",
+      "value": 2,
+      "unit": "day",
+      "datatype": "integer",
+      "source_id": "demo-rights",
+      "document_id": "folder",
+      "version_id": "v1"
+    },
+    {
+      "subject": "folder",
+      "scope": "employee",
+      "predicate": "department",
+      "value": "группа доступа",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-rights",
+      "document_id": "folder",
+      "version_id": "v1"
+    },
+    {
+      "subject": "folder",
+      "scope": "employee",
+      "predicate": "condition",
+      "value": "виза владельца папки",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-rights",
+      "document_id": "folder",
+      "version_id": "v1"
+    },
+    {
+      "subject": "folder",
+      "scope": "employee",
+      "predicate": "permission",
+      "value": "только чтение",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-rights",
+      "document_id": "folder",
+      "version_id": "v1"
+    },
+    {
+      "subject": "editor",
+      "scope": "employee",
+      "predicate": "deadline_days",
+      "value": 4,
+      "unit": "day",
+      "datatype": "integer",
+      "source_id": "demo-rights",
+      "document_id": "editor",
+      "version_id": "v1"
+    },
+    {
+      "subject": "editor",
+      "scope": "employee",
+      "predicate": "department",
+      "value": "группа доступа",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-rights",
+      "document_id": "editor",
+      "version_id": "v1"
+    },
+    {
+      "subject": "editor",
+      "scope": "employee",
+      "predicate": "condition",
+      "value": "пример рабочей задачи",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-rights",
+      "document_id": "editor",
+      "version_id": "v1"
+    },
+    {
+      "subject": "editor",
+      "scope": "employee",
+      "predicate": "permission",
+      "value": "изменять файлы проекта",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-rights",
+      "document_id": "editor",
+      "version_id": "v1"
+    },
+    {
+      "subject": "substitute",
+      "scope": "employee",
+      "predicate": "deadline_days",
+      "value": 3,
+      "unit": "day",
+      "datatype": "integer",
+      "source_id": "demo-rights",
+      "document_id": "substitute",
+      "version_id": "v1"
+    },
+    {
+      "subject": "substitute",
+      "scope": "employee",
+      "predicate": "department",
+      "value": "координатор ролей",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-rights",
+      "document_id": "substitute",
+      "version_id": "v1"
+    },
+    {
+      "subject": "substitute",
+      "scope": "employee",
+      "predicate": "condition",
+      "value": "приказ о замещении",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-rights",
+      "document_id": "substitute",
+      "version_id": "v1"
+    },
+    {
+      "subject": "close",
+      "scope": "employee",
+      "predicate": "deadline_days",
+      "value": 1,
+      "unit": "day",
+      "datatype": "integer",
+      "source_id": "demo-rights",
+      "document_id": "close",
+      "version_id": "v1"
+    },
+    {
+      "subject": "close",
+      "scope": "employee",
+      "predicate": "department",
+      "value": "служба каталогов",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-rights",
+      "document_id": "close",
+      "version_id": "v1"
+    },
+    {
+      "subject": "close",
+      "scope": "employee",
+      "predicate": "condition",
+      "value": "уведомление кадровой службы",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-rights",
+      "document_id": "close",
+      "version_id": "v1"
+    },
+    {
+      "subject": "review",
+      "scope": "employee",
+      "predicate": "deadline_days",
+      "value": 7,
+      "unit": "day",
+      "datatype": "integer",
+      "source_id": "demo-rights",
+      "document_id": "review",
+      "version_id": "v1"
+    },
+    {
+      "subject": "review",
+      "scope": "employee",
+      "predicate": "department",
+      "value": "комиссия доступа",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-rights",
+      "document_id": "review",
+      "version_id": "v1"
+    },
+    {
+      "subject": "review",
+      "scope": "employee",
+      "predicate": "condition",
+      "value": "ведомость действующих ролей",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-rights",
+      "document_id": "review",
+      "version_id": "v1"
+    },
+    {
+      "subject": "trip",
+      "scope": "employee",
+      "predicate": "notice_days",
+      "value": 5,
+      "unit": "day",
+      "datatype": "integer",
+      "source_id": "demo-leave",
+      "document_id": "trip",
+      "version_id": "v1"
+    },
+    {
+      "subject": "trip",
+      "scope": "employee",
+      "predicate": "department",
+      "value": "отдел командировок",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-leave",
+      "document_id": "trip",
+      "version_id": "v1"
+    },
+    {
+      "subject": "trip",
+      "scope": "employee",
+      "predicate": "condition",
+      "value": "маршрут поездки",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-leave",
+      "document_id": "trip",
+      "version_id": "v1"
+    },
+    {
+      "subject": "shift",
+      "scope": "employee",
+      "predicate": "notice_days",
+      "value": 3,
+      "unit": "day",
+      "datatype": "integer",
+      "source_id": "demo-leave",
+      "document_id": "shift",
+      "version_id": "v1"
+    },
+    {
+      "subject": "shift",
+      "scope": "employee",
+      "predicate": "department",
+      "value": "диспетчер смен",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-leave",
+      "document_id": "shift",
+      "version_id": "v1"
+    },
+    {
+      "subject": "shift",
+      "scope": "employee",
+      "predicate": "condition",
+      "value": "согласие второго участника",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-leave",
+      "document_id": "shift",
+      "version_id": "v1"
+    },
+    {
+      "subject": "dayoff",
+      "scope": "employee",
+      "predicate": "notice_days",
+      "value": 2,
+      "unit": "day",
+      "datatype": "integer",
+      "source_id": "demo-leave",
+      "document_id": "dayoff",
+      "version_id": "v1"
+    },
+    {
+      "subject": "dayoff",
+      "scope": "employee",
+      "predicate": "department",
+      "value": "кадровый отдел",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-leave",
+      "document_id": "dayoff",
+      "version_id": "v1"
+    },
+    {
+      "subject": "dayoff",
+      "scope": "employee",
+      "predicate": "condition",
+      "value": "запись о переработке",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-leave",
+      "document_id": "dayoff",
+      "version_id": "v1"
+    },
+    {
+      "subject": "move",
+      "scope": "employee",
+      "predicate": "notice_days",
+      "value": 10,
+      "unit": "day",
+      "datatype": "integer",
+      "source_id": "demo-leave",
+      "document_id": "move",
+      "version_id": "v1"
+    },
+    {
+      "subject": "move",
+      "scope": "employee",
+      "predicate": "department",
+      "value": "группа кадровых перемещений",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-leave",
+      "document_id": "move",
+      "version_id": "v1"
+    },
+    {
+      "subject": "move",
+      "scope": "employee",
+      "predicate": "condition",
+      "value": "приглашение нового отдела",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-leave",
+      "document_id": "move",
+      "version_id": "v1"
+    },
+    {
+      "subject": "media",
+      "scope": "employee",
+      "predicate": "deadline_days",
+      "value": 2,
+      "unit": "day",
+      "datatype": "integer",
+      "source_id": "demo-infosec",
+      "document_id": "media",
+      "version_id": "v1"
+    },
+    {
+      "subject": "media",
+      "scope": "employee",
+      "predicate": "department",
+      "value": "склад защищённых носителей",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-infosec",
+      "document_id": "media",
+      "version_id": "v1"
+    },
+    {
+      "subject": "media",
+      "scope": "employee",
+      "predicate": "condition",
+      "value": "номер проекта",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-infosec",
+      "document_id": "media",
+      "version_id": "v1"
+    },
+    {
+      "subject": "encrypt",
+      "scope": "employee",
+      "predicate": "deadline_days",
+      "value": 1,
+      "unit": "day",
+      "datatype": "integer",
+      "source_id": "demo-infosec",
+      "document_id": "encrypt",
+      "version_id": "v1"
+    },
+    {
+      "subject": "encrypt",
+      "scope": "employee",
+      "predicate": "department",
+      "value": "группа защиты файлов",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-infosec",
+      "document_id": "encrypt",
+      "version_id": "v1"
+    },
+    {
+      "subject": "encrypt",
+      "scope": "employee",
+      "predicate": "condition",
+      "value": "опись содержимого",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-infosec",
+      "document_id": "encrypt",
+      "version_id": "v1"
+    },
+    {
+      "subject": "mail",
+      "scope": "employee",
+      "predicate": "deadline_days",
+      "value": 3,
+      "unit": "day",
+      "datatype": "integer",
+      "source_id": "demo-infosec",
+      "document_id": "mail",
+      "version_id": "v1"
+    },
+    {
+      "subject": "mail",
+      "scope": "employee",
+      "predicate": "department",
+      "value": "редакция уведомлений",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-infosec",
+      "document_id": "mail",
+      "version_id": "v1"
+    },
+    {
+      "subject": "mail",
+      "scope": "employee",
+      "predicate": "condition",
+      "value": "перечень адресатов",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-infosec",
+      "document_id": "mail",
+      "version_id": "v1"
+    },
+    {
+      "subject": "label",
+      "scope": "employee",
+      "predicate": "deadline_days",
+      "value": 2,
+      "unit": "day",
+      "datatype": "integer",
+      "source_id": "demo-infosec",
+      "document_id": "label",
+      "version_id": "v1"
+    },
+    {
+      "subject": "label",
+      "scope": "employee",
+      "predicate": "department",
+      "value": "бюро классификации",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-infosec",
+      "document_id": "label",
+      "version_id": "v1"
+    },
+    {
+      "subject": "label",
+      "scope": "employee",
+      "predicate": "condition",
+      "value": "описание назначения",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-infosec",
+      "document_id": "label",
+      "version_id": "v1"
+    },
+    {
+      "subject": "training",
+      "scope": "employee",
+      "predicate": "deadline_days",
+      "value": 5,
+      "unit": "day",
+      "datatype": "integer",
+      "source_id": "demo-infosec",
+      "document_id": "training",
+      "version_id": "v1"
+    },
+    {
+      "subject": "training",
+      "scope": "employee",
+      "predicate": "department",
+      "value": "учебный центр",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-infosec",
+      "document_id": "training",
+      "version_id": "v1"
+    },
+    {
+      "subject": "training",
+      "scope": "employee",
+      "predicate": "condition",
+      "value": "пройденный вводный курс",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-infosec",
+      "document_id": "training",
+      "version_id": "v1"
+    },
+    {
+      "subject": "form",
+      "scope": "employee",
+      "predicate": "deadline_days",
+      "value": 4,
+      "unit": "day",
+      "datatype": "integer",
+      "source_id": "demo-privacy",
+      "document_id": "form",
+      "version_id": "v1"
+    },
+    {
+      "subject": "form",
+      "scope": "employee",
+      "predicate": "department",
+      "value": "бюро приватности",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-privacy",
+      "document_id": "form",
+      "version_id": "v1"
+    },
+    {
+      "subject": "form",
+      "scope": "employee",
+      "predicate": "condition",
+      "value": "обоснование каждого поля",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-privacy",
+      "document_id": "form",
+      "version_id": "v1"
+    },
+    {
+      "subject": "correct",
+      "scope": "employee",
+      "predicate": "deadline_days",
+      "value": 3,
+      "unit": "day",
+      "datatype": "integer",
+      "source_id": "demo-privacy",
+      "document_id": "correct",
+      "version_id": "v1"
+    },
+    {
+      "subject": "correct",
+      "scope": "employee",
+      "predicate": "department",
+      "value": "служба справочника",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-privacy",
+      "document_id": "correct",
+      "version_id": "v1"
+    },
+    {
+      "subject": "correct",
+      "scope": "employee",
+      "predicate": "condition",
+      "value": "заявление владельца записи",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-privacy",
+      "document_id": "correct",
+      "version_id": "v1"
+    },
+    {
+      "subject": "anon",
+      "scope": "employee",
+      "predicate": "deadline_days",
+      "value": 6,
+      "unit": "day",
+      "datatype": "integer",
+      "source_id": "demo-privacy",
+      "document_id": "anon",
+      "version_id": "v1"
+    },
+    {
+      "subject": "anon",
+      "scope": "employee",
+      "predicate": "department",
+      "value": "группа аналитики",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-privacy",
+      "document_id": "anon",
+      "version_id": "v1"
+    },
+    {
+      "subject": "anon",
+      "scope": "employee",
+      "predicate": "condition",
+      "value": "карта замен",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-privacy",
+      "document_id": "anon",
+      "version_id": "v1"
+    },
+    {
+      "subject": "photo",
+      "scope": "employee",
+      "predicate": "deadline_days",
+      "value": 2,
+      "unit": "day",
+      "datatype": "integer",
+      "source_id": "demo-privacy",
+      "document_id": "photo",
+      "version_id": "v1"
+    },
+    {
+      "subject": "photo",
+      "scope": "employee",
+      "predicate": "department",
+      "value": "редакция портала",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-privacy",
+      "document_id": "photo",
+      "version_id": "v1"
+    },
+    {
+      "subject": "photo",
+      "scope": "employee",
+      "predicate": "condition",
+      "value": "подтверждение участника",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-privacy",
+      "document_id": "photo",
+      "version_id": "v1"
+    },
+    {
+      "subject": "photo",
+      "scope": "employee",
+      "predicate": "permission",
+      "value": "только во внутреннем альбоме команды",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-privacy",
+      "document_id": "photo",
+      "version_id": "v1"
+    },
+    {
+      "subject": "extract",
+      "scope": "employee",
+      "predicate": "deadline_days",
+      "value": 5,
+      "unit": "day",
+      "datatype": "integer",
+      "source_id": "demo-privacy",
+      "document_id": "extract",
+      "version_id": "v1"
+    },
+    {
+      "subject": "extract",
+      "scope": "employee",
+      "predicate": "department",
+      "value": "бюро приватности",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-privacy",
+      "document_id": "extract",
+      "version_id": "v1"
+    },
+    {
+      "subject": "extract",
+      "scope": "employee",
+      "predicate": "condition",
+      "value": "запрос через личный кабинет",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-privacy",
+      "document_id": "extract",
+      "version_id": "v1"
+    },
+    {
+      "subject": "report",
+      "scope": "employee",
+      "predicate": "deadline_days",
+      "value": 1,
+      "unit": "day",
+      "datatype": "integer",
+      "source_id": "demo-incident",
+      "document_id": "report",
+      "version_id": "v1"
+    },
+    {
+      "subject": "report",
+      "scope": "employee",
+      "predicate": "department",
+      "value": "дежурная группа",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-incident",
+      "document_id": "report",
+      "version_id": "v1"
+    },
+    {
+      "subject": "report",
+      "scope": "employee",
+      "predicate": "condition",
+      "value": "описание наблюдаемого события",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-incident",
+      "document_id": "report",
+      "version_id": "v1"
+    },
+    {
+      "subject": "triage",
+      "scope": "employee",
+      "predicate": "deadline_days",
+      "value": 2,
+      "unit": "day",
+      "datatype": "integer",
+      "source_id": "demo-incident",
+      "document_id": "triage",
+      "version_id": "v1"
+    },
+    {
+      "subject": "triage",
+      "scope": "employee",
+      "predicate": "department",
+      "value": "группа разбора",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-incident",
+      "document_id": "triage",
+      "version_id": "v1"
+    },
+    {
+      "subject": "triage",
+      "scope": "employee",
+      "predicate": "condition",
+      "value": "номер обращения",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-incident",
+      "document_id": "triage",
+      "version_id": "v1"
+    },
+    {
+      "subject": "letter",
+      "scope": "employee",
+      "predicate": "deadline_days",
+      "value": 3,
+      "unit": "day",
+      "datatype": "integer",
+      "source_id": "demo-incident",
+      "document_id": "letter",
+      "version_id": "v1"
+    },
+    {
+      "subject": "letter",
+      "scope": "employee",
+      "predicate": "department",
+      "value": "служба почты",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-incident",
+      "document_id": "letter",
+      "version_id": "v1"
+    },
+    {
+      "subject": "letter",
+      "scope": "employee",
+      "predicate": "condition",
+      "value": "отметка в почтовом клиенте",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-incident",
+      "document_id": "letter",
+      "version_id": "v1"
+    },
+    {
+      "subject": "notify",
+      "scope": "employee",
+      "predicate": "deadline_days",
+      "value": 1,
+      "unit": "day",
+      "datatype": "integer",
+      "source_id": "demo-incident",
+      "document_id": "notify",
+      "version_id": "v1"
+    },
+    {
+      "subject": "notify",
+      "scope": "employee",
+      "predicate": "department",
+      "value": "центр оповещения",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-incident",
+      "document_id": "notify",
+      "version_id": "v1"
+    },
+    {
+      "subject": "notify",
+      "scope": "employee",
+      "predicate": "condition",
+      "value": "подтверждение диспетчера",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-incident",
+      "document_id": "notify",
+      "version_id": "v1"
+    },
+    {
+      "subject": "summary",
+      "scope": "employee",
+      "predicate": "deadline_days",
+      "value": 5,
+      "unit": "day",
+      "datatype": "integer",
+      "source_id": "demo-incident",
+      "document_id": "summary",
+      "version_id": "v1"
+    },
+    {
+      "subject": "summary",
+      "scope": "employee",
+      "predicate": "department",
+      "value": "комиссия разбора",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-incident",
+      "document_id": "summary",
+      "version_id": "v1"
+    },
+    {
+      "subject": "summary",
+      "scope": "employee",
+      "predicate": "condition",
+      "value": "отметка о восстановлении",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-incident",
+      "document_id": "summary",
+      "version_id": "v1"
+    },
+    {
+      "subject": "laptop",
+      "scope": "employee",
+      "predicate": "deadline_days",
+      "value": 4,
+      "unit": "day",
+      "datatype": "integer",
+      "source_id": "demo-equipment",
+      "document_id": "laptop",
+      "version_id": "v1"
+    },
+    {
+      "subject": "laptop",
+      "scope": "employee",
+      "predicate": "department",
+      "value": "стол выдачи техники",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-equipment",
+      "document_id": "laptop",
+      "version_id": "v1"
+    },
+    {
+      "subject": "laptop",
+      "scope": "employee",
+      "predicate": "condition",
+      "value": "заявка руководителя",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-equipment",
+      "document_id": "laptop",
+      "version_id": "v1"
+    },
+    {
+      "subject": "laptop",
+      "scope": "employee",
+      "predicate": "device_limit",
+      "value": 1,
+      "unit": "piece",
+      "datatype": "integer",
+      "source_id": "demo-equipment",
+      "document_id": "laptop",
+      "version_id": "v1"
+    },
+    {
+      "subject": "printer",
+      "scope": "employee",
+      "predicate": "deadline_days",
+      "value": 2,
+      "unit": "day",
+      "datatype": "integer",
+      "source_id": "demo-equipment",
+      "document_id": "printer",
+      "version_id": "v1"
+    },
+    {
+      "subject": "printer",
+      "scope": "employee",
+      "predicate": "department",
+      "value": "печатная мастерская",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-equipment",
+      "document_id": "printer",
+      "version_id": "v1"
+    },
+    {
+      "subject": "printer",
+      "scope": "employee",
+      "predicate": "condition",
+      "value": "номер устройства",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-equipment",
+      "document_id": "printer",
+      "version_id": "v1"
+    },
+    {
+      "subject": "monitor",
+      "scope": "employee",
+      "predicate": "deadline_days",
+      "value": 3,
+      "unit": "day",
+      "datatype": "integer",
+      "source_id": "demo-equipment",
+      "document_id": "monitor",
+      "version_id": "v1"
+    },
+    {
+      "subject": "monitor",
+      "scope": "employee",
+      "predicate": "department",
+      "value": "мастерская экранов",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-equipment",
+      "document_id": "monitor",
+      "version_id": "v1"
+    },
+    {
+      "subject": "monitor",
+      "scope": "employee",
+      "predicate": "condition",
+      "value": "заключение техника",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-equipment",
+      "document_id": "monitor",
+      "version_id": "v1"
+    },
+    {
+      "subject": "headset",
+      "scope": "employee",
+      "predicate": "deadline_days",
+      "value": 1,
+      "unit": "day",
+      "datatype": "integer",
+      "source_id": "demo-equipment",
+      "document_id": "headset",
+      "version_id": "v1"
+    },
+    {
+      "subject": "headset",
+      "scope": "employee",
+      "predicate": "department",
+      "value": "склад периферии",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-equipment",
+      "document_id": "headset",
+      "version_id": "v1"
+    },
+    {
+      "subject": "headset",
+      "scope": "employee",
+      "predicate": "condition",
+      "value": "карточка рабочего места",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-equipment",
+      "document_id": "headset",
+      "version_id": "v1"
+    },
+    {
+      "subject": "projector",
+      "scope": "employee",
+      "predicate": "deadline_days",
+      "value": 2,
+      "unit": "day",
+      "datatype": "integer",
+      "source_id": "demo-equipment",
+      "document_id": "projector",
+      "version_id": "v1"
+    },
+    {
+      "subject": "projector",
+      "scope": "employee",
+      "predicate": "department",
+      "value": "группа конференц-связи",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-equipment",
+      "document_id": "projector",
+      "version_id": "v1"
+    },
+    {
+      "subject": "projector",
+      "scope": "employee",
+      "predicate": "condition",
+      "value": "бронь зала",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-equipment",
+      "document_id": "projector",
+      "version_id": "v1"
+    },
+    {
+      "subject": "room",
+      "scope": "employee",
+      "predicate": "deadline_days",
+      "value": 1,
+      "unit": "day",
+      "datatype": "integer",
+      "source_id": "demo-internal",
+      "document_id": "room",
+      "version_id": "v1"
+    },
+    {
+      "subject": "room",
+      "scope": "employee",
+      "predicate": "department",
+      "value": "секретариат",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-internal",
+      "document_id": "room",
+      "version_id": "v1"
+    },
+    {
+      "subject": "room",
+      "scope": "employee",
+      "predicate": "condition",
+      "value": "повестка встречи",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-internal",
+      "document_id": "room",
+      "version_id": "v1"
+    },
+    {
+      "subject": "minutes",
+      "scope": "employee",
+      "predicate": "deadline_days",
+      "value": 3,
+      "unit": "day",
+      "datatype": "integer",
+      "source_id": "demo-internal",
+      "document_id": "minutes",
+      "version_id": "v1"
+    },
+    {
+      "subject": "minutes",
+      "scope": "employee",
+      "predicate": "department",
+      "value": "секретариат",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-internal",
+      "document_id": "minutes",
+      "version_id": "v1"
+    },
+    {
+      "subject": "minutes",
+      "scope": "employee",
+      "predicate": "condition",
+      "value": "список решений",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-internal",
+      "document_id": "minutes",
+      "version_id": "v1"
+    },
+    {
+      "subject": "supplies",
+      "scope": "employee",
+      "predicate": "deadline_days",
+      "value": 5,
+      "unit": "day",
+      "datatype": "integer",
+      "source_id": "demo-internal",
+      "document_id": "supplies",
+      "version_id": "v1"
+    },
+    {
+      "subject": "supplies",
+      "scope": "employee",
+      "predicate": "department",
+      "value": "хозяйственный отдел",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-internal",
+      "document_id": "supplies",
+      "version_id": "v1"
+    },
+    {
+      "subject": "supplies",
+      "scope": "employee",
+      "predicate": "condition",
+      "value": "сводная заявка отдела",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-internal",
+      "document_id": "supplies",
+      "version_id": "v1"
+    },
+    {
+      "subject": "courier",
+      "scope": "employee",
+      "predicate": "deadline_days",
+      "value": 2,
+      "unit": "day",
+      "datatype": "integer",
+      "source_id": "demo-internal",
+      "document_id": "courier",
+      "version_id": "v1"
+    },
+    {
+      "subject": "courier",
+      "scope": "employee",
+      "predicate": "department",
+      "value": "курьерская группа",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-internal",
+      "document_id": "courier",
+      "version_id": "v1"
+    },
+    {
+      "subject": "courier",
+      "scope": "employee",
+      "predicate": "condition",
+      "value": "маршрутный лист",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-internal",
+      "document_id": "courier",
+      "version_id": "v1"
+    },
+    {
+      "subject": "idea",
+      "scope": "employee",
+      "predicate": "deadline_days",
+      "value": 8,
+      "unit": "day",
+      "datatype": "integer",
+      "source_id": "demo-internal",
+      "document_id": "idea",
+      "version_id": "v1"
+    },
+    {
+      "subject": "idea",
+      "scope": "employee",
+      "predicate": "department",
+      "value": "совет улучшений",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-internal",
+      "document_id": "idea",
+      "version_id": "v1"
+    },
+    {
+      "subject": "idea",
+      "scope": "employee",
+      "predicate": "condition",
+      "value": "описание ожидаемой пользы",
+      "unit": null,
+      "datatype": "string",
+      "source_id": "demo-internal",
+      "document_id": "idea",
+      "version_id": "v1"
+    }
+  ]
+}

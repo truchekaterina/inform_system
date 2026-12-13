@@ -54,6 +54,7 @@ class Settings:
     worker_retry_delay_seconds: float = 1.0
     worker_max_cycle_attempts: int = 2
     model_type: str = "template"
+    deepseek_demo_only: bool = False
     deepseek_api_key: str | None = field(default=None, repr=False)
     deepseek_base_url: str = DEEPSEEK_URL
     deepseek_model: str = "deepseek-flash"
@@ -65,6 +66,10 @@ class Settings:
         if self.model_type not in ("template", "deepseek"):
             raise ConfigError("MODEL_TYPE должен быть template или deepseek")
         if self.model_type == "deepseek":
+            if not self.deepseek_demo_only or self.app_env != "local" or (
+                self.app_origin != "https://localhost:8443"
+            ):
+                raise ConfigError("DeepSeek доступен только на локальном учебном стенде")
             key = self.deepseek_api_key
             if not key or not all(33 <= ord(c) <= 126 for c in key):
                 raise ConfigError("Не задан или некорректен DEEPSEEK_API_KEY")
@@ -96,6 +101,7 @@ class Settings:
             raise ConfigError("Некорректный числовой параметр DeepSeek") from None
         return cls(
             model_type=mode,
+            deepseek_demo_only=os.environ.get("DEEPSEEK_DEMO_ONLY") == "1",
             deepseek_api_key=_optional("DEEPSEEK_API_KEY") if mode == "deepseek" else None,
             deepseek_base_url=os.environ.get("DEEPSEEK_BASE_URL", DEEPSEEK_URL).rstrip("/"),
             deepseek_model=os.environ.get("DEEPSEEK_MODEL", "deepseek-flash"),

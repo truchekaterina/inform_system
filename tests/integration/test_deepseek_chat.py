@@ -5,12 +5,12 @@ from uuid import uuid4
 import httpx
 import pytest
 from src.common.config import Settings
-from src.common.errors import Unavailable
+from src.common.errors import Forbidden, Unavailable
 from src.filter.adapters.deepseek import DeepSeekModel
 from src.filter.repositories.turns import DEFAULT_VISIBLE
 
 from tests.integration.test_chat_repository import DANGER_TEXT, account, add_document, service
-from tests.unit.test_deepseek import KEY, QUESTION, TEXT, completion
+from tests.unit.test_deepseek import ACCESS_QUESTIONS, DEMO_PROMPT, KEY, QUESTION, TEXT, completion
 
 pytestmark = pytest.mark.integration
 
@@ -18,6 +18,7 @@ pytestmark = pytest.mark.integration
 @pytest.fixture
 def external(filter_db, monkeypatch):
     monkeypatch.setenv("MODEL_TYPE", "deepseek")
+    monkeypatch.setenv("DEEPSEEK_DEMO_ONLY", "1")
     monkeypatch.setenv("DEEPSEEK_API_KEY", KEY)
     handler = Mock()
     model = Mock(wraps=DeepSeekModel(Settings.from_env(), transport=httpx.MockTransport(handler)))
@@ -36,7 +37,7 @@ def test_generation_after_commit(filter_db, external, owner):
             "SELECT 1 FROM pg_stat_activity WHERE usename='test_api' AND state='idle in transaction'"
         ).fetchone()
         messages = json.loads(request.content)["messages"]
-        assert json.loads(messages[1]["content"]) == {"question": QUESTION, "context": TEXT}
+        assert json.loads(messages[1]["content"]) == {"question": DEMO_PROMPT, "context": TEXT}
         return httpx.Response(200, json=completion())
 
     handler.side_effect = respond
@@ -81,17 +82,15 @@ def test_no_generation_on_denial(filter_db, owner, external, reason, monkeypatch
     handler.assert_not_called()
 
 
-def test_paraphrase_requires_explicit_permission(filter_db, owner, external):
+@pytest.mark.parametrize("question", ACCESS_QUESTIONS)
+def test_demonstration_paraphrases(filter_db, external, question):
     chat, model, handler = external
     handler.return_value = httpx.Response(200, json=completion())
-    employee = account(filter_db)
-    assert chat.ask(employee, uuid4(), "Когда мне выдадут пропуск?").text == "Три дня."
-    with pytest.raises(Unavailable):
-        chat.ask(employee, uuid4(), "Когда выдадут пропуск?")
-    assert model.generate.call_count == 2
+    assert chat.ask(account(filter_db), uuid4(), question).text == "Три дня."
+    model.generate.assert_called_once()
     handler.assert_called_once()
-    assert owner.execute("SELECT reason_code FROM security_events").fetchall() == [
-        ("technical_error",)]
+    data = json.loads(json.loads(handler.call_args.args[0].content)["messages"][1]["content"])
+    assert data == {"question": DEMO_PROMPT, "context": TEXT}
 
 
 def test_generating_failure(filter_db, external, monkeypatch):
@@ -137,7 +136,10 @@ def test_safe_error_without_fallback(filter_db, owner, external, status, caplog)
 def test_no_disclosure_of_new_trusted_version(filter_db, owner, external):
     chat, model, handler = external
     add_document(owner, body="Другой доверенный документ")
-    with pytest.raises(Unavailable):
+    with pytest.raises(Forbidden, match=DEFAULT_VISIBLE):
         chat.ask(account(filter_db), uuid4(), QUESTION)
     model.generate.assert_called_once()
     handler.assert_not_called()
+    assert owner.execute(
+        "SELECT reason_code, evidence_refs FROM security_events JOIN outbox USING(event_id)"
+    ).fetchone() == ("technical_error", ["external_transfer_denied"])
