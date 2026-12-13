@@ -35,7 +35,7 @@ class ChatResponse(BaseModel):
 
 def _message_view(item) -> dict[str, object]:
     return {"request_id": str(item.request_id), "created_at": item.created_at,
-            "topic_id": item.topic_id, "decision": item.decision,
+            "question": item.question, "topic_id": item.topic_id, "decision": item.decision,
             "visible_text": item.visible_text}
 
 

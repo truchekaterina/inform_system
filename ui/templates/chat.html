@@ -1,27 +1,14 @@
 {% extends "base.html" %}
 {% block content %}
-<section class="card">
-  <h1>Вопрос ассистенту</h1>
+<section class="card chat">
+  <h1>Помощник по регламентам</h1>
+  <p class="hint">Учебная база знаний · Используйте только вымышленные данные. Время указано на вашем устройстве.</p>
+  <div id="history-body" aria-label="Мои обращения" role="log">Загрузка переписки…</div>
+  <p id="chat-status" role="status"></p>
   <form id="chat-form">
-    <label for="question">Вопрос</label>
-    <textarea id="question" name="question" rows="4" maxlength="4096" required></textarea>
-    <button type="submit">Отправить</button>
+    <label for="question">Ваш вопрос</label>
+    <textarea id="question" name="question" rows="3" maxlength="4096" required placeholder="Например, сколько дней готовят проектор?"></textarea>
+    <button type="submit" disabled>Отправить</button>
   </form>
-  <p id="chat-status" class="hint" role="status"></p>
-  <article id="chat-answer" class="answer" hidden>
-    <h2>Ответ</h2>
-    <p id="chat-text"></p>
-  </article>
-</section>
-
-<section class="card">
-  <h1>Мои обращения</h1>
-  <table>
-    <thead><tr><th>Время</th><th>Тема</th><th>Решение</th><th>Текст</th></tr></thead>
-    <tbody id="history-body">
-      <tr><td colspan="4">Загрузка…</td></tr>
-    </tbody>
-  </table>
 </section>
 {% endblock %}
-

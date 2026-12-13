@@ -12,6 +12,7 @@
   <span class="brand">ИС «Вывод → Реестр»</span>
   {% if account %}
   <nav>
+    <span class="role">{{ {'employee':'Сотрудник','specialist':'Специалист ИБ','auditor':'Аудитор','admin':'Администратор'}[account.role] }}</span>
     {% if account.role == "employee" %}<a href="/chat">Обращения</a>{% endif %}
     {% if account.role in ("specialist", "auditor") %}<a href="/journal">Журнал</a>{% endif %}
     {% if account.role == "admin" %}<a href="/admin">Администрирование</a>{% endif %}
