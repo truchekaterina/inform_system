@@ -43,3 +43,26 @@ def test_review(review_db, embeddings):  # noqa: F811
         demo_payload(decision, enabled=True, api_key="dummy")
     stats = AdminRepository(sandbox).catalog()["stats"]
     assert stats["Доверенные"] == 3 and stats["С индексом"] == 1
+
+
+@pytest.mark.parametrize("ext", ["pdf", "docx", "txt"])
+def test_operator_cli_files(review_db, monkeypatch, capsys, ext):  # noqa: F811
+    import io
+    import json
+    import sys
+
+    from src.filter import cli
+
+    from tests.unit.test_document_text import docx, pdf
+
+    data = {"txt": lambda: b"Policy", "pdf": pdf, "docx": docx}[ext]()
+    monkeypatch.setattr(cli, "_db", lambda: review_db)
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(data)))
+    assert cli.main(["import-document", "--name", "sample." + ext, "--source", "hr",
+                     "--document", "extra", "--version", "v1", "--topic", "access",
+                     "--title", "Test"]) == 0
+    version = json.loads(capsys.readouterr().out)["id"]
+    assert cli.main(["inspect-document", version]) == 0
+    status = json.loads(capsys.readouterr().out)
+    assert not status["in_manifest"] and status["chunks"] == 0
+    assert cli.main(["approve-document", version, "--fingerprint", status["fingerprint"]]) == 1
