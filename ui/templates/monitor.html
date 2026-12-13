@@ -2,6 +2,10 @@
   <div class="heading"><h2>Состояние компонентов</h2></div>
   <dl>
     <dt>Filter и база знаний</dt><dd>{{ 'Готовы' if ready else 'Готовность не подтверждена' }}</dd>
+    <dt>База Filter</dt><dd>Запрос выполнен</dd>
+    <dt>Worker</dt><dd>{% if heartbeat_age is none %}Нет сигнала{% else %}{{ 'Сигнал устарел' if heartbeat_age > 45 else 'На связи' }} · {{ heartbeat_age }} с назад{% endif %}</dd>
+    <dt>Старейшее ожидание</dt><dd>{{ pending_age ~ ' с' if pending_age is not none else 'Очередь свободна' }}</dd>
+    <dt>Последний сбой (UTC)</dt><dd>{{ last_error or 'Нет зарегистрированных сбоев' }}</dd>
     <dt>Registry</dt><dd>{{ 'Доступен' if registry else 'Связь не подтверждена' }}</dd>
     <dt>Ожидают доставки</dt><dd>{{ outbox.get('pending',0) }}</dd>
     <dt>Ошибки доставки</dt><dd>{{ outbox.get('failed',0) }}</dd>

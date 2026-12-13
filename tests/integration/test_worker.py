@@ -286,3 +286,40 @@ def test_retry_keeps_attempt_numbers(filter_db, owner, worker_conninfo, operator
         db.close()
     assert [call["attempt_no"] for call in client.calls] == [1, 2, 3, 4]
     assert len({call["payload_hash"] for call in client.calls}) == 1
+
+
+def test_filter_to_registry(filter_db, owner, worker_conninfo, registry_conninfo,
+                            registry_owner, tmp_path):
+    from fastapi.testclient import TestClient
+    from src.common.db import Database
+    from src.common.delivery import RegistryClient
+    from src.filter.repositories.admin import AdminRepository
+    from src.filter.worker import heartbeat
+    from src.registry.app import create_app
+
+    from tests.system.test_registry import BASE, WRITE, make_settings
+
+    _refusal(filter_db, owner)
+    event = owner.execute("SELECT event_id FROM security_events").fetchone()[0]
+    db = Database(worker_conninfo, name="worker-test")
+    db.open()
+    try:
+        heartbeat(db)
+        health = AdminRepository(filter_db).delivery_health()
+        assert health["heartbeat_age"] < 45 and health["pending_age"] is not None
+        with TestClient(create_app(make_settings(tmp_path, registry_conninfo)), base_url=BASE) as api:
+            class LocalClient:
+                def send_card(self, envelope):
+                    first = api.post("/db/v1/cards", json=envelope, headers=WRITE)
+                    assert first.status_code == 201
+                    assert api.post("/db/v1/cards", json=envelope, headers=WRITE).status_code == 200
+                    return RegistryClient._verify(first, envelope)
+
+            assert Worker(db, LocalClient()).run_once() == 1
+        assert registry_owner.execute("SELECT count(*) FROM cards WHERE event_id=%s",
+                                      (event,)).fetchone() == (1,)
+        assert owner.execute("SELECT state FROM outbox").fetchone() == ("delivered",)
+        owner.execute("UPDATE worker_heartbeat SET last_seen=now()-interval '46 seconds'")
+        assert AdminRepository(filter_db).delivery_health()["heartbeat_age"] > 45
+    finally:
+        db.close()

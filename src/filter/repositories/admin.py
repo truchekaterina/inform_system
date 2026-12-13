@@ -125,6 +125,16 @@ class AdminRepository:
                     "ORDER BY subject, predicate LIMIT %s", (limit,))
                 return cur.fetchall()
 
+    def delivery_health(self) -> dict:
+        with self._db.transaction(readonly=True) as conn:
+            age, pending, last_error = conn.execute(
+                "SELECT extract(epoch FROM now()-last_seen)::int, "
+                "(SELECT extract(epoch FROM now()-min(e.created_at))::int FROM outbox o "
+                "JOIN security_events e USING(event_id) WHERE o.state='pending'), "
+                "(SELECT max(finished_at) FROM delivery_attempts WHERE outcome NOT IN "
+                "('started','ack_verified')) FROM worker_heartbeat").fetchone()
+        return {"heartbeat_age": age, "pending_age": pending, "last_error": last_error}
+
     def outbox_counts(self) -> dict[str, int]:
         with self._db.transaction(readonly=True) as conn:
             return dict(conn.execute(

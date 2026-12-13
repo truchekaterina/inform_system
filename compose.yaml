@@ -126,7 +126,16 @@ services:
       - service
       - database
     healthcheck:
-      test: ["CMD", "python", "-c", "import time;time.sleep(0.1)"]
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import psycopg
+          from src.common.config import Settings
+          with psycopg.connect(Settings.from_env().require_worker_db(), connect_timeout=3) as db:
+              ok = db.execute("SELECT last_seen >= now() - interval '45 seconds' FROM worker_heartbeat").fetchone()
+              raise SystemExit(0 if ok and ok[0] else 1)
       interval: 30s
       timeout: 5s
       retries: 3

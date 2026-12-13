@@ -237,6 +237,11 @@ class Worker:
             (uuid4(), action, str(event_id), Jsonb(details)))
 
 
+def heartbeat(db: Database) -> None:
+    with db.transaction() as conn:
+        conn.execute("UPDATE worker_heartbeat SET last_seen=clock_timestamp()")
+
+
 def run_forever(settings: Settings) -> None:
     configure()
     key = settings.write_key()
@@ -257,9 +262,13 @@ def run_forever(settings: Settings) -> None:
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     log.info("worker_started")
+    next_signal = 0.0
     try:
         while not stopping["flag"]:
             processed = worker.run_once()
+            if time.monotonic() >= next_signal:
+                heartbeat(db)
+                next_signal = time.monotonic() + 10
             if processed == 0:
                 time.sleep(settings.worker_poll_seconds)
     finally:

@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block head %}
+{% if section == 'delivery' %}<meta http-equiv="refresh" content="15">{% endif %}
 <link rel="stylesheet" href="/static/admin.css">
 <script defer src="/static/admin.js"></script>
 {% endblock %}

@@ -51,6 +51,7 @@ def admin_page(request: Request, section: Literal["overview", "knowledge", "sour
         context["ready"] = _ready(core)
         context["registry"] = _registry_ready(core)
         context["outbox"] = core.admin.outbox_counts()
+        context.update(core.admin.delivery_health())
     if section == "policy":
         context["versions"], context["total"] = core.admin.policy_versions(100)
     if section in ("overview", "policy"):

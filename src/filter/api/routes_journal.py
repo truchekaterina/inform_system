@@ -136,6 +136,6 @@ def monitoring_status(hours: int = Query(24, ge=1, le=720),
                       core: Core = Depends(get_core)):
     """Обезличенное состояние стенда для проверяющего и администратора."""
     summary = core.journal.monitoring(utcnow() - timedelta(hours=hours))
-    return {"since": summary["since"], "messages": summary["messages"],
+    return {**core.admin.delivery_health(), "queue": core.admin.outbox_counts(), "since": summary["since"], "messages": summary["messages"],
             "counts_by_reason": summary["events"],
             "registry_available": _registry_ready(core)}
