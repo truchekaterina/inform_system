@@ -1,0 +1,9 @@
+<section class="card">
+  <div class="heading"><h2>Состояние компонентов</h2></div>
+  <dl>
+    <dt>Filter и база знаний</dt><dd>{{ 'Готовы' if ready else 'Готовность не подтверждена' }}</dd>
+    <dt>Registry</dt><dd>{{ 'Доступен' if registry else 'Связь не подтверждена' }}</dd>
+    <dt>Ожидают доставки</dt><dd>{{ outbox.get('pending',0) }}</dd>
+    <dt>Ошибки доставки</dt><dd>{{ outbox.get('failed',0) }}</dd>
+  </dl>
+</section>

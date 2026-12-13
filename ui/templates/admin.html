@@ -13,10 +13,11 @@
   <div class="overline">Управление</div>
   <nav aria-label="Администрирование">
   {% for key, label, path in [
+    ('overview','Обзор','M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z'),
     ('knowledge','База знаний','M4 4h6l2 2 2-2h6v15h-6l-2 2-2-2H4z M12 6v15'),
     ('sources','Источники','M4 6c0-5 16-5 16 0s-16 5-16 0v12c0 5 16 5 16 0V6 M4 12c0 5 16 5 16 0'),
     ('policy','Политика','M12 2l8 3v6q0 7-8 11-8-4-8-11V5z M8 11l3 3 5-5'),
-    ('delivery','Доставка','M3 4l18 8-18 8 3-8z M6 12h15')] %}
+    ('delivery','Мониторинг','M3 4l18 8-18 8 3-8z M6 12h15')] %}
     <a href="/admin?section={{ key }}" {% if section == key %}aria-current="page"{% endif %}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="{{ path }}"/></svg>{{ label }}
     </a>
@@ -27,11 +28,18 @@
 <div id="loading" role="status" hidden>Открываем раздел…</div>
 {% if doc %}
   {% include "document.html" %}
-{% elif section == 'knowledge' %}
-  <h1>База знаний</h1>
+{% elif section in ('overview','knowledge') %}
+  <h1>{{ 'Обзор системы' if section == 'overview' else 'База знаний' }}</h1>
   <div class="metrics">
     {% for label,value in stats.items() %}<div><strong>{{ value }}</strong><span>{{ label }}</span></div>{% endfor %}
   </div>
+  {% if section == 'overview' %}
+  {% include 'monitor.html' %}
+  <section class="card"><h2>Активная политика</h2>
+  {% if policy %}<p class="mono">{{ policy.version_id }}</p>
+  <p>Порог серии — {{ policy.n }} за {{ policy.t_seconds }} с · Опасных фраз — {{ policy.phrases|length }}</p>
+  {% else %}<p>Нет действующей политики.</p>{% endif %}<a href="/admin?section=policy">Открыть настройки →</a></section>
+  {% else %}
   <section class="card">
     <div class="heading"><h2>Версии документов</h2><span id="matches" role="status">{{ documents|length }} из {{ documents|length }}</span></div>
     <div id="filters">
@@ -56,12 +64,14 @@
       </tr>
     {% endfor %}
     </tbody></table></div>
+    <div class="pager" hidden><button id="prev">Назад</button><span id="page"></span><button id="next">Далее</button></div>
     <p id="empty" {% if documents %}hidden{% endif %}>{{ 'Совпадений нет. Измените условия поиска.' if documents else 'В базе знаний пока нет документов.' }}</p>
   </section>
   <details class="card"><summary>Как добавить документ</summary>
     <p>Передайте оператору файл PDF, DOCX или TXT в UTF-8 до 5 МиБ. Объём извлечённого текста — до 16 КиБ. Для PDF нужен текстовый слой.</p>
     <p>Оператор загружает черновик через команду import-document. После индексации требуется отдельная проверка доверия. Передача нового документа во внешний сервис запрещена по умолчанию.</p>
   </details>
+  {% endif %}
 {% elif section == 'sources' %}
   <h1>Источники</h1>
   <section class="card scroll"><table>
@@ -76,7 +86,11 @@
   <p class="hint">Изменения источников и утверждение версий выполняет оператор.</p>
 {% elif section == 'policy' %}
 <section class="card">
-  <h1>Новая версия политики</h1>
+  <h1>Политика безопасности</h1>
+  <details><summary>История версий ({{ versions|length }} из {{ total }})</summary>
+  <table><thead><tr><th>Дата</th><th>Версия</th><th>Порог</th><th>Окно</th></tr></thead><tbody>
+  {% for v in versions %}<tr><td>{{ date(v.created_at) }}</td><td class="mono">{{ v.version_id }} {{ '· активна' if v.active }}</td><td>{{ v.n }}</td><td>{{ v.t_seconds }} с</td></tr>{% endfor %}
+  </tbody></table></details><h2>Новая версия политики</h2>
   {% if policy %}
   <p class="hint">Текущая версия: <span class="mono">{{ policy.version_id }}</span>,
     хеш: <span class="mono">{{ policy.content_hash }}</span></p>
@@ -102,7 +116,9 @@
   {% endif %}
 </section>
 {% else %}
-  <h1>Очередь доставки</h1>
+  <h1>Мониторинг</h1>
+  {% include "monitor.html" %}
+  <h2>Очередь доставки</h2>
   <section class="card"><table><thead><tr><th>Состояние</th><th>Количество</th></tr></thead>
     <tbody>{% for state,count in outbox.items() %}
     <tr><td>{{ {'pending':'Ожидает','sending':'Отправка','delivered':'Доставлено','failed':'Ошибка'}.get(state,state) }}</td><td>{{ count }}</td></tr>

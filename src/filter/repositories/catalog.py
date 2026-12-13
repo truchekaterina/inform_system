@@ -85,7 +85,7 @@ def catalog(conn: Connection) -> dict:
     def count(field=None):
         return len({(r["source_id"], r["document_id"]) for r in rows if not field or r[field]})
 
-    stats = {"Документы": count(), "Источники": len(sources),
+    stats = {"Документы": count(), "Темы": len({r["topic_id"] for r in rows}), "Источники": len(sources),
              "Действующие версии": sum(r["current"] for r in rows),
              "Фрагменты": sum(r["chunk_count"] for r in rows),
              "С индексом": count("indexed"),

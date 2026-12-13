@@ -4,6 +4,10 @@ const filters = document.getElementById("filters");
 if (filters) {
   const rows = [...document.querySelectorAll("#versions tr")];
   const [query, source, topic, state] = filters.querySelectorAll("input,select");
+  let page = 0;
+  const size = 10;
+  const prev = document.getElementById("prev");
+  const next = document.getElementById("next");
   function applyFilters() {
     const term = query.value.trim().toLocaleLowerCase("ru");
     let count = 0;
@@ -13,17 +17,27 @@ if (filters) {
         || Boolean(source.value && source.value !== data.source)
         || Boolean(topic.value && topic.value !== data.topic)
         || Boolean(state.value && ![data.trust, data.index].includes(state.value));
-      if (!row.hidden) count++;
+      if (!row.hidden) {
+        row.hidden = Math.floor(count / size) !== page;
+        count++;
+      }
     }
+    prev.disabled = page === 0;
+    next.disabled = (page + 1) * size >= count;
+    prev.parentElement.hidden = count <= size;
+    document.getElementById("page").textContent = (page + 1) + " / " + Math.ceil(count / size);
     document.getElementById("matches").textContent = count + " из " + rows.length;
     document.getElementById("empty").hidden = count !== 0;
   }
-  filters.addEventListener("input", applyFilters);
+  prev.onclick = () => { page--; applyFilters(); };
+  next.onclick = () => { page++; applyFilters(); };
+  filters.addEventListener("input", () => { page = 0; applyFilters(); });
   window.addEventListener("pageshow", applyFilters);
   document.getElementById("reset").addEventListener("click", () => {
     for (const field of [query, source, topic, state]) field.value = "";
-    applyFilters();
     query.focus();
+    page = 0;
+    applyFilters();
   });
 }
 

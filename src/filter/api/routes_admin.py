@@ -10,6 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from src.common.errors import NotFound
 from src.filter.api.deps import Core, admin_session, get_core
+from src.filter.api.routes_health import _ready
+from src.filter.api.routes_journal import _registry_ready
 from src.filter.api.security import require_csrf, require_origin
 from src.filter.domain.limits import (
     MAX_MARKERS,
@@ -39,15 +41,19 @@ class PolicyIn(BaseModel):
 
 
 @router.get("/admin", response_class=HTMLResponse)
-def admin_page(request: Request, section: Literal["knowledge", "sources", "policy", "delivery"] = "knowledge",
+def admin_page(request: Request, section: Literal["overview", "knowledge", "sources", "policy", "delivery"] = "overview",
                session: Session = Depends(admin_session),
                core: Core = Depends(get_core)):
     context = {"title": "Администрирование", "account": session.account, "section": section}
-    if section in ("knowledge", "sources"):
+    if section in ("overview", "knowledge", "sources"):
         context.update(core.admin.catalog())
-    elif section == "delivery":
+    if section in ("overview", "delivery"):
+        context["ready"] = _ready(core)
+        context["registry"] = _registry_ready(core)
         context["outbox"] = core.admin.outbox_counts()
-    else:
+    if section == "policy":
+        context["versions"], context["total"] = core.admin.policy_versions(100)
+    if section in ("overview", "policy"):
         context["policy"] = core.admin.active_policy()
     return request.app.state.templates.TemplateResponse(
         request=request, name="admin.html", context=context)

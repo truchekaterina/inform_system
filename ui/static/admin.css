@@ -7,7 +7,7 @@
   --accent: #2056b3;
 }
 .top { padding: .8rem 2rem; }
-.top nav { display: none; }
+.top nav a { display: none; }
 .brand { display: flex; align-items: center; gap: .75rem; }
 .brand::before { content: ""; background: #245bc1; width: 1.65rem; height: 1.65rem; border-radius: .45rem;
   box-shadow: inset 0 0 0 5px #245bc1, inset 0 0 0 7px white; }
@@ -25,7 +25,7 @@ svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width:
   width: 100%; max-width: 1550px; margin: 0 auto; padding: 1.7rem 2rem; }
 h1 { margin: 0; font-size: 1.65rem; letter-spacing: -.025em; overflow-wrap: anywhere; }
 h2 { margin: 0; font-size: 1.1rem; }
-.metrics { display: grid; grid-template-columns: repeat(7,1fr); gap: .65rem; }
+.metrics { display: grid; grid-template-columns: repeat(4,1fr); gap: .65rem; }
 .metrics div, .card { border-radius: 12px; background: white; border: 1px solid var(--border); box-shadow: 0 2px 3px #142b5005; }
 .metrics div { padding: .85rem; display: grid; align-content: start; gap: .18rem; font-size: .8rem; color: var(--muted); }
 .metrics strong { font-size: 1.55rem; font-weight: 650; color: var(--ink); }
@@ -59,7 +59,7 @@ summary { cursor: pointer; color: var(--accent); font-weight: 600; }
 @media (max-width: 1250px) {
   main { grid-template-columns: 180px minmax(0,1fr); }
   .workspace { padding: 1.2rem; }
-  .metrics { grid-template-columns: repeat(4,1fr); }
+
   .metrics div { display: flex; align-items: center; gap: .6rem; }
   .card { padding: .9rem; }
 }
