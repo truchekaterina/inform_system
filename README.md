@@ -17,8 +17,11 @@
 | CLI | `python -m src.filter.cli` | Операторские операции: retry, пользователи, политика |
 | UI | `ui/templates`, `ui/static` | Серверные шаблоны Jinja2, CSP, CSRF-токен |
 
-Слои фильтра: `api` → `services` → `domain`, доступ к PostgreSQL — только в `repositories`,
-внешняя модель — адаптер `src/filter/adapters/model.py` (имитация на синтетических данных).
+Рабочая среда — Windows, Docker Desktop и WSL. Filter использует локальную E5 на CPU
+(ONNX Runtime), точный поиск pgvector и граф RDFLib. Для генерации доступны
+TemplateModel и DeepSeek. Схема и алгоритмы в [путеводителе](docs/CODE_GUIDE.md).
+[Инструкция для пяти ролей](docs/USER_GUIDE.md) · [Защита](docs/DEMO_GUIDE.md) ·
+[Журнал испытаний](docs/TEST_LOG.md) · [Трассировка](docs/traceability.md).
 
 ## Стек
 
@@ -29,10 +32,42 @@
 ## Быстрый старт (Docker)
 
 ```powershell
-Copy-Item .env.example .env   # заполнить пароли и пути секретов
+# Только при первой установке. Python 3.12 и Docker Desktop с Linux-контейнерами.
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.lock
+.\.venv\Scripts\python.exe -m src.filter.adapters.e5
 .\scripts\setup.ps1          # сертификаты, служебные ключи, проверка compose
 .\scripts\start.ps1          # postgres, registry, filter, worker + provision, migrate, bootstrap
 ```
+
+После первого bootstrap на новой базе выполнить один раз:
+```powershell
+docker compose run --rm --no-deps --entrypoint python cli -m scripts.approve_demo
+.\.venv\Scripts\python.exe -m scripts.e5_host reindex-documents
+```
+
+На заполненном стенде достаточно `docker compose start`, остановка — `docker compose stop`.
+При обновлении выполнять по очереди, проверяя код возврата и читаемость обоих архивов до миграции:
+
+```powershell
+docker compose config --quiet
+.\scripts\backup.ps1
+docker compose build filter
+docker compose run --rm --no-deps migrate
+docker compose up -d --no-deps --force-recreate --wait worker filter
+docker compose ps
+```
+
+`setup.ps1` создаёт отсутствующий .env из .env.example. Существующий не заменять.
+Для автономной работы задать MODEL_TYPE=template. Для демонстрации внешнего сервиса
+задать MODEL_TYPE=deepseek, DEEPSEEK_DEMO_ONLY=1 и собственный DEEPSEEK_API_KEY
+локально. Применить через пересоздание Filter. Не публиковать .env, сертификаты и дампы.
+
+[Вход](https://localhost:8443/login) · [Чат](https://localhost:8443/chat) ·
+[Журнал](https://localhost:8443/journal) · [Управление](https://localhost:8443/admin).
+Импорт PDF/DOCX/TXT выполняет оператор через `cli import-document` с отдельным утверждением.
+Сотрудник задаёт вопрос, специалист проверяет доставку отказа, аудитор сверяет историю,
+администратор просматривает каталог и меняет политику.
 
 Интерфейс — https://localhost:8443. Демонстрационные учётные записи создаёт
 `scripts/bootstrap.py`; пароли берутся из `BOOTSTRAP_<LOGIN>_PASSWORD`. Остановка —
@@ -72,8 +107,7 @@ python -m pytest tests/unit tests/integration tests/system -q
   передаёт только вопрос.
 - Вопрос маскируется от чувствительных маркеров до записи в сообщение и карточку; при
   недоступной политике сохраняется нейтральный текст вместо вопроса.
-- Тема без совпадений ключевых слов получает запасную тему `other`, поиск идёт обычным
-  образом, а отсутствие документов даёт `no_context`.
+- Тему определяет сервер по первому результату E5. При пустой выдаче — other и no_context.
 - Сообщения, оставшиеся в `generating` после остановки процесса, закрываются при старте
   Filter событием `technical_error` и задачей очереди.
 - Изменение политики требует `expected_version_id`: устаревшая форма получает 409.
@@ -98,7 +132,9 @@ python -m pytest tests/unit tests/integration tests/system -q
 | `GET /api/v1/chat/messages` | сотрудник | своя история: `limit`, `offset` |
 | `GET /api/v1/chat/messages/{id}` | сотрудник | своя реплика, для чужой — 404 |
 | `GET /api/v1/journal`, `/{id}`, `/{id}/phrases`, `/{id}/delivery` | проверяющий | события, карточка, история L4, доставка |
-| `GET /api/v1/journal/summary`, `/api/v1/monitoring/status` | проверяющий, админ | сводка |
+| `GET /api/v1/journal/summary` | специалист и аудитор | сводка |
+| `POST /api/v1/journal/{id}/inspect` | специалист | проверка попыток с записью аудита |
+| `GET /api/v1/monitoring/status` | специалист, аудитор, админ | сводка |
 | `GET/PUT /api/v1/rules`, `GET /api/v1/rules/versions[/{id}]` | админ | активная политика и версии |
 | `GET /api/v1/sources`, `/documents`, `/knowledge/facts` | админ | доверенные данные без текстов |
 | `GET /healthz`, `/readyz` | локально | проверки живости и готовности |
@@ -109,11 +145,11 @@ python -m pytest tests/unit tests/integration tests/system -q
 
 ```powershell
 .\scripts\backup.ps1          # приостановить filter и worker, pg_dump -Fc обеих баз, SHA-256
-.\scripts\restore_check.ps1   # проверить суммы и восстановить копию в отдельные тестовые базы
+# Проверку восстановления выполнять на изолированном экземпляре по docs/TEST_LOG.md
 ```
 
 Копия сохраняется в `backups/<дата UTC>/` вместе с `backup_manifest.json`; результат
-сверки — `restore_check.json` рядом с копией. Рабочие базы при проверке не затрагиваются,
+сверки при использовании старого restore_check.ps1 — `restore_check.json`. Этот скрипт пересоздаёт базы *_restore_check и допустим только на специально выделенном стенде,
 Worker для восстановленных данных не запускается. Пароли передаются в контейнер через
 stdin и не попадают в командную строку и журнал.
 
@@ -138,8 +174,9 @@ PostgreSQL. Краткое объяснение алгоритмов для за
 
 ## Ограничения стенда
 
-- Модель и поиск — детерминированная имитация на синтетических документах; реальная LLM
-  не вызывается. Стенд принимает только синтетические данные.
+- Только синтетика. DeepSeek зависит от доступности API и получает фиксированное задание
+  без исходного вопроса. Поиск может ошибаться. Нет OCR и универсальной защиты от внедрения инструкций.
+- Платформа не сертифицирована. Испытания и порядок восстановления описаны в docs/TEST_LOG.md.
 - Квоты частоты обращений хранятся в памяти процесса: при нескольких экземплярах API
   нужен общий счётчик.
 - WORM-архив, репликация и fencing СУБД на стенде не развёрнуты; это указано в

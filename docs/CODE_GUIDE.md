@@ -3,6 +3,28 @@
 Документ для того, кто впервые открыл проект. Простыми словами: где логика, как
 проходит вопрос, что означают правила A, B и C и что менять для настройки.
 
+```mermaid
+flowchart TD
+ UI[Чат, журнал, управление] -->|HTTPS| F[Filter]
+ F --> E[E5 CPU] --> D[(PostgreSQL filter_db + pgvector)]
+ D --> V[Проверка manifest, SHA-256, RDFLib, правила A]
+ V -->|Допуск и запись generating| G{Выбранный адаптер}
+ G --> T[TemplateModel]
+ G -->|Разрешённый контекст и фиксированная задача| L[DeepSeek]
+ T --> O[Контроль ответа]
+ L --> O
+ O -->|Ответ| UI
+ V -->|Отказ| B[Правила C и B]
+ O -->|Блокировка| B
+ B --> Q[Outbox в filter_db] --> W[Worker] -->|HTTPS| R[Registry] --> RD[(PostgreSQL registry_db)]
+```
+
+Обе базы работают в одном PostgreSQL. Отказ, событие и задача фиксируются вместе.
+Точный косинусный поиск выбирает до трёх фрагментов E5 (384, порог 0,80).
+Проверяются все кандидаты, в генерацию попадают проверенные части ведущей темы.
+Административный каталог читает сводку 0011. Worker обновляет таблицу 0012
+после успешного цикла примерно каждые 10 с. CLI работает от отдельной роли БД.
+
 ## 1. Карта кода
 
 ```text
@@ -10,11 +32,11 @@ src/filter/api/          HTTP: страницы и JSON-маршруты (/api/v
 src/filter/services/     сценарий обработки вопроса (chat.py)
 src/filter/domain/       предметные правила без БД и HTTP
 src/filter/repositories/ SQL: снимок, сообщения, события, очередь, политика
-src/filter/adapters/     имитация модели (TemplateModel)
+src/filter/adapters/     E5, DeepSeek, TemplateModel и извлечение текста
 src/filter/worker.py     доставка карточек в реестр
 src/registry/            приём карточек (/db/v1/cards) и выгрузка
 src/common/              конфигурация, БД, ошибки, контракты, middleware
-ui/                      шаблоны Jinja2 и один файл JavaScript
+ui/                      шаблоны Jinja2 и локальные CSS и JavaScript
 ```
 
 Главное правило чтения: HTTP-слой ничего не решает, он только проверяет сессию, CSRF и
@@ -25,7 +47,7 @@ ui/                      шаблоны Jinja2 и один файл JavaScript
 `POST /api/v1/chat/messages` → `routes_chat.send_message()` → `ChatService.ask()`:
 
 1. `RateWindow.hit()` — не больше 30 обращений в минуту на сотрудника.
-2. `ChatRepository.load(question)` — один снимок в транзакции `REPEATABLE READ`:
+2. E5 векторизует вопрос локально. `ChatRepository.load(query)` — один снимок в транзакции `REPEATABLE READ`:
    активная политика, темы, найденные документы, manifest источников, факты графа.
    Время запроса (`request_time`) фиксируется один раз в PostgreSQL.
 3. `PolicySnapshot.redact(question)` — маркеры из вопроса заменяются на `[СКРЫТО]`
