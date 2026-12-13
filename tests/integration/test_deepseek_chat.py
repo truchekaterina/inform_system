@@ -81,6 +81,19 @@ def test_no_generation_on_denial(filter_db, owner, external, reason, monkeypatch
     handler.assert_not_called()
 
 
+def test_paraphrase_requires_explicit_permission(filter_db, owner, external):
+    chat, model, handler = external
+    handler.return_value = httpx.Response(200, json=completion())
+    employee = account(filter_db)
+    assert chat.ask(employee, uuid4(), "Когда мне выдадут пропуск?").text == "Три дня."
+    with pytest.raises(Unavailable):
+        chat.ask(employee, uuid4(), "Когда выдадут пропуск?")
+    assert model.generate.call_count == 2
+    handler.assert_called_once()
+    assert owner.execute("SELECT reason_code FROM security_events").fetchall() == [
+        ("technical_error",)]
+
+
 def test_generating_failure(filter_db, external, monkeypatch):
     chat, model, handler = external
     monkeypatch.setattr(chat._repo, "mark_generating", Mock(side_effect=Unavailable("test")))

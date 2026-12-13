@@ -10,7 +10,7 @@ from src.filter.repositories.turns import DEFAULT_VISIBLE
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--paid", action="store_true", required=True,
                         help="разрешить один платный запрос к DeepSeek")
     parser.parse_args()
@@ -29,7 +29,7 @@ def main() -> int:
             reply = client.post("chat/messages", json={"question": "Какой срок оформления пропуска?"})
             reply.raise_for_status()
             text = reply.json()["visible_text"]
-            if not text or text == DEFAULT_VISIBLE:
+            if not isinstance(text, str) or not text.strip() or text.strip() == DEFAULT_VISIBLE:
                 sys.exit("Filter не выдал ответ.")
         finally:
             client.post("auth/logout").raise_for_status()
