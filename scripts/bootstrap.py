@@ -213,6 +213,12 @@ def _upsert_sources(conn, corpus: dict[str, Any],
         digest = canonical_hash(manifest)
         active = bool(source.get("active", True))
         parse_manifest(source["source_id"], manifest, manifest_version, digest, active)
+        # Повторный запуск стенда не должен откатывать операторское утверждение.
+        if conn.execute(
+            "SELECT 1 FROM audit_events a JOIN documents d ON d.document_version_id::text=a.target_id "
+            "WHERE a.action='document.approve' AND a.actor_type='operator' AND d.source_id=%s LIMIT 1",
+            (source["source_id"],)).fetchone():
+            continue
         updated = conn.execute(
             "INSERT INTO sources (source_id, name, active, manifest, manifest_version, "
             "updated_at, manifest_hash) VALUES (%s, %s, %s, %s, %s, %s, %s) "

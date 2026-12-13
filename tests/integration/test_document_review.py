@@ -12,12 +12,13 @@ from src.filter.repositories.snapshot import load_snapshot
 from src.filter.services.document_import import import_draft
 from src.filter.services.document_review import approve_document, index_document, inspect_document
 
-from tests.integration.test_demo41 import sandbox  # noqa: F401
+from tests.integration.test_demo41 import sandbox as review_db  # noqa: F401
 
 pytestmark = pytest.mark.integration
 
 
-def test_review(sandbox, embeddings):
+def test_review(review_db, embeddings):  # noqa: F811
+    sandbox = review_db
     args = (sandbox, ChunkKey("hr", "extra", "v1"), "access", "Срок",
             "test.txt", "Пропуск оформляют 3 дня.".encode())
     claims = [dict(subject="access", scope="employee", predicate="deadline_days", value=3, unit="day")]
@@ -32,6 +33,9 @@ def test_review(sandbox, embeddings):
     with pytest.raises(ImportFailure):
         approve_document(sandbox, version, "invalid")
     approve_document(sandbox, version, inspect_document(sandbox, version)["fingerprint"])
+    from scripts.bootstrap import bootstrap
+
+    bootstrap(sandbox)
     assert inspect_document(sandbox, version)["in_manifest"]
     after = load_snapshot(sandbox.conn, query, datetime.now(UTC))
     decision = admit(uuid4(), after, embeddings.offsets)

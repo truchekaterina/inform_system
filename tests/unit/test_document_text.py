@@ -4,8 +4,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 import pytest
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
-
-from src.filter.adapters.document_text import ImportFailure, MAX_UPLOAD, extract, read_upload
+from src.filter.adapters.document_text import MAX_UPLOAD, ImportFailure, extract, read_upload
 
 
 def pdf(blank=False):
