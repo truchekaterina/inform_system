@@ -1,0 +1,40 @@
+<a href="/admin">← База знаний</a>
+<h1>{{ doc.title }}</h1>
+<section class="card">
+  <div class="heading"><h2>Версия {{ doc.version_id }}</h2>{{ trust(doc) }}</div>
+  <dl>
+    <dt>Документ</dt><dd>{{ doc.document_id }}</dd>
+    <dt>Источник</dt><dd>{{ doc.source_name }} · {{ doc.source_id }}</dd>
+    <dt>Тема</dt><dd>{{ doc.topic_name }}</dd>
+    <dt>Период действия</dt><dd>{{ period(doc) }}</dd>
+    <dt>SHA-256 текста</dt><dd class="mono">{{ doc.claimed_hash }}</dd>
+    <dt>Внешняя передача</dt><dd>{{ transfer(doc) }} для этой версии и хеша</dd>
+  </dl>
+  <p class="hint">Доверие определяется по источнику и manifest. Перед генерацией система дополнительно проверяет контекст и факты графа.</p>
+</section>
+<section class="card">
+  <div class="heading"><h2>Векторный индекс</h2>{{ index(doc) }}</div>
+  <dl>
+    <dt>Фрагменты</dt><dd>{{ doc.chunk_count }}</dd>
+    <dt>Модель</dt><dd>{{ doc.model_id or '—' }}</dd>
+    <dt>Размерность</dt><dd>{{ doc.dimensions or '—' }}</dd>
+    <dt>Дата индексации</dt><dd>{{ date(doc.vectorized_at) }}</dd>
+  </dl>
+  <p class="hint">Роль администратора даёт доступ к метаданным. Тексты документа и фрагментов не отображаются.</p>
+</section>
+<section class="card scroll">
+  <h2>Структурированные утверждения</h2>
+  {% set labels = {'deadline_days':'Срок исполнения','notice_days':'Срок уведомления','condition':'Обязательное условие','department':'Ответственное подразделение','permission':'Разрешение','device_limit':'Лимит устройств'} %}
+  <table><thead><tr><th>Предмет</th><th>Свойство</th><th>Значение</th><th>Область</th></tr></thead>
+  <tbody>{% for c in doc.claims %}
+    <tr><td>{{ c.subject }}</td><td>{{ labels.get(c.predicate,c.predicate) }}</td><td>{{ c.value }} {{ {'day':'дн.', 'piece':'шт.'}.get(c.unit,c.unit or '') }}</td><td>{{ 'Сотрудник' if c.scope == 'employee' else c.scope }}</td></tr>
+  {% else %}<tr><td colspan="4">Утверждения пока не заданы.</td></tr>{% endfor %}</tbody></table>
+</section>
+<section class="card scroll">
+  <h2>История версий</h2>
+  <table><thead><tr><th>Версия</th><th>Добавлена</th><th>Срок действия</th><th>Доверие</th><th>Индекс</th></tr></thead>
+  <tbody>{% for d in history %}<tr>
+    <td><a href="/admin/documents/{{ d.document_version_id }}">{{ d.version_id }}</a></td>
+    <td>{{ date(d.registered_at) }}</td><td>{{ period(d) }}</td><td>{{ trust(d) }}</td><td>{{ index(d) }}</td>
+  </tr>{% endfor %}</tbody></table>
+</section>

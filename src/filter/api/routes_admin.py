@@ -1,7 +1,7 @@
 """Администрирование: политика (rules), источники, документы, факты, очередь."""
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -39,14 +39,33 @@ class PolicyIn(BaseModel):
 
 
 @router.get("/admin", response_class=HTMLResponse)
-def admin_page(request: Request, session: Session = Depends(admin_session),
+def admin_page(request: Request, section: Literal["knowledge", "sources", "policy", "delivery"] = "knowledge",
+               session: Session = Depends(admin_session),
                core: Core = Depends(get_core)):
+    context = {"title": "Администрирование", "account": session.account, "section": section}
+    if section in ("knowledge", "sources"):
+        context.update(core.admin.catalog())
+    elif section == "delivery":
+        context["outbox"] = core.admin.outbox_counts()
+    else:
+        context["policy"] = core.admin.active_policy()
+    return request.app.state.templates.TemplateResponse(
+        request=request, name="admin.html", context=context)
+
+
+@router.get("/admin/documents/{version}", response_class=HTMLResponse)
+def document_page(version: UUID, request: Request, session: Session = Depends(admin_session),
+                  core: Core = Depends(get_core)):
+    rows = core.admin.catalog()["documents"]
+    doc = next((r for r in rows if r["document_version_id"] == version), None)
+    if not doc:
+        raise NotFound("Версия документа не найдена")
+    history = [r for r in rows if r["source_id"] == doc["source_id"]
+               and r["document_id"] == doc["document_id"]]
     return request.app.state.templates.TemplateResponse(
         request=request, name="admin.html",
-        context={"title": "Администрирование", "account": session.account,
-                 "sources": core.admin.list_sources(),
-                 "outbox": core.admin.outbox_counts(),
-                 "policy": core.admin.active_policy()})
+        context={"title": doc["title"], "account": session.account, "section": "knowledge",
+                 "doc": doc, "history": sorted(history, key=lambda r: r["registered_at"], reverse=True)})
 
 
 @router.get("/api/v1/rules")

@@ -15,6 +15,7 @@ from psycopg.types.json import Jsonb
 from src.common.db import Database
 from src.common.errors import Conflict, NotFound
 from src.filter.domain.policy import PolicySnapshot
+from src.filter.repositories.catalog import catalog
 
 POLICY_LOCK_KEY = 7_401_005
 
@@ -96,12 +97,12 @@ class AdminRepository:
                         {"source_id": source_id, "active": active})
         return row[0]
 
+    def catalog(self) -> dict:
+        with self._db.transaction(readonly=True, isolation="REPEATABLE READ") as conn:
+            return catalog(conn)
+
     def list_sources(self) -> list[dict[str, Any]]:
-        with self._db.transaction(readonly=True) as conn:
-            with conn.cursor(row_factory=dict_row) as cur:
-                cur.execute("SELECT source_id, name, active, manifest_version, manifest_hash "
-                            "FROM sources ORDER BY source_id")
-                return cur.fetchall()
+        return self.catalog()["sources"]
 
     def list_documents(self, limit: int = 100) -> list[dict[str, Any]]:
         """Метаданные документов без текстов: только то, что нужно администратору."""

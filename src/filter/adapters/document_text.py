@@ -1,0 +1,143 @@
+"""Чтение локального файла из stdin без обращения к путям внутри документа."""
+import logging
+import re
+import subprocess
+import sys
+import unicodedata
+from io import BytesIO
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
+
+from defusedxml.ElementTree import fromstring
+
+from src.filter.domain.limits import MAX_DOCUMENT_BYTES
+
+MAX_UPLOAD = 5 * 1024 * 1024
+MAX_UNPACKED = 16 * 1024 * 1024
+MAX_PAGES = 60
+WORD = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+
+class ImportFailure(ValueError):
+    pass
+
+
+def _check_size(text: str) -> None:
+    if len(text.encode("utf-8")) > MAX_DOCUMENT_BYTES:
+        raise ImportFailure("Извлечённый текст превышает 16 КиБ.")
+
+
+def _docx(data: bytes) -> str:
+    if not data.startswith(b"PK\x03\x04"):
+        raise ImportFailure("Файл не является DOCX.")
+    with ZipFile(BytesIO(data)) as archive:
+        entries = archive.infolist()
+        names = {item.filename for item in entries}
+        if (len(entries) > 512 or len(names) != len(entries)
+                or sum(item.file_size for item in entries) > MAX_UNPACKED):
+            raise ImportFailure("Превышены ограничения распаковки DOCX или есть дубликаты.")
+        for item in entries:
+            name = item.filename.lower()
+            if (item.flag_bits & 1 or item.compress_type not in (ZIP_STORED, ZIP_DEFLATED)
+                    or name.startswith("/") or "\\" in name or ".." in name.split("/")
+                    or "vbaproject" in name or name.endswith((".exe", ".dll", ".js", ".bat"))
+                    or name.startswith(("word/embeddings/", "word/activex/"))):
+                raise ImportFailure("Недопустимый объект в DOCX.")
+        if archive.testzip() is not None:
+            raise ImportFailure("Повреждён архив DOCX.")
+        types = fromstring(archive.read("[Content_Types].xml"), forbid_dtd=True)
+        if not any(node.get("PartName") == "/word/document.xml" and node.get("ContentType")
+                   == "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"
+                   for node in types):
+            raise ImportFailure("Неподдерживаемый тип документа Word.")
+        links = fromstring(archive.read("_rels/.rels"), forbid_dtd=True)
+        if not any(link.get("Type", "").endswith("/officeDocument")
+                   and link.get("Target") in ("word/document.xml", "/word/document.xml")
+                   and link.get("TargetMode", "Internal") == "Internal" for link in links):
+            raise ImportFailure("Неверная структура DOCX.")
+        root = fromstring(archive.read("word/document.xml"), forbid_dtd=True)
+    body = root.find(WORD + "body")
+    if root.tag != WORD + "document" or body is None:
+        raise ImportFailure("В DOCX нет основного документа.")
+    lines = []
+    for paragraph in body.iter(WORD + "p"):
+        pieces = []
+        for node in paragraph.iter():
+            if node.tag == WORD + "t":
+                pieces.append(node.text or "")
+            elif node.tag in (WORD + "br", WORD + "tab", WORD + "cr"):
+                pieces.append(" " if node.tag == WORD + "tab" else "\n")
+        lines.append("".join(pieces))
+    return "\n".join(lines)
+
+
+def _pdf(data: bytes) -> str:
+    from pypdf import PdfReader
+
+    if not data.startswith(b"%PDF-") or not data.rstrip().endswith(b"%%EOF"):
+        raise ImportFailure("Некорректный PDF.")
+    reader = PdfReader(BytesIO(data), strict=True)
+    if reader.is_encrypted:
+        raise ImportFailure("Зашифрованный PDF не поддерживается.")
+    if len(reader.pages) > MAX_PAGES:
+        raise ImportFailure("Допускается не более 60 страниц PDF.")
+    result = []
+    for page in reader.pages:
+        text = page.extract_text()
+        if not text.strip():
+            raise ImportFailure("Страница PDF без извлекаемого текста. OCR не поддерживается.")
+        _check_size(text)
+        result.append(text)
+    return "\n".join(result)
+
+
+def extract(name: str, data: bytes) -> str:
+    if not data or len(data) > MAX_UPLOAD:
+        raise ImportFailure("Файл пуст или превышает 5 МиБ.")
+    if not re.fullmatch(r"[\w ()-][\w ().-]{0,150}\.(pdf|docx|txt)", name, re.I):
+        raise ImportFailure("Укажите имя без пути с расширением PDF, DOCX или TXT.")
+    ext = name.rsplit(".", 1)[1].lower()
+    try:
+        if ext == "txt":
+            text = data.decode("utf-8-sig")
+            if text.lstrip().startswith(("%PDF-", "MZ", "PK\x03\x04", "#!", "\x7fELF")):
+                raise ImportFailure("Ожидается текстовый файл UTF-8.")
+        else:
+            text = _pdf(data) if ext == "pdf" else _docx(data)
+        if not text.strip():
+            raise ImportFailure("В файле нет текста.")
+        if any(c not in "\r\n\t" and unicodedata.category(c) in ("Cc", "Cs") or c == "\ufffd"
+               for c in text):
+            raise ImportFailure("Недопустимые символы в тексте.")
+        _check_size(text)
+        return text
+    except ImportFailure:
+        raise
+    except Exception:  # noqa: BLE001 - ошибки парсеров не должны раскрывать содержимое
+        raise ImportFailure("Повреждённый документ или неверная кодировка. Для TXT нужен UTF-8.") from None
+
+
+def read_upload(name: str, data: bytes) -> str:
+    """Парсер работает отдельно от CLI, с ограничением времени и без параметров подключения."""
+    if len(data) > MAX_UPLOAD:
+        raise ImportFailure("Размер файла превышает 5 МиБ.")
+    try:
+        result = subprocess.run([sys.executable, "-m", "src.filter.adapters.document_text", name],
+                                input=data, capture_output=True, timeout=15, env={})
+    except subprocess.TimeoutExpired:
+        raise ImportFailure("Превышено время разбора файла.") from None
+    if result.returncode:
+        raise ImportFailure(result.stdout.decode() or "Не удалось безопасно разобрать документ.")
+    return result.stdout.decode()
+
+
+if __name__ == "__main__":
+    if sys.platform == "linux":
+        import resource
+
+        resource.setrlimit(resource.RLIMIT_AS, (384 << 20, 384 << 20))
+    logging.disable(logging.CRITICAL)
+    try:
+        sys.stdout.buffer.write(extract(sys.argv[1], sys.stdin.buffer.read(MAX_UPLOAD + 1)).encode())
+    except ImportFailure as error:
+        sys.stdout.buffer.write(str(error).encode())
+        sys.exit(1)

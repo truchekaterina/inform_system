@@ -1,25 +1,80 @@
 {% extends "base.html" %}
+{% block head %}
+<link rel="stylesheet" href="/static/admin.css">
+<script defer src="/static/admin.js"></script>
+{% endblock %}
+{% macro date(value) %}{{ value.strftime('%d.%m.%Y') if value else '—' }}{% endmacro %}
+{% macro trust(d) %}<span class="tag {{ 'ok' if d.trusted else 'wait' if d.trust == 'Ожидает утверждения' else 'bad' }}">{{ d.trust }}</span>{% endmacro %}
+{% macro index(d) %}<span class="tag {{ 'ok' if d.indexed else 'wait' }}">{{ d.index_status }}</span>{% endmacro %}
+{% macro period(d) %}{% if d.valid_from %}с {{ date(d.valid_from) }}{% if d.valid_to %} до {{ date(d.valid_to) }}{% endif %}{% else %}Не задан{% endif %}{% endmacro %}
+{% macro transfer(d) %}{{ 'Разрешена' if d.external else 'Запрещена' }}{% endmacro %}
 {% block content %}
-<section class="card">
-  <h1>Источники</h1>
-  <table>
-    <thead><tr><th>ID</th><th>Название</th><th>Активен</th><th>Версия manifest</th></tr></thead>
-    <tbody>
-    {% for source in sources %}
-      <tr>
-        <td class="mono">{{ source.source_id }}</td>
-        <td>{{ source.name }}</td>
-        <td>{{ "да" if source.active else "нет" }}</td>
-        <td class="mono">{{ source.manifest_version }}</td>
+<aside>
+  <div class="overline">Управление</div>
+  <nav aria-label="Администрирование">
+  {% for key, label, path in [
+    ('knowledge','База знаний','M4 4h6l2 2 2-2h6v15h-6l-2 2-2-2H4z M12 6v15'),
+    ('sources','Источники','M4 6c0-5 16-5 16 0s-16 5-16 0v12c0 5 16 5 16 0V6 M4 12c0 5 16 5 16 0'),
+    ('policy','Политика','M12 2l8 3v6q0 7-8 11-8-4-8-11V5z M8 11l3 3 5-5'),
+    ('delivery','Доставка','M3 4l18 8-18 8 3-8z M6 12h15')] %}
+    <a href="/admin?section={{ key }}" {% if section == key %}aria-current="page"{% endif %}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="{{ path }}"/></svg>{{ label }}
+    </a>
+  {% endfor %}
+  </nav>
+</aside>
+<div class="workspace">
+<div id="loading" role="status" hidden>Открываем раздел…</div>
+{% if doc %}
+  {% include "document.html" %}
+{% elif section == 'knowledge' %}
+  <h1>База знаний</h1>
+  <div class="metrics">
+    {% for label,value in stats.items() %}<div><strong>{{ value }}</strong><span>{{ label }}</span></div>{% endfor %}
+  </div>
+  <section class="card">
+    <div class="heading"><h2>Версии документов</h2><span id="matches" role="status">{{ documents|length }} из {{ documents|length }}</span></div>
+    <div id="filters">
+      <input id="query" type="search" aria-label="Поиск по названию или идентификатору" placeholder="Название или идентификатор">
+      <select id="source" aria-label="Источник"><option value="">Все источники</option>
+      {% for s in sources %}<option value="{{ s.source_id }}">{{ s.name }}</option>{% endfor %}</select>
+      <select id="topic" aria-label="Тема"><option value="">Все темы</option>
+      {% for d in documents|unique(attribute='topic_id') %}<option value="{{ d.topic_id }}">{{ d.topic_name }}</option>{% endfor %}</select>
+      <select id="state" aria-label="Статус"><option value="">Все статусы</option>
+      {% for field in ['trust','index_status'] %}{% for label in documents|map(attribute=field)|unique %}<option>{{ label }}</option>{% endfor %}{% endfor %}</select>
+      <button id="reset" type="button">Сбросить</button>
+    </div>
+    <div class="scroll"><table>
+    <thead><tr><th>Документ и версия</th><th>Источник и тема</th><th>Доверие</th><th>Индекс</th><th>Срок действия</th><th>Передача</th></tr></thead>
+    <tbody id="versions">
+    {% for d in documents %}
+      <tr data-source="{{ d.source_id }}" data-topic="{{ d.topic_id }}" data-trust="{{ d.trust }}" data-index="{{ d.index_status }}">
+        <td><a href="/admin/documents/{{ d.document_version_id }}">{{ d.title }}</a><small>{{ d.document_id }} · {{ d.version_id }}</small></td>
+        <td>{{ d.source_name }}<small>{{ d.topic_name }}</small></td>
+        <td>{{ trust(d) }}</td><td>{{ index(d) }}<small>Фрагментов — {{ d.chunk_count }}</small></td>
+        <td>{{ period(d) }}</td><td>{{ transfer(d) }}</td>
       </tr>
     {% endfor %}
-    </tbody>
-  </table>
-  <p class="hint">Изменение доверенных источников выполняется операторским CLI:
-    <span class="mono">python -m src.filter.cli sources disable hr</span>.</p>
-</section>
-
-{% if account.role == "admin" %}
+    </tbody></table></div>
+    <p id="empty" {% if documents %}hidden{% endif %}>{{ 'Совпадений нет. Измените условия поиска.' if documents else 'В базе знаний пока нет документов.' }}</p>
+  </section>
+  <details class="card"><summary>Как добавить документ</summary>
+    <p>Передайте оператору файл PDF, DOCX или TXT в UTF-8 до 5 МиБ. Объём извлечённого текста — до 16 КиБ. Для PDF нужен текстовый слой.</p>
+    <p>Оператор загружает черновик через команду import-document. После индексации требуется отдельная проверка доверия. Передача нового документа во внешний сервис запрещена по умолчанию.</p>
+  </details>
+{% elif section == 'sources' %}
+  <h1>Источники</h1>
+  <section class="card scroll"><table>
+  <thead><tr><th>Источник</th><th>Состояние</th><th>Документы</th><th>Доверенные версии</th><th>Версия manifest</th><th>Изменён</th></tr></thead>
+  <tbody>{% for s in sources %}
+    <tr><td>{{ s.name }}<small>{{ s.source_id }}</small></td>
+    <td><span class="tag {{ 'ok' if s.active else 'bad' }}">{{ 'Активен' if s.active else 'Отключён' }}</span></td>
+    <td>{{ s.documents }}</td><td>{{ s.trusted }}</td>
+    <td><small class="mono">{{ s.manifest_version }}</small>{{ 'Хеш совпадает' if s.manifest_ok else 'Ошибка проверки' }}</td>
+    <td>{{ date(s.updated_at) }}</td></tr>
+  {% else %}<tr><td colspan="6">Источников пока нет.</td></tr>{% endfor %}</tbody></table></section>
+  <p class="hint">Изменения источников и утверждение версий выполняет оператор.</p>
+{% elif section == 'policy' %}
 <section class="card">
   <h1>Новая версия политики</h1>
   {% if policy %}
@@ -46,20 +101,13 @@
   <p class="hint">Активная политика не задана: выполните bootstrap.</p>
   {% endif %}
 </section>
-{% endif %}
-
-<section class="card">
+{% else %}
   <h1>Очередь доставки</h1>
-  <table>
-    <thead><tr><th>Состояние</th><th>Количество</th></tr></thead>
-    <tbody>
-    {% for state, count in outbox.items() %}
-      <tr><td>{{ state }}</td><td>{{ count }}</td></tr>
-    {% else %}
-      <tr><td colspan="2">Очередь пуста.</td></tr>
-    {% endfor %}
-    </tbody>
-  </table>
-</section>
+  <section class="card"><table><thead><tr><th>Состояние</th><th>Количество</th></tr></thead>
+    <tbody>{% for state,count in outbox.items() %}
+    <tr><td>{{ {'pending':'Ожидает','sending':'Отправка','delivered':'Доставлено','failed':'Ошибка'}.get(state,state) }}</td><td>{{ count }}</td></tr>
+    {% else %}<tr><td colspan="2">Очередь пуста.</td></tr>{% endfor %}</tbody>
+  </table></section>
+{% endif %}
+</div>
 {% endblock %}
-

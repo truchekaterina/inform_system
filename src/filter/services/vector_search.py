@@ -9,6 +9,10 @@ from src.filter.repositories.vectors import THRESHOLD
 def reindex(db: Database, model: E5) -> int:
     with db.transaction(readonly=True) as conn:
         documents = vectors.documents(conn)
+    return index_versions(db, model, documents)
+
+
+def index_versions(db: Database, model: E5, documents) -> int:
     prepared = []
     for version, body in documents:
         bounds = spans(body, model.offsets(body))

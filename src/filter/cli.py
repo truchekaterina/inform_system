@@ -172,6 +172,25 @@ def _prepare_console() -> None:
             reconfigure(errors="replace")
 
 
+def cmd_import(args: argparse.Namespace) -> int:
+    from src.filter.adapters.document_text import MAX_UPLOAD, ImportFailure
+    from src.filter.domain.manifest import ChunkKey
+    from src.filter.services.document_import import import_draft
+
+    data = sys.stdin.buffer.read(MAX_UPLOAD + 1)
+    db = _db()
+    try:
+        key = ChunkKey(args.source, args.document, args.version)
+        result = import_draft(db, key, args.topic, args.title, args.name, data, index=args.index)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0
+    except ImportFailure as error:
+        print(str(error), file=sys.stderr)
+        return 1
+    finally:
+        db.close()
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m src.filter.cli",
                                      description="Операторские операции ИС «Вывод -> Реестр»")
@@ -179,6 +198,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     bootstrap = sub.add_parser("bootstrap", help="загрузить fixtures")
     bootstrap.set_defaults(func=cmd_bootstrap)
+
+    draft = sub.add_parser("import-document", help="черновик PDF, DOCX или TXT из stdin")
+    for field in ("name", "source", "document", "version", "topic", "title"):
+        draft.add_argument("--" + field, required=True)
+    draft.add_argument("--index", action="store_true", help="индексировать только эту версию")
+    draft.set_defaults(func=cmd_import)
 
     users = sub.add_parser("users", help="пользователи")
     users.add_argument("action",
