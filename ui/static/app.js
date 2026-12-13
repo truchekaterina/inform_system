@@ -198,6 +198,19 @@ document.addEventListener("DOMContentLoaded", () => {
       window.alert("Не удалось выйти. Обновите страницу и повторите попытку.");
     }
   });
+  const inspect = document.getElementById("inspect");
+  if (inspect) inspect.onclick = async () => {
+    inspect.disabled = true;
+    const message = document.getElementById("inspection");
+    message.textContent = "Проверка доставки…";
+    try {
+      await apiRequest("/api/v1/journal/" + inspect.dataset.id + "/inspect", {method:"POST"});
+      window.location.reload();
+    } catch {
+      message.textContent = "Проверка не подтверждена. Обновите карточку.";
+      inspect.disabled = false;
+    }
+  };
   setupChat();
   setupAdmin();
 });

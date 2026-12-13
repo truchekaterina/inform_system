@@ -1,17 +1,19 @@
 {% extends "base.html" %}
+{% from "labels.html" import reasons, badge %}
 {% block content %}
+<a href="/journal">← Все события</a>
 <section class="card">
-  <h1>Карточка события</h1>
+  <h1>Карточка события · {{ reasons.get(card.reason_code,card.reason_code) }}</h1>
   <dl class="grid">
-    <dt>event_id</dt><dd>{{ card.event_id }}</dd>
-    <dt>request_id</dt><dd>{{ card.request_id }}</dd>
+    <dt>Событие</dt><dd>{{ card.event_id }}</dd>
+    <dt>Обращение</dt><dd>{{ card.request_id }}</dd>
     <dt>Время (UTC)</dt><dd>{{ card.created_at }}</dd>
     <dt>Стадия</dt><dd>{{ card.stage }}</dd>
     <dt>Причина</dt><dd>{{ card.reason_code }}</dd>
-    <dt>Уровень</dt><dd>{{ card.level or "—" }}</dd>
+    <dt>Уровень</dt><dd>{{ badge(card.level) }}</dd>
     <dt>Тема</dt><dd>{{ card.topic_id or "—" }}</dd>
-    <dt>payload_hash</dt><dd class="mono">{{ card.payload_hash or event.payload_hash }}</dd>
-    <dt>Доставка</dt><dd>{{ event.delivery_state or "—" }} (попыток: {{ event.attempts }})</dd>
+    <dt>Хеш карточки</dt><dd class="mono">{{ card.payload_hash or event.payload_hash }}</dd>
+    <dt>Доставка</dt><dd>{{ badge(event.delivery_state) }} (попыток: {{ event.attempts }})</dd>
   </dl>
 
   <h2>Опасная фраза</h2>
@@ -31,5 +33,17 @@
   </ol>
   {% if card.prior_truncated %}<p class="hint">Список усечён по лимиту карточки.</p>{% endif %}
   {% endif %}
+</section>
+<section class="card">
+<h2>История доставки</h2>
+<p>Последняя проверка специалистом (UTC) — {{ inspected or 'пока не проводилась' }}.</p>
+{% if account.role == 'specialist' %}
+<button id="inspect" data-id="{{ event.event_id }}">Проверить доставку и записать просмотр</button>
+<p id="inspection" role="status"></p>
+{% else %}<p>Доступ только для чтения.</p>{% endif %}
+<table><thead><tr><th>Попытка</th><th>Цикл</th><th>Начало (UTC)</th><th>HTTP</th><th>Результат</th></tr></thead>
+<tbody>{% for c in calls %}<tr><td>{{ c.attempt_no }}</td><td>{{ c.cycle_no }}</td><td>{{ c.started_at }}</td><td>{{ c.http_status or '—' }}</td><td>{{ c.outcome }}</td></tr>
+{% else %}<tr><td colspan="5">Попыток пока нет.</td></tr>{% endfor %}</tbody></table>
+{% if event.attempts > 100 %}<p>Показаны первые 100 попыток.</p>{% endif %}
 </section>
 {% endblock %}

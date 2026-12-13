@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from psycopg.rows import dict_row
 
@@ -48,6 +48,7 @@ class EventFilters:
     date_from: datetime | None = None
     date_to: datetime | None = None
     before: datetime | None = None
+    search: str = ""
 
 
 def _event_query(filters: EventFilters) -> tuple[str, list[Any]]:
@@ -64,6 +65,10 @@ def _event_query(filters: EventFilters) -> tuple[str, list[Any]]:
         if value is not None:
             clauses.append(condition)
             params.append(value)
+    if filters.search:
+        clauses.append("strpos(lower(concat_ws(' ',e.event_id,e.request_id,e.topic_id,"
+                       "e.reason_code,e.phrase)),lower(%s)) > 0")
+        params.append(filters.search)
     if clauses:
         sql += " WHERE " + " AND ".join(clauses)
     return sql, params
@@ -118,7 +123,8 @@ class JournalRepository:
                            question=row["question"], visible_text=row["visible_text"])
 
 
-    def events(self, filters: EventFilters, limit: int, offset: int) -> tuple[list[EventItem], int]:
+    def events(self, filters: EventFilters, limit: int, offset: int, *, oldest: bool = False) -> tuple[list[EventItem], int]:
+        order = "e.created_at ASC, e.event_id ASC" if oldest else "e.created_at DESC, e.event_id DESC"
         query, params = _event_query(filters)
         with self._db.transaction(readonly=True, isolation="REPEATABLE READ") as conn:
             total = conn.execute("SELECT count(*)" + query, params).fetchone()[0]
@@ -126,7 +132,7 @@ class JournalRepository:
                 cur.execute(
                     "SELECT e.event_id, e.request_id, e.user_id, e.created_at, e.stage, "
                     "e.reason_code, e.level, e.topic_id, e.payload_hash, o.state AS delivery_state"
-                    + query + " ORDER BY e.created_at DESC, e.event_id DESC LIMIT %s OFFSET %s",
+                    + query + " ORDER BY " + order + " LIMIT %s OFFSET %s",
                     [*params, limit, offset])
                 return [EventItem(**row) for row in cur.fetchall()], total
 
@@ -166,6 +172,20 @@ class JournalRepository:
                     "LEFT JOIN outbox o ON o.event_id = e.event_id WHERE e.event_id = %s",
                     (event_id,))
                 return cur.fetchone()
+
+    def record_inspection(self, event_id: UUID, actor: UUID) -> None:
+        with self._db.transaction() as conn:
+            conn.execute(
+                "INSERT INTO audit_events (audit_id,created_at,actor_id,actor_type,action,"
+                "target_id,outcome) SELECT %s,now(),user_id,'user','delivery.inspect',%s,'success' "
+                "FROM users WHERE user_id=%s AND role='specialist' AND active",
+                (uuid4(), str(event_id), actor))
+
+    def last_inspection(self, event_id: UUID):
+        with self._db.transaction(readonly=True) as conn:
+            return conn.execute("SELECT max(created_at) FROM audit_events "
+                                "WHERE action='delivery.inspect' AND target_id=%s",
+                                (str(event_id),)).fetchone()[0]
 
     def monitoring(self, since: datetime) -> dict[str, Any]:
         with self._db.transaction(readonly=True) as conn:

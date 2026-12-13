@@ -411,3 +411,46 @@ def test_corrupt_fact_is_recorded_as_technical_error(client, owner):
 def test_journal_offset_limit(client, path):
     login(client, "specialist")
     assert client.get(path, params={"event_id": uuid4(), "offset": 10001}).status_code == 422
+
+
+def test_admin_sections(client, owner):
+    login(client, "admin")
+    for section in ("overview", "delivery", "knowledge", "sources", "policy"):
+        page = client.get("/admin", params={"section": section})
+        assert page.status_code == 200 and "База знаний" in page.text
+    version, body = owner.execute("SELECT document_version_id,body FROM documents LIMIT 1").fetchone()
+    detail = client.get(f"/admin/documents/{version}")
+    assert detail.status_code == 200 and body not in detail.text
+    assert "384" in detail.text and "История версий" in detail.text
+    assert client.get("/api/v1/chat/messages").status_code == 403
+
+
+@pytest.mark.parametrize("role", ["specialist", "auditor", "employee", "admin"])
+def test_inspection_permissions(client, owner, role):
+    csrf = login(client, "employee")
+    for _ in range(2):
+        ask(client, "Как приготовить пиццу?", csrf)
+    event = owner.execute("SELECT event_id FROM security_events LIMIT 1").fetchone()[0]
+    client.cookies.clear()
+    token = login(client, role)
+    path = f"/api/v1/journal/{event}/inspect"
+    headers = {**ORIGIN, "X-CSRF-Token": token}
+    if role != "admin":
+        assert client.get(f"/admin/documents/{uuid4()}").status_code == 403
+        assert client.put("/api/v1/rules", headers=headers, json={}).status_code == 403
+    if role != "specialist":
+        assert client.post(path, headers=headers).status_code == 403
+    else:
+        assert client.post(path, headers=ORIGIN).status_code == 403
+        assert client.post(path, headers={"X-CSRF-Token": token}).status_code == 403
+        assert client.post(path, headers=headers).status_code == 200
+        assert owner.execute("SELECT count(*) FROM audit_events WHERE action='delivery.inspect' "
+                             "AND target_id=%s", (str(event),)).fetchone() == (1,)
+    if role in ("specialist", "auditor"):
+        page = client.get("/journal?search=no_context&limit=1&sort=old")
+        assert "Далее" in page.text and "Нет подходящих сведений" in page.text
+        assert "Назад" in client.get("/journal?limit=1&offset=1").text
+        assert "Событий по заданным условиям нет" in client.get("/journal?level=L4").text
+        detail = client.get(f"/journal/{event}")
+        assert ("Проверить доставку" in detail.text) == (role == "specialist")
+        assert ("пока не проводилась" in detail.text) == (role == "auditor")

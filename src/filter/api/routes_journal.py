@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timedelta
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -12,6 +13,7 @@ from src.common.clock import utcnow
 from src.common.delivery import registry_available
 from src.common.errors import NotFound
 from src.filter.api.deps import Core, get_core, journal_session, monitoring_session
+from src.filter.api.security import require_csrf, require_origin
 from src.filter.repositories.accounts import Session
 from src.filter.repositories.journal import EventFilters
 
@@ -26,15 +28,21 @@ def _detail(core: Core, event_id: UUID) -> dict:
 
 
 @router.get("/journal", response_class=HTMLResponse)
-def journal_page(request: Request, limit: int = Query(50, ge=1, le=100),
+def journal_page(request: Request, limit: int = Query(15, ge=1, le=100),
+                 offset: int = Query(0, ge=0, le=1000000),
+                 search: str = Query("", max_length=128),
+                 level: str = Query("", max_length=8), state: str = Query("", max_length=16),
+                 sort: Literal["new", "old"] = "new",
                  session: Session = Depends(journal_session),
                  core: Core = Depends(get_core)):
     items = core.journal.messages(limit)
-    events, _ = core.journal.events(EventFilters(), limit, 0)
+    filters = EventFilters(search=search.strip(), level=level or None, state=state or None)
+    events, total = core.journal.events(filters, limit, offset, oldest=sort == "old")
     return request.app.state.templates.TemplateResponse(
         request=request, name="journal.html",
         context={"title": "Журнал", "account": session.account, "items": items,
-                 "events": events})
+                 "events": events, "total": total, "offset": offset, "limit": limit,
+                 "filters": filters, "sort": sort})
 
 
 @router.get("/journal/{event_id}", response_class=HTMLResponse)
@@ -45,7 +53,20 @@ def event_page(event_id: UUID, request: Request,
     return request.app.state.templates.TemplateResponse(
         request=request, name="event.html",
         context={"title": "Событие", "account": session.account, "event": detail,
-                 "card": detail["card"]})
+                 "card": detail["card"], "calls": core.journal.calls(event_id, 100, 0),
+                 "inspected": core.journal.last_inspection(event_id)})
+
+
+@router.post("/api/v1/journal/{event_id}/inspect")
+def inspect_delivery(event_id: UUID, request: Request,
+                     session: Session = Depends(journal_session), core: Core = Depends(get_core)):
+    core.require_roles(session, frozenset({"specialist"}))
+    require_origin(request, core.settings.app_origin)
+    require_csrf(request, session, core.auth)
+    _detail(core, event_id)
+    attempts = core.journal.calls(event_id, 100, 0)
+    core.journal.record_inspection(event_id, session.account.user_id)
+    return {"attempts": attempts}
 
 
 def _filters(user_id: UUID | None = None, topic_id: str | None = Query(None, max_length=64),

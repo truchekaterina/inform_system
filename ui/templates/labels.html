@@ -1,0 +1,3 @@
+{% set reasons = {'no_context':'Нет подходящих сведений','source_unknown':'Неизвестный источник','source_disabled':'Источник отключён','source_invalid_version':'Недействующая версия','source_integrity_error':'Нарушена целостность','knowledge_conflict':'Конфликт с графом','knowledge_unverifiable':'Факт не подтверждён','danger_phrase':'A · Запрещённая фраза','topic_burst':'C · Повторные отказы','output_blocked':'Ответ заблокирован','technical_error':'Технический отказ'} %}
+{% set states = {'pending':'Ожидает','sending':'Отправка','delivered':'Доставлено','failed':'Ошибка'} %}
+{% macro badge(state) %}<span class="badge {{ state or '' }}">{{ states.get(state,state or '—') }}</span>{% endmacro %}
