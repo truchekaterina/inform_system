@@ -557,3 +557,20 @@ def test_equal_rank_orders_by_document_version_id(owner):
                       (UUID(int=index), name))
     chunks = search_chunks(owner, "access", "Равнозначность")
     assert [chunk.key.document for chunk in chunks] == ["doc-b", "doc-a"]
+
+
+def test_concurrent_reservations_survive_repository_restart(filter_db):
+    from concurrent.futures import ThreadPoolExecutor
+
+    user = account(filter_db, "employee").user_id
+    key = uuid4()
+
+    def reserve(_):
+        return ChatRepository(filter_db).reserve(user, key, uuid4(), "Пропуск")
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        ids = set(pool.map(reserve, range(4)))
+    assert ids == {ChatRepository(filter_db).operation(user, key)}
+    assert ChatRepository(filter_db).operation(uuid4(), key) is None
+    with pytest.raises(Conflict):
+        ChatRepository(filter_db).reserve(user, key, uuid4(), "Отпуск")

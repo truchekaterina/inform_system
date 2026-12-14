@@ -8,7 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import NoReturn, Protocol
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from src.common.clock import utcnow
 from src.common.errors import Conflict, DomainDenial, Forbidden, Unavailable
@@ -62,6 +62,22 @@ class ChatService:
         self._model = model or TemplateModel()
         self._limiter = limiter or RateWindow(clock=clock)
 
+    def submit(self, account: Account, key: UUID | None, question: str) -> tuple[UUID, Answer]:
+        """Номер назначает сервер. Повтор ключа допускает только чтение результата."""
+        request_id = uuid4()
+        self._limiter.hit(str(account.user_id))
+        if key is not None:
+            reserved = self._repo.reserve(account.user_id, key, request_id, question)
+            if reserved != request_id:
+                message = self._repo.existing(reserved, account.user_id)
+                if message is None:
+                    raise Conflict("Результат пока не подтверждён")
+                return reserved, self._replay(message, question)
+        return request_id, self._process(account, request_id, question)
+
+    def operation(self, account: Account, key: UUID) -> UUID | None:
+        return self._repo.operation(account.user_id, key)
+
     def ask(self, account: Account, request_id: UUID, question: str) -> Answer:
         """Обрабатывает вопрос с идентификатором повторной отправки.
         Предметный отказ даёт нейтральное сообщение после регистрации события.
@@ -69,6 +85,9 @@ class ChatService:
         """
         self._limiter.hit(str(account.user_id))
 
+        return self._process(account, request_id, question)
+
+    def _process(self, account: Account, request_id: UUID, question: str) -> Answer:
         existing = self._repo.existing(request_id, account.user_id)
         if existing is not None:
             return self._replay(existing, question)

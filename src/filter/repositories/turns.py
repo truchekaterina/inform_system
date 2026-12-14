@@ -96,6 +96,29 @@ class ChatRepository:
             now = conn.execute("SELECT clock_timestamp() AS now").fetchone()[0]
             return snapshot_repo.load_snapshot(conn, query, now)
 
+    def reserve(self, user_id: UUID, key: UUID, request_id: UUID, question: str) -> UUID:
+        """Только победитель INSERT начинает обработку. Исходный вопрос не записываем."""
+        with self._db.transaction() as conn:
+            fingerprint = sha256(request_id.bytes + question.encode()).digest()
+            row = conn.execute(
+                "INSERT INTO chat_operations (user_id, operation_key, request_id, fingerprint) "
+                "VALUES (%s, %s, %s, %s) ON CONFLICT (user_id, operation_key) DO NOTHING "
+                "RETURNING request_id", (user_id, key, request_id, fingerprint)).fetchone()
+            if row:
+                return request_id
+            previous, digest = conn.execute(
+                "SELECT request_id, fingerprint FROM chat_operations "
+                "WHERE user_id = %s AND operation_key = %s", (user_id, key)).fetchone()
+            if sha256(previous.bytes + question.encode()).digest() != digest:
+                raise Conflict("Ключ уже использован для другого вопроса")
+            return previous
+
+    def operation(self, user_id: UUID, key: UUID) -> UUID | None:
+        with self._db.transaction(readonly=True) as conn:
+            row = conn.execute("SELECT request_id FROM chat_operations "
+                               "WHERE user_id = %s AND operation_key = %s", (user_id, key)).fetchone()
+        return row[0] if row else None
+
     def existing(self, request_id: UUID, user_id: UUID) -> StoredMessage | None:
         """Ищет повтор по паре из номера обращения и владельца, исключая чужую историю."""
         with self._db.transaction(readonly=True) as conn:

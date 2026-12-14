@@ -619,3 +619,20 @@ def test_import_to_admin_catalog(client, monkeypatch, capsys, operator_conninfo)
         assert page.status_code == 200 and text not in page.text
         assert "Доверенная" in page.text and "Готов" in page.text
         assert "Учебный пропуск" in client.get("/admin?section=knowledge").text
+
+
+def test_operation_retry_and_owner(client):
+    key = str(uuid4())
+    csrf = login(client, "employee")
+    headers = {**ORIGIN, "X-CSRF-Token": csrf, "Idempotency-Key": key}
+    url = "/api/v1/chat/messages"
+    payload = {"question": "Какой срок оформления пропуска?"}
+    first = client.post(url, headers=headers, json=payload)
+    assert first.status_code == 201
+    assert client.post(url, headers=headers, json=payload).json() == first.json()
+    assert client.post(url, headers=headers, json={"question": "Другой текст"}).status_code == 409
+    assert client.get(url).json()["total"] == 1
+    assert client.get("/api/v1/chat/operation", headers=headers).json()["request_id"] == first.json()["request_id"]
+    assert client.get("/api/v1/chat/operation", headers={"Idempotency-Key": str(uuid4())}).status_code == 404
+    login(client, "auditor")
+    assert client.get("/api/v1/chat/operation", headers=headers).status_code == 403
