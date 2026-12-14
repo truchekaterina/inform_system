@@ -29,12 +29,14 @@ jobs:
       - run: |
           python -m pip install --no-deps -r requirements.lock
           python -m pip check
+      - name: Проверка workflow
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.9 .github/workflows/ci.yml
       - name: Проверка Python, JavaScript и шаблонов
         run: |
           python -m pip install ruff==0.17.7
           ruff check .
           python -m compileall -q src scripts ci tests
-          for file in ui/static/*.js; do node --check "$file"; done
+          for file in ui/static/*.js ci/e2e.cjs; do node --check "$file"; done
           python - <<'PY'
           from jinja2 import Environment, FileSystemLoader
           env = Environment(loader=FileSystemLoader("ui/templates"))
@@ -162,6 +164,9 @@ jobs:
           npm ci --prefix ci --ignore-scripts --no-audit --no-fund
           ci/node_modules/.bin/playwright install --only-shell chromium
           node ci/e2e.cjs
+      - name: Обезличивание диагностики Chromium
+        if: failure() && steps.e2e.outcome == 'failure'
+        run: python ci/trace.py
       - id: verify
         name: Проверка идентификатора образа и порога Trivy
         env:
@@ -187,6 +192,8 @@ jobs:
             reports/db-sbom.json
             reports/zap-report.json
             reports/zap-report.html
+            reports/e2e.png
+            reports/e2e-trace.zip
           retention-days: 7
       # Даже архив для CD не создаётся для PR и сторонних веток.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

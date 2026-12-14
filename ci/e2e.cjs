@@ -2,6 +2,7 @@
 // Только одноразовый стенд после smoke. В лог не попадают DOM, ответы и данные входа.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const path = require("node:path");
 const { X509Certificate, createHash } = require("node:crypto");
 const { chromium } = require("playwright");
 
@@ -184,6 +185,7 @@ async function run() {
   const pin = createHash("sha256").update(cert.publicKey.export({type: "spki", format: "der"}))
     .digest("base64");
   const browser = await chromium.launch({args: ["--ignore-certificate-errors-spki-list=" + pin]});
+  let active;
   try {
     const roles = {employee: "/chat", specialist: "/journal", auditor: "/journal", admin: "/admin"};
     for (const [role, home] of Object.entries(roles)) {
@@ -192,6 +194,8 @@ async function run() {
       const context = await browser.newContext({baseURL: "https://localhost:8443"});
       context.on("weberror", () => errors.push(stage));
       const page = await context.newPage();
+      active = {page, context};
+      await context.tracing.start({screenshots: false, snapshots: false, sources: false});
       page.setDefaultTimeout(20000);
       await page.goto("/login");
       await layout(page);
@@ -217,9 +221,22 @@ async function run() {
         await logout(page);
       }
       assert.equal(errors.length, 0);
+      await context.tracing.stop();
+      active = null;
       await context.close();
       console.log(role + " OK");
     }
+  } catch (error) {
+    if (active) {
+      // Сырой trace содержит параметры действий. В артефакт уходит только
+      // восстановленная по белому списку последовательность вызовов.
+      const {page, context} = active;
+      await context.tracing.stop({path: path.join(process.env.RUNNER_TEMP, "raw-trace.zip")});
+      fs.mkdirSync("reports", {recursive: true});
+      await page.screenshot({path: "reports/e2e.png", timeout: 5000,
+        mask: [page.locator("input,textarea")]}).catch(() => {});
+    }
+    throw error;
   } finally {
     await browser.close();
   }

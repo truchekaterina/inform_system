@@ -12,3 +12,4 @@ deploy/certs/
 secrets/
 backups/
 models/
+ci/node_modules/
