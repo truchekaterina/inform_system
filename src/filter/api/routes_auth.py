@@ -40,10 +40,12 @@ def index(request: Request, core: Core = Depends(get_core)):
 @router.get("/login", response_class=HTMLResponse)
 def login_page(request: Request, core: Core = Depends(get_core),
                error: str | None = None):
-    """Показывает форму входа только при отсутствии действующей сессии."""
+    """Разрешает повторный вход при потере CSRF-cookie даже с действующей сессией."""
     session = optional_session(request, core.auth)
-    if session:
+    if session and core.auth.csrf_ok(session, request.cookies.get(CSRF_COOKIE)):
         return RedirectResponse(_home(session.account.role), status_code=303)
+    if session:
+        error = "Для продолжения работы войдите повторно."
     return request.app.state.templates.TemplateResponse(
         request=request, name="login.html",
         context={"title": "Вход", "error": error})

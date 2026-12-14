@@ -4,7 +4,7 @@
   <h1>Помощник по регламентам</h1>
   <p class="hint">Учебная база знаний · Используйте только вымышленные данные. Время указано на вашем устройстве.</p>
   <div id="history-body" aria-label="Мои обращения" role="log">Загрузка переписки…</div>
-  <p id="chat-status" role="status"></p>
+  <p id="chat-status" hidden><a href="/login">Войти повторно</a></p>
   {# Форма передаёт вопрос. Номер обращения и тему назначает сервер. #}<form id="chat-form">
     <label for="question">Ваш вопрос</label>
     <textarea id="question" name="question" rows="3" maxlength="4096" required placeholder="Например, сколько дней готовят проектор?"></textarea>

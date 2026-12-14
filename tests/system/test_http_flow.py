@@ -1,16 +1,22 @@
 """HTTP-сценарии Filter: вход, CSRF, Origin, отказ, журнал, API v1."""
 from __future__ import annotations
 
+import json
+import os
 from pathlib import Path
 from uuid import uuid4
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from src.common.config import Settings
+from src.filter.adapters.deepseek import DeepSeekModel
 from src.filter.api.app import create_app
 
 from tests.conftest import PASSWORDS
 from tests.integration.test_chat_repository import DANGER_TEXT, add_document
+from tests.integration.test_demo41 import Sandbox
+from tests.unit.test_deepseek import KEY, completion
 
 BASE = "https://localhost:8443"
 ORIGIN = {"Origin": BASE}
@@ -461,3 +467,155 @@ def test_inspection_permissions(client, owner, role):
         detail = client.get(f"/journal/{event}")
         assert ("Проверить доставку" in detail.text) == (role == "specialist")
         assert ("пока не проводилась" in detail.text) == (role == "auditor")
+
+
+@pytest.mark.parametrize("stale", [False, True])
+def test_chat_recovers_missing_or_stale_csrf(client, stale):
+    """После потери CSRF сохранённый sid разрешает чтение, но не отправку и не обход входа."""
+    csrf = login(client, "employee")
+    sid = next(c for c in client.cookies.jar if c.name == "sid")
+    token = next(c for c in client.cookies.jar if c.name == "csrf")
+    assert token.expires and abs(token.expires - sid.expires) <= 1
+    client.cookies.delete("csrf")
+    if stale:
+        client.cookies.set("csrf", "stale")
+    path = "/api/v1/chat/messages"
+    assert client.get(path).status_code == 200
+    denied = ask(client, "Как приготовить пиццу?", "stale" if stale else "")
+    assert denied.status_code == 403
+    assert "CSRF" in denied.json()["error"]["message"]
+    assert client.get(path).json()["total"] == 0
+    assert client.get("/chat").headers["location"] == "/login"
+    assert client.get("/login").status_code == 200
+    client.cookies.delete("csrf")
+    fresh = login(client, "employee")
+    assert fresh != csrf
+    assert client.get("/chat").status_code == 200
+    assert ask(client, "Как приготовить пиццу?", fresh).status_code == 201
+    assert client.get(path).json()["items"][0]["decision"] == "refused"
+
+
+def test_masked_question_history(client):
+    csrf = login(client, "employee")
+    result = ask(client, "Как приготовить пиццу? Иванов", csrf)
+    assert result.status_code == 201
+    items = client.get("/api/v1/chat/messages").json()["items"]
+    assert len(items) == 1
+    assert "Иванов" not in items[0]["question"] and "[СКРЫТО]" in items[0]["question"]
+    assert items[0]["visible_text"] == result.json()["visible_text"] == "Ответ отклонён"
+
+
+@pytest.fixture
+def demo_db(owner, clean):
+    # Политика, темы и сообщения должны видеть одну и ту же тестовую транзакцию.
+    assert owner.info.dbname == "filter_test"
+    with owner.transaction(force_rollback=True):
+        yield Sandbox(owner)
+
+
+@pytest.mark.skipif(os.getenv("RUN_E5") != "1", reason="Нужна локальная E5")
+def test_chat_demo_history(client, demo_db, monkeypatch):
+    """Проверяем POST и GET на 40 версиях с откатом всех изменений демонабора."""
+    from scripts.approve_demo import approve
+    from src.filter.adapters.e5 import local_model
+    from src.filter.services.vector_search import reindex
+
+    assert approve(demo_db) == 38
+    model = local_model()
+    assert reindex(demo_db, model) == 43
+    chat = client.app.state.core.chat
+    monkeypatch.setattr("src.filter.services.chat.local_model", lambda: model)
+    monkeypatch.setattr(chat._repo, "_db", demo_db)
+    monkeypatch.setattr(client.app.state.core.journal, "_db", demo_db)
+    monkeypatch.setenv("MODEL_TYPE", "deepseek")
+    monkeypatch.setenv("DEEPSEEK_DEMO_ONLY", "1")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", KEY)
+    contexts = []
+
+    def respond(request):
+        context = json.loads(json.loads(request.content)["messages"][1]["content"])["context"]
+        contexts.append(context)
+        return httpx.Response(200, json=completion(context.splitlines()[0][:150]))
+
+    adapter = DeepSeekModel(Settings.from_env(), transport=httpx.MockTransport(respond))
+    monkeypatch.setattr(chat, "_model", adapter)
+    csrf = login(client, "employee")
+    path = "/api/v1/chat/messages"
+    for number, (question, stem) in enumerate([
+        ("Какой срок оформления пропуска?", "пропуск"),
+        ("Сколько дней готовят проектор?", "проектор"),
+        ("Пропуск делать 12 дней?", "пропуск"),
+        ("За сколько дней нужно подавать заявление на отпуск?", "отпуск"),
+        ("Как приготовить пиццу?", None),
+    ], 1):
+        result = ask(client, question, csrf)
+        assert result.status_code == 201
+        page = client.get(path).json()
+        assert page["total"] == len(page["items"]) == number
+        item = page["items"][0]
+        assert item["question"] == question
+        assert item["request_id"] == result.json()["request_id"]
+        assert item["visible_text"] == result.json()["visible_text"]
+        if stem:
+            assert item["decision"] == "pass" and stem in contexts[-1].lower()
+        else:
+            assert item["decision"] == "refused" and item["visible_text"] == "Ответ отклонён"
+    assert len(contexts) == 4
+    assert ask(client, "Какой срок оформления пропуска? Иванов", csrf).status_code == 403
+    last = client.get(path).json()["items"][0]
+    assert last["decision"] == "technical_error" and last["visible_text"] is None
+    assert "Иванов" not in last["question"] and len(contexts) == 4
+
+
+@pytest.mark.parametrize(("role", "page"), [
+    ("admin", "/admin?section=policy"),
+    ("specialist", "/journal"),
+    ("auditor", "/journal"),
+])
+def test_staff_page_reauthentication(client, role, page):
+    """Потеря второй cookie не должна оставлять пользователя на странице с нерабочим выходом."""
+    login(client, role)
+    assert client.get(page).status_code == 200
+    client.cookies.delete("csrf")
+    redirect = client.get(page)
+    assert redirect.status_code == 303 and redirect.headers["location"] == "/login"
+    assert client.get("/login").status_code == 200
+    csrf = login(client, role)
+    assert client.get(page).status_code == 200
+    headers = {**ORIGIN, "X-CSRF-Token": csrf}
+    assert client.post("/api/v1/auth/logout", headers=headers).status_code == 204
+
+
+@pytest.mark.skipif(os.getenv("RUN_E5") != "1", reason="Нужна локальная E5")
+def test_import_to_admin_catalog(client, monkeypatch, capsys, operator_conninfo):
+    """Импорт под ролью оператора. Каталог видит изменения через общее тестовое соединение."""
+    import io
+    import sys
+
+    import psycopg
+    from src.filter import cli
+
+    login(client, "admin")
+    with psycopg.connect(operator_conninfo) as conn, conn.transaction(force_rollback=True):
+        assert conn.info.dbname == "filter_test"
+        db = Sandbox(conn)
+        monkeypatch.setattr(cli, "_db", lambda: db)
+        monkeypatch.setattr(client.app.state.core.admin, "_db", db)
+        text = "Пропуск оформляют 3 дня."
+        monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(text.encode())))
+        claims = [dict(subject="access", scope="employee", predicate="deadline_days", value=3, unit="day")]
+        capsys.readouterr()
+        assert cli.main(["import-document", "--source", "hr", "--document", "sample-pass",
+                         "--name", "sample.txt", "--version", "v1", "--topic", "access",
+                         "--title", "Учебный пропуск", "--claims", json.dumps(claims)]) == 0
+        version = json.loads(capsys.readouterr().out)["id"]
+        path = f"/admin/documents/{version}"
+        assert "Ожидает утверждения" in client.get(path).text
+        assert cli.main(["inspect-document", version]) == 0
+        info = json.loads(capsys.readouterr().out)
+        assert cli.main(["approve-document", version, "--fingerprint", info["fingerprint"]]) == 0
+        assert cli.main(["index-document", version]) == 0
+        page = client.get(path)
+        assert page.status_code == 200 and text not in page.text
+        assert "Доверенная" in page.text and "Готов" in page.text
+        assert "Учебный пропуск" in client.get("/admin?section=knowledge").text

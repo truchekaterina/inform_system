@@ -13,7 +13,13 @@ from fastapi.responses import HTMLResponse
 
 from src.common.clock import utcnow
 from src.common.errors import NotFound
-from src.filter.api.deps import Core, get_core, journal_session, monitoring_session
+from src.filter.api.deps import (
+    Core,
+    get_core,
+    journal_session,
+    monitoring_session,
+    require_page_csrf,
+)
 from src.filter.api.security import require_csrf, require_origin
 from src.filter.repositories.accounts import Session
 from src.filter.repositories.journal import EventFilters
@@ -30,7 +36,8 @@ def _detail(core: Core, event_id: UUID) -> dict:
     return detail
 
 
-@router.get("/journal", response_class=HTMLResponse)
+@router.get("/journal", response_class=HTMLResponse,
+            dependencies=[Depends(require_page_csrf)])
 def journal_page(request: Request, limit: int = Query(15, ge=1, le=100),
                  offset: int = Query(0, ge=0, le=1000000),
                  search: str = Query("", max_length=128),
@@ -49,7 +56,8 @@ def journal_page(request: Request, limit: int = Query(15, ge=1, le=100),
                  "filters": filters, "sort": sort})
 
 
-@router.get("/journal/{event_id}", response_class=HTMLResponse)
+@router.get("/journal/{event_id}", response_class=HTMLResponse,
+            dependencies=[Depends(require_page_csrf)])
 def event_page(event_id: UUID, request: Request,
                session: Session = Depends(journal_session),
                core: Core = Depends(get_core)):

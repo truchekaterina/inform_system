@@ -9,7 +9,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.common.errors import NotFound
-from src.filter.api.deps import Core, employee_session, get_core
+from src.filter.api.deps import Core, employee_session, get_core, require_page_csrf
 from src.filter.api.security import require_csrf, require_origin
 from src.filter.domain.limits import MAX_QUESTION_LENGTH
 from src.filter.repositories.accounts import Session
@@ -40,9 +40,10 @@ def _message_view(item) -> dict[str, object]:
             "visible_text": item.visible_text}
 
 
-@router.get("/chat", response_class=HTMLResponse)
+@router.get("/chat", response_class=HTMLResponse,
+            dependencies=[Depends(require_page_csrf)])
 def chat_page(request: Request, session: Session = Depends(employee_session)):
-    """Открывает страницу чата после серверной проверки роли."""
+    """Открывает страницу только для сотрудника с пригодной для отправки сессией."""
     return request.app.state.templates.TemplateResponse(
         request=request, name="chat.html",
         context={"title": "Обращения", "account": session.account})

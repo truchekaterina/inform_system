@@ -12,7 +12,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.common.errors import NotFound
-from src.filter.api.deps import Core, admin_session, get_core
+from src.filter.api.deps import Core, admin_session, get_core, require_page_csrf
 from src.filter.api.security import require_csrf, require_origin
 from src.filter.domain.limits import (
     MAX_MARKERS,
@@ -42,7 +42,8 @@ class PolicyIn(BaseModel):
     comment: str | None = Field(default=None, max_length=500)
 
 
-@router.get("/admin", response_class=HTMLResponse)
+@router.get("/admin", response_class=HTMLResponse,
+            dependencies=[Depends(require_page_csrf)])
 def admin_page(request: Request, section: Literal["overview", "knowledge", "sources", "policy", "delivery"] = "overview",
                session: Session = Depends(admin_session),
                core: Core = Depends(get_core)):
@@ -63,7 +64,8 @@ def admin_page(request: Request, section: Literal["overview", "knowledge", "sour
         request=request, name="admin.html", context=context)
 
 
-@router.get("/admin/documents/{version}", response_class=HTMLResponse)
+@router.get("/admin/documents/{version}", response_class=HTMLResponse,
+            dependencies=[Depends(require_page_csrf)])
 def document_page(version: UUID, request: Request, session: Session = Depends(admin_session),
                   core: Core = Depends(get_core)):
     """Находит конкретную версию и её историю в пределах того же источника и документа."""

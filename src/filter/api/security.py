@@ -27,7 +27,9 @@ def set_session_cookies(response: Response, bundle: SessionBundle) -> None:
     response.set_cookie(SESSION_COOKIE, bundle.token, max_age=max(remaining, 1),
                         httponly=True, secure=True, samesite=SESSION_SAMESITE,
                         path=SESSION_COOKIE_PATH)
-    response.set_cookie(CSRF_COOKIE, bundle.csrf_token, httponly=False, secure=True,
+    # После перезапуска браузера sid и связанный с ним CSRF должны жить одинаково долго.
+    response.set_cookie(CSRF_COOKIE, bundle.csrf_token, max_age=max(remaining, 1),
+                        httponly=False, secure=True,
                         samesite=SESSION_SAMESITE, path=SESSION_COOKIE_PATH)
 
 

@@ -1,16 +1,6 @@
 "use strict";
 
 const REFUSAL_TEXT = "Ответ отклонён";
-const STATUS_TITLES = {
-  pass: "ответ выдан",
-  refused: "отказ",
-  technical_error: "техническая ошибка",
-  generating: "обработка",
-  pending: "ожидает",
-  sending: "отправка",
-  delivered: "доставлено",
-  failed: "ошибка"
-};
 
 function csrfToken() {
   const match = document.cookie.match(/(?:^|;\s*)csrf=([^;]+)/);
@@ -59,10 +49,6 @@ function formatDate(value) {
   return date.toLocaleString("ru-RU");
 }
 
-function formatStatus(status) {
-  return STATUS_TITLES[status] || status || "—";
-}
-
 function showError(element, message) {
   if (!element) {
     return;
@@ -83,68 +69,110 @@ function setupChat() {
   const log = document.getElementById("history-body");
   const field = form.elements.question;
   const button = form.querySelector("button");
-  const status = document.getElementById("chat-status");
+  const login = document.getElementById("chat-status");
+  const url = "/api/v1/chat/messages";
+  let refresh;
+  let latestId;
 
-  // Текст вопроса и ответа вставляем как текстовые узлы, чтобы разметка не исполнялась.
   function bubble(author, text, time, type) {
     const article = document.createElement("article");
     article.className = "bubble " + type;
     const label = document.createElement("small");
-    label.textContent = author + " · " + formatDate(time);
+    label.textContent = author + (time ? " · " + formatDate(time) : "");
     const message = document.createElement("p");
     message.textContent = text;
     article.append(label, message);
     log.append(article);
     log.scrollTop = log.scrollHeight;
+    return article;
   }
 
-  // Сервер отдаёт новые записи первыми. В переписке показываем их в порядке поступления.
+  function failure(error) {
+    if (error.status === 401) {
+      login.hidden = false;
+      return "Сессия истекла. Войдите повторно.";
+    }
+    if (error.status === 403) {
+      if (error.message === REFUSAL_TEXT) return REFUSAL_TEXT;
+      login.hidden = false;
+      return "Запрос отклонён. Откройте чат по адресу стенда и войдите повторно.";
+    }
+    if (error.status === 429) return "Слишком много запросов. Попробуйте позже.";
+    if ([413, 422].includes(error.status)) return "Проверьте длину и содержание вопроса.";
+    return "Не удалось получить ответ. Проверьте историю перед повторной отправкой.";
+  }
+
+  // Источник переписки — сервер. Ввод может содержать маркеры, которые сервер маскирует.
   async function history() {
+    const data = await apiRequest(url + "?limit=100");
+    log.replaceChildren();
+    if (!data.items.length) log.textContent = "Задайте первый вопрос о внутренних правилах.";
+    if (data.total > data.items.length) log.textContent = "Последние 100 обращений";
+    for (const item of data.items.reverse()) {
+      bubble("Вы", item.question, item.created_at, "mine");
+      const waiting = item.decision === "generating";
+      const result = waiting ? "Готовлю ответ…" : "Не удалось обработать вопрос. Попробуйте позже.";
+      bubble("Помощник", item.visible_text || result, item.created_at,
+        waiting ? "pending" : item.decision === "pass" ? "reply" : "denied");
+    }
+    if (data.items.some(item => item.decision === "generating")) {
+      refresh = setTimeout(loadHistory, 3000);
+    }
+    latestId = data.items.at(-1)?.request_id;
+    return data.items;
+  }
+
+  async function loadHistory() {
+    button.disabled = true;
     try {
-      const data = await apiRequest("/api/v1/chat/messages?limit=100");
-      log.replaceChildren();
-      if (!data.items.length) log.textContent = "Задайте первый вопрос о внутренних правилах.";
-      if (data.total > data.items.length) log.textContent = "Последние 100 обращений";
-      for (const item of data.items.reverse()) {
-        bubble("Вы", item.question, item.created_at, "mine");
-        bubble("Помощник", item.visible_text || formatStatus(item.decision), item.created_at,
-          item.decision === "pass" ? "reply" : "denied");
-      }
-    } catch {
-      log.textContent = "Не удалось загрузить переписку. Обновите страницу.";
+      await history();
+    } catch (error) {
+      if (!log.children.length) log.replaceChildren();
+      bubble("Помощник", error.status === 401 ? failure(error) :
+        "Не удалось загрузить переписку. Обновите страницу.", null, "denied");
     } finally {
       button.disabled = false;
     }
   }
 
-  // Блокируем повторную отправку до завершения запроса, включая обработку ошибки.
   form.addEventListener("submit", async event => {
     event.preventDefault();
     const question = field.value.trim();
     if (!question || button.disabled) return;
+    const lastId = latestId;
+    clearTimeout(refresh);
     button.disabled = true;
     field.disabled = true;
+    field.value = "";
+    login.hidden = true;
     if (!log.children.length) log.replaceChildren();
-    bubble("Вы", question, new Date(), "mine");
-    status.textContent = "Ищу документы и проверяю контекст…";
+    const pending = bubble("Помощник", "Ищу документы и проверяю контекст…", null, "pending");
     try {
-      const data = await apiRequest("/api/v1/chat/messages", {method:"POST", body:{question}});
-      bubble("Помощник", data.visible_text, data.created_at,
-        data.visible_text === REFUSAL_TEXT ? "denied" : "reply");
-      field.value = "";
-      status.textContent = "";
+      const answer = await apiRequest(url, {method: "POST", body: {question}});
+      // Не добавляем второй экземпляр ответа, если он уже получен в истории.
+      const items = await history().catch(() => []);
+      if (!items.some(item => item.request_id === answer.request_id)) {
+        pending.remove();
+        bubble("Вы", "Вопрос отправлен. Обновите историю для просмотра.", answer.created_at, "mine");
+        bubble("Помощник", answer.visible_text, answer.created_at,
+          answer.visible_text === REFUSAL_TEXT ? "denied" : "reply");
+      }
     } catch (error) {
-      const messages = {401:"Войдите в систему повторно.",403:"Действие не разрешено.",
-        429:"Слишком много запросов. Попробуйте позже.",503:"Генерация временно недоступна."};
-      // При обрыве связи сервер мог сохранить ответ. Автоматический повтор создал бы новый вопрос.
-      status.textContent = messages[error.status] || "Не удалось получить ответ. Проверьте историю перед повтором.";
+      pending.remove();
+      // После сетевого сбоя или 503 сервер уже мог сохранить обращение.
+      // Повторяем только чтение. Автоматический повтор POST создал бы новый вопрос.
+      if (!error.status || error.status >= 500 || error.message === REFUSAL_TEXT) {
+        await history().catch(() => {});
+        if (latestId && latestId !== lastId) return;
+      }
+      bubble("Помощник", failure(error), null, "denied");
     } finally {
       field.disabled = false;
       button.disabled = false;
       field.focus();
     }
   });
-  history();
+  loadHistory();
 }
 
 function setupAdmin() {
@@ -157,6 +185,8 @@ function setupAdmin() {
   // Передаём изменённые параметры как новую версию политики через общий клиент API.
   policyForm.addEventListener("submit", async (event) => {
     event.preventDefault();
+    // До обновления страницы форма содержит предыдущий номер версии.
+    if (button.disabled) return;
     const lines = (id) => document.getElementById(id).value
       .split("\n").map((line) => line.trim()).filter((line) => line.length > 0);
     let specs;
@@ -189,7 +219,6 @@ function setupAdmin() {
       } else {
         showError(policyStatus, "Не удалось опубликовать: " + error.message);
       }
-    } finally {
       setLoading(button, false);
     }
   });
@@ -203,6 +232,12 @@ document.addEventListener("DOMContentLoaded", () => {
       await apiRequest(event.currentTarget.action, { method: "POST" });
       window.location.replace("/login");
     } catch (error) {
+      // При потере токена сервер не подтвердил выход. Не показываем ложный успех.
+      if (error.status === 401 || error.status === 403) {
+        window.alert("Сессия устарела. Для продолжения войдите повторно.");
+        window.location.replace("/login");
+        return;
+      }
       window.alert("Не удалось выйти. Обновите страницу и повторите попытку.");
     }
   });
@@ -215,8 +250,10 @@ document.addEventListener("DOMContentLoaded", () => {
     try {
       await apiRequest("/api/v1/journal/" + inspect.dataset.id + "/inspect", {method:"POST"});
       window.location.reload();
-    } catch {
-      message.textContent = "Проверка не подтверждена. Обновите карточку.";
+    } catch (error) {
+      message.textContent = error.status === 401 || error.status === 403
+        ? "Осмотр не зарегистрирован. Войдите повторно и проверьте свои права."
+        : "Проверка не подтверждена. Обновите карточку.";
       inspect.disabled = false;
     }
   };

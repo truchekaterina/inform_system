@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from fastapi import Depends, Request
+from fastapi import Depends, HTTPException, Request
 
 from src.common.config import Settings
 from src.common.db import Database
@@ -49,6 +49,17 @@ def current_session(request: Request, core: Core = Depends(get_core)) -> Session
     """Требует действующую сессию до проверки прикладной роли."""
     from src.filter.api.security import require_session
     return require_session(request, core.auth)
+
+
+def require_page_csrf(request: Request, session: Session = Depends(current_session),
+                      core: Core = Depends(get_core)) -> None:
+    """Если браузер сохранил только sid, предлагаем заново войти до работы с формами."""
+    from src.filter.api.security import CSRF_COOKIE
+
+    # Здесь нет заголовка формы. На изменяющих запросах require_csrf независимо
+    # проверяет и заголовок, и cookie, и их привязку к сессии.
+    if not core.auth.csrf_ok(session, request.cookies.get(CSRF_COOKIE)):
+        raise HTTPException(status_code=303, headers={"Location": "/login"})
 
 
 def employee_session(session: Session = Depends(current_session),
