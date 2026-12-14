@@ -1,0 +1,7 @@
+{
+  "name": "inform-system-e2e",
+  "private": true,
+  "devDependencies": {
+    "playwright": "1.58.2"
+  }
+}

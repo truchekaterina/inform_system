@@ -1,0 +1,218 @@
+"use strict";
+// Только одноразовый стенд после smoke. В лог не попадают DOM, ответы и данные входа.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const { X509Certificate, createHash } = require("node:crypto");
+const { chromium } = require("playwright");
+
+let stage = "setup";
+async function layout(page) {
+  for (const width of [390, 1366]) {
+    await page.setViewportSize({width, height: 800});
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  assert(await page.evaluate(() =>
+    [...document.querySelectorAll("input:not([type=hidden]),textarea,select")]
+      .every(el => el.labels.length || el.hasAttribute("aria-label"))));
+}
+
+// Имитируем обрыв после ответа сервера. Сам запрос проходит обычный TLS
+// и middleware браузера, но клиент не получает результат для отрисовки.
+async function loseResponse(page) {
+  await page.evaluate(() => {
+    const original = window.fetch;
+    window.fetch = async (...args) => {
+      window.fetch = original;
+      const response = await original(...args);
+      await response.text();
+      throw new TypeError();
+    };
+  });
+}
+
+async function chat(page, context) {
+  const selector = "#chat-form button:enabled";
+  const question = "Какой срок оформления пропуска?";
+  const field = page.locator("#question");
+  const count = () => page.locator(".mine").count();
+  async function submit(text) {
+    await field.fill(text);
+    await page.click(selector);
+    await page.waitForSelector(selector);
+  }
+  await page.waitForSelector(selector);
+  const initial = await count();
+  stage = "chat-answer";
+  await submit(question);
+  assert.equal(await count(), initial + 1);
+  assert(await page.locator(".bubble").last().evaluate(el => el.matches(".reply")));
+  stage = "chat-refusal";
+  const long = "Как приготовить пиццу? <b>текст</b> " + "я".repeat(300);
+  await submit(long);
+  await page.reload();
+  await page.waitForSelector(selector);
+  assert.equal(await count(), initial + 2);
+  assert.equal(await page.locator(".mine p").last().innerText(), long);
+  assert.equal(await page.locator(".mine b").count(), 0);
+  assert.equal(await page.locator(".denied p").last().innerText(), "Ответ отклонён");
+  await layout(page);
+
+  const pattern = "**/api/v1/chat/messages";
+  for (const status of [429, 503, 201]) {
+    stage = "chat-invalid-" + status;
+    await page.route(pattern, route => route.fulfill({status, body: "invalid"}), {times: 1});
+    await submit(question);
+    assert.equal(await field.inputValue(), question);
+    assert.equal(await count(), initial + 2);
+    assert.equal(await page.locator(".pending").count(), 0);
+  }
+  stage = "chat-offline";
+  await page.route(pattern, route => route.abort(), {times: 1});
+  await submit(question);
+  assert.equal(await field.inputValue(), question);
+  assert.equal(await count(), initial + 2);
+  await submit(question);
+  assert.equal(await count(), initial + 3);
+
+  // Сервер сохранил ответ, но первая вкладка потеряла и POST-ответ, и GET.
+  // Между попытками второй клиент той же сессии пишет другое сообщение.
+  stage = "chat-two-tabs";
+  const other = await context.newPage();
+  await other.goto("/chat");
+  await other.waitForSelector(selector);
+  await loseResponse(page);
+  await page.route("**/api/v1/chat/operation", route => route.abort(), {times: 1});
+  await submit(question);
+  assert.equal(await field.inputValue(), question);
+  await other.fill("#question", "Как приготовить пиццу?");
+  await other.click(selector);
+  await other.waitForSelector(selector);
+  await submit(question);
+  assert.equal(await count(), initial + 5);
+  assert.equal(await field.inputValue(), "");
+
+  stage = "chat-lost-response";
+  await loseResponse(page);
+  await submit(question);
+  assert.equal(await count(), initial + 6);
+  assert.equal(await field.inputValue(), "");
+  stage = "chat-expired";
+  await logout(other);
+  await submit(question);
+  assert.equal(await field.inputValue(), question);
+  await page.waitForSelector("#chat-status a");
+}
+
+async function admin(page) {
+  stage = "catalog";
+  const links = await page.locator('a[href^="/admin?section="]').evaluateAll(
+    els => els.map(el => el.getAttribute("href")));
+  for (const link of new Set(links)) {
+    assert.equal((await page.goto(link)).status(), 200);
+    await layout(page);
+  }
+  await page.goto("/admin?section=knowledge");
+  const doc = page.locator('a[href^="/admin/documents/"]:visible');
+  await doc.first().waitFor();
+  await page.fill("#query", "missing-test-document-000");
+  assert.equal(await doc.count(), 0);
+  await page.click("#reset");
+  await doc.first().click();
+  await page.waitForURL("**/admin/documents/*");
+  await layout(page);
+  stage = "policy";
+  await page.goto("/admin?section=policy");
+  const original = await page.inputValue("#specs");
+  const version = await page.inputValue("#expected_version_id");
+  await page.fill("#specs", "{");
+  await page.click("#policy-form button");
+  await page.getByText(/корректным JSON/).waitFor();
+  assert.equal(await page.inputValue("#specs"), "{");
+  await page.fill("#specs", original);
+  await page.fill("#comment", "E2E");
+  await page.click("#policy-form button");
+  await page.waitForFunction(old => document.querySelector("#expected_version_id")?.value !== old,
+    version);
+}
+
+async function journal(page, role) {
+  stage = role + "-filter";
+  const cards = page.locator('a[href^="/journal/"]');
+  await cards.first().waitFor();
+  await page.fill("[name=search]", "missing-test-event-000");
+  await page.click(".filters button");
+  await page.waitForURL("**/journal?*");
+  assert.equal(await cards.count(), 0);
+  await page.click('.filters a[href="/journal"]');
+  await cards.first().click();
+  await page.waitForURL("**/journal/*");
+  stage = role + "-card";
+  await layout(page);
+  assert.equal(await page.locator("#inspect").count(), Number(role === "specialist"));
+  if (role === "specialist") {
+    const response = page.waitForResponse(r => r.url().endsWith("/inspect"));
+    await Promise.all([page.waitForEvent("load"), page.click("#inspect")]);
+    assert.equal((await response).status(), 200);
+  }
+}
+
+async function logout(page) {
+  await page.click(".logout button");
+  await page.waitForURL("**/login");
+}
+
+async function run() {
+  assert.equal(process.env.GITHUB_ACTIONS, "true");
+  assert.match(process.env.COMPOSE_PROJECT_NAME, /^ci-\d+-\d+$/);
+  const env = fs.readFileSync(".env", "utf8").split(/\r?\n/);
+  assert(env.includes("MODEL_TYPE=template"));
+  const cert = new X509Certificate(fs.readFileSync("deploy/certs/filter.pem"));
+  const pin = createHash("sha256").update(cert.publicKey.export({type: "spki", format: "der"}))
+    .digest("base64");
+  const browser = await chromium.launch({args: ["--ignore-certificate-errors-spki-list=" + pin]});
+  try {
+    const roles = {employee: "/chat", specialist: "/journal", auditor: "/journal", admin: "/admin"};
+    for (const [role, home] of Object.entries(roles)) {
+      stage = role + "-login";
+      const errors = [];
+      const context = await browser.newContext({baseURL: "https://localhost:8443"});
+      context.on("weberror", () => errors.push(stage));
+      const page = await context.newPage();
+      page.setDefaultTimeout(20000);
+      await page.goto("/login");
+      await layout(page);
+      await page.fill("#login", role);
+      await page.keyboard.press("Tab");
+      assert(await page.locator("#password:focus-visible").count());
+      const key = "BOOTSTRAP_" + role.toUpperCase() + "_PASSWORD=";
+      await page.fill("#password", env.find(line => line.startsWith(key)).slice(key.length));
+      await page.keyboard.press("Enter");
+      await page.waitForURL(url => url.pathname === home);
+      stage = role + "-access";
+      await layout(page);
+      for (const path of new Set(Object.values(roles))) {
+        if (path === home) continue;
+        assert.equal(await page.locator('a[href="' + path + '"]').count(), 0);
+        const result = await page.evaluate(async url => (await fetch(url)).status, path);
+        assert.equal(result, 403);
+      }
+      if (role === "employee") await chat(page, context);
+      else {
+        if (role === "admin") await admin(page);
+        else await journal(page, role);
+        await logout(page);
+      }
+      assert.equal(errors.length, 0);
+      await context.close();
+      console.log(role + " OK");
+    }
+  } finally {
+    await browser.close();
+  }
+}
+
+run().catch(error => {
+  const line = error.stack?.match(/e2e\.cjs:(\d+)/)?.[1];
+  console.error("E2E", stage, error.name, line);
+  process.exitCode = 1;
+});

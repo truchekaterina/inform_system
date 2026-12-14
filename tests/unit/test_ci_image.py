@@ -80,7 +80,7 @@ def test_release_check(tmp_path, case, reason):
 
 
 @pytest.mark.parametrize("failed", [
-    "", "QUALITY", "SECURITY", "IMAGE", "SCAN", "DB_SCAN", "STAND", "HTTP", "ZAP",
+    "", "QUALITY", "SECURITY", "IMAGE", "SCAN", "DB_SCAN", "STAND", "HTTP", "ZAP", "E2E",
     "RUNTIME", "VERIFY", "DB_VERIFY", "APP", "DB", "APP_ID", "DB_ID", "APP_SHA", "DB_SHA",
 ])
 def test_actual_release_gate(tmp_path, failed):
@@ -90,11 +90,11 @@ def test_actual_release_gate(tmp_path, failed):
     bash = shutil.which("bash")
     if os.name == "nt":
         bash = str(Path(os.environ["PROGRAMFILES"]) / "Git/bin/bash.exe")
-    fields = "QUALITY SECURITY IMAGE SCAN DB_SCAN STAND HTTP ZAP VERIFY DB_VERIFY RUNTIME APP DB APP_ID DB_ID APP_SHA DB_SHA"
+    fields = "QUALITY SECURITY IMAGE SCAN DB_SCAN STAND HTTP ZAP E2E VERIFY DB_VERIFY RUNTIME APP DB APP_ID DB_ID APP_SHA DB_SHA"
     env = dict(os.environ, GITHUB_STEP_SUMMARY="summary")
     env.update(dict.fromkeys(fields.split(), "success"))
     if failed:
-        env[failed] = "failure" if failed in fields.split()[:11] else ""
+        env[failed] = "failure" if failed in fields.split()[:12] else ""
     rc = subprocess.run([bash, "-ec", script], cwd=tmp_path, env=env, check=False).returncode
     assert rc == int(bool(failed))
     assert "**Quality Gate**" in (tmp_path / "summary.md").read_text(encoding="utf-8")

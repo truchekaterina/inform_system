@@ -109,6 +109,7 @@ jobs:
       stand: ${{ steps.stand.outcome }}
       runtime: ${{ steps.stand.outputs.runtime }}
       http: ${{ steps.http.outcome }}
+      e2e: ${{ steps.e2e.outcome }}
       zap: ${{ steps.zap.outcome }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -154,6 +155,13 @@ jobs:
       - id: zap
         name: Пассивный анализ ZAP
         run: bash ci/zap.sh
+      - id: e2e
+        name: Интерфейсы четырёх ролей в Chromium
+        timeout-minutes: 8
+        run: |
+          npm ci --prefix ci --ignore-scripts --no-audit --no-fund
+          ci/node_modules/.bin/playwright install --only-shell chromium
+          node ci/e2e.cjs
       - id: verify
         name: Проверка идентификатора образа и порога Trivy
         env:
@@ -213,6 +221,7 @@ jobs:
           STAND: ${{ needs.image.outputs.stand }}
           RUNTIME: ${{ needs.image.outputs.runtime }}
           HTTP: ${{ needs.image.outputs.http }}
+          E2E: ${{ needs.image.outputs.e2e }}
           ZAP: ${{ needs.image.outputs.zap }}
           QUALITY: ${{ needs.quality.result }}
           SECURITY: ${{ needs.security.result }}
@@ -220,7 +229,7 @@ jobs:
         run: |
           decision=failure
           if [[ "$QUALITY/$SECURITY/$IMAGE" == success/success/success &&
-                "$SCAN/$STAND/$HTTP/$ZAP" == success/success/success/success &&
+                "$SCAN/$STAND/$HTTP/$ZAP/$E2E" == success/success/success/success/success &&
                 "$DB_SCAN/$VERIFY/$DB_VERIFY" == success/success/success &&
                 "$RUNTIME" == success && -n "$APP" && -n "$DB" && -n "$APP_ID" && -n "$DB_ID" &&
                 -n "$APP_SHA" && -n "$DB_SHA" ]]; then
@@ -242,6 +251,7 @@ jobs:
             echo "| PDF, E5, TLS и поиск pgvector | ${RUNTIME:-не подтверждено} |"
             echo "| Четыре компонента | ${STAND:-нет данных} |"
             echo "| HTTP | ${HTTP:-нет данных} |"
+            echo "| Playwright Chromium | ${E2E:-нет данных} |"
             echo "| Пассивный ZAP | ${ZAP:-нет данных} |"
             echo "| **Quality Gate** | **$decision** |"
           } > summary.md
