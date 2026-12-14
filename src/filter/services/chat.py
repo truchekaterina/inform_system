@@ -10,7 +10,6 @@ from datetime import datetime
 from typing import NoReturn, Protocol
 from uuid import UUID, uuid4
 
-from src.common.clock import utcnow
 from src.common.errors import Conflict, DomainDenial, Forbidden, Unavailable
 from src.common.logging import get_logger
 from src.filter.adapters.e5 import local_model
@@ -27,7 +26,7 @@ from src.filter.repositories.turns import (
     RefusalRecord,
     StoredMessage,
 )
-from src.filter.services.ratelimit import RateWindow
+from src.filter.services.ratelimit import RateWindow, monotonic_now
 
 log = get_logger(__name__)
 STALE_GENERATING_SECONDS = 300
@@ -57,7 +56,7 @@ class ChatService:
     """Управляет обработкой обращения от проверки повтора до сохранения ответа или отказа."""
     def __init__(self, repo: ChatRepository, model: Model | None = None,
                  limiter: RateWindow | None = None,
-                 clock: Callable[[], datetime] = utcnow) -> None:
+                 clock: Callable[[], datetime] = monotonic_now) -> None:
         self._repo = repo
         self._model = model or TemplateModel()
         self._limiter = limiter or RateWindow(clock=clock)

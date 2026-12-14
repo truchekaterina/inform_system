@@ -176,3 +176,16 @@ def test_parallel_hits_respect_limit():
 
     with ThreadPoolExecutor(max_workers=8) as pool:
         assert sum(pool.map(try_hit, range(20))) == 3
+
+
+def test_login_capacity_and_exact_expiry():
+    clock = Clock()
+    limiter = LoginLimiter(limit=1, capacity=1, clock=clock)
+    limiter.check("success")
+    limiter.fail("first")
+    with pytest.raises(RateLimited):
+        limiter.check("second")
+    clock.advance(300)
+    limiter.fail("second")
+    with pytest.raises(RateLimited):
+        limiter.check("first")

@@ -13,8 +13,9 @@ from argon2.exceptions import InvalidHashError, VerifyMismatchError
 
 from src.common.clock import utcnow
 from src.common.crypto import equal, new_token, token_hash
-from src.common.errors import RateLimited, Unauthorized
+from src.common.errors import Unauthorized
 from src.filter.repositories.accounts import AccountRepository, Session
+from src.filter.services.ratelimit import RateWindow, monotonic_now
 
 SESSION_TTL = timedelta(hours=8)
 LOGIN_LIMIT = 5
@@ -40,39 +41,15 @@ def verify_password(password_hash: str, password: str) -> bool:
         return False
 
 
-class LoginLimiter:
-    """Скользящее окно попыток входа: 5 неудач за 5 минут на логин и адрес."""
+class LoginLimiter(RateWindow):
+    """В окне входа учитываем только неуспешные попытки."""
 
     def __init__(self, limit: int = LOGIN_LIMIT, window: timedelta = LOGIN_WINDOW,
-                 clock: Callable[[], datetime] = utcnow) -> None:
-        self._limit = limit
-        self._window = window
-        self._clock = clock
-        self._failures: dict[str, list[datetime]] = {}
-
-    def _fresh(self, key: str, now: datetime) -> list[datetime]:
-        horizon = now - self._window
-        items = [item for item in self._failures.get(key, []) if item > horizon]
-        if items:
-            self._failures[key] = items
-        else:
-            self._failures.pop(key, None)
-        return items
-
-    def check(self, key: str) -> None:
-        """Блокирует следующую попытку при исчерпании лимита за окно."""
-        if len(self._fresh(key, self._clock())) >= self._limit:
-            raise RateLimited("Слишком много неудачных попыток входа")
+                 clock: Callable[[], datetime] = monotonic_now, *, capacity: int = 4096) -> None:
+        super().__init__(limit, window, clock, capacity=capacity)
 
     def fail(self, key: str) -> None:
-        """Учитывает неудачный вход для последующих проверок ограничения."""
-        now = self._clock()
-        self._fresh(key, now)
-        self._failures.setdefault(key, []).append(now)
-
-    def reset(self, key: str) -> None:
-        """Сбрасывает накопленные ошибки указанного ключа после успешного входа."""
-        self._failures.pop(key, None)
+        self.hit(key)
 
 
 @dataclass(frozen=True)
@@ -86,10 +63,10 @@ class SessionBundle:
 class AuthService:
     """Проверяет учётные данные, создаёт сессии и подтверждает токены защищённых запросов."""
     def __init__(self, accounts: AccountRepository, limiter: LoginLimiter | None = None,
-                 clock: Callable[[], datetime] = utcnow) -> None:
+                 clock: Callable[[], datetime] | None = None) -> None:
         self._accounts = accounts
-        self._limiter = limiter or LoginLimiter(clock=clock)
-        self._clock = clock
+        self._limiter = limiter or LoginLimiter(clock=clock or monotonic_now)
+        self._clock = clock or utcnow
 
     def login(self, login: str, password: str, client_key: str = "-") -> SessionBundle:
         """Ограничивает попытки для пары логина и клиента. После проверки пароля
