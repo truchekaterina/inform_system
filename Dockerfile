@@ -1,25 +1,26 @@
-# Единый образ Python для Filter, Worker, Registry и разовых команд оператора.
-FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+# Собираем зависимости под CPython 3.12 и glibc. Переносим зависимости из lock вместе с транзитивными.
+FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS dependencies
+WORKDIR /build
+COPY requirements.lock ./
+RUN python -m pip install --no-cache-dir --only-binary=:all: --target /packages -r requirements.lock \
+ && PYTHONPATH=/packages python -m pip check
 
-# Закреплённая база может отставать от исправлений Debian. Обновляем пакеты до установки Python-зависимостей.
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y --no-install-recommends upgrade && rm -rf /var/lib/apt/lists/*
+# Минимальная среда с glibc для ONNX Runtime. Сохраняем базу пакетов для проверки Trivy.
+FROM cgr.dev/chainguard/wolfi-base@sha256:bfabb3bc945076de490603cd5bd0592c5cc1ae32b5f98450816754a08bd0ab3b
+RUN apk upgrade --no-cache \
+ && apk add --no-cache python-3.12=3.12.16-r3 libstdc++ libgcc ca-certificates-bundle \
+ && ln -sf /usr/bin/python3.12 /usr/bin/python \
+ && addgroup -g 10001 app \
+ && adduser -D -H -u 10001 -G app app
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
-
-# Создаём отдельного пользователя, чтобы процессы приложения не работали от root.
-RUN groupadd --gid 10001 app \
- && useradd --uid 10001 --gid app --no-create-home --shell /usr/sbin/nologin app
+    PYTHONUNBUFFERED=1
 
 WORKDIR /app
-
-# Слой зависимостей можно повторно использовать при правках прикладного кода.
+# Разбор документов запускается без переменных окружения, поэтому не полагаемся на PYTHONPATH.
+COPY --from=dependencies /packages /usr/lib/python3.12/site-packages
+RUN python -I -c "import ssl, fastapi, httpx, onnxruntime, psycopg, pypdf, tokenizers"
 COPY requirements.lock ./
-RUN pip install --no-cache-dir -r requirements.lock
-# Установщик из базового образа нужен только при сборке. Приложение не меняет окружение.
-RUN python -m pip check && python -m pip uninstall -y pip
 
 # Копируем код и учебные данные. Модель E5 и секреты подключаются при запуске.
 COPY pyproject.toml README.md ./

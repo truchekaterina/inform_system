@@ -24,7 +24,7 @@ flowchart TD
 конфигурации прошла. Публикацию заблокировал порог Trivy. [Реестр CVE и контрольные суммы](CI_TRIVY_49243040384.md)
 содержит исходные и повторные измерения, исправленные версии и разбор применимости.
 
-| Показатель | Первый запуск GitHub | Итоговая локальная проверка |
+| Показатель | Первый запуск GitHub | Повторная проверка Trixie |
 |---|---|---|
 | Основа | Python 3.12 Bookworm | Python 3.12.16 Trixie с обновлениями Debian |
 | Critical / High / Medium / Low / Unknown | 2 / 85 / 168 / 129 / 16 | 0 / 47 / 59 / 68 / 16 |
@@ -33,23 +33,52 @@ flowchart TD
 | Идентификатор и Git SHA | Подтверждены | Подтверждены для локальной сборки с меткой HEAD |
 | Тесты | 427 | 434, включая 7 проверок допуска |
 | Запуск компонентов | Успех | Четыре healthy, тестовая БД в tmpfs |
-| HTTP по ролям и ZAP | Успех | Повторный запуск в Actions ещё не выполнен |
+| HTTP по ролям и ZAP | Успех | Успех в запуске 49248501001 |
 | Quality Gate | Блокировка | Блокировка по 47 HIGH |
 
 На Bookworm даже после установки доступных обновлений осталось 2 Critical и 69 High.
 Для Trixie [SQLite](https://security-tracker.debian.org/tracker/CVE-2025-7458) и
 [zlib](https://security-tracker.debian.org/tracker/CVE-2023-45853) имеют исправленные версии.
 Перед заменой проверены ONNX Runtime, E5 и работа приложения с PostgreSQL. Установщик
-pip удаляется после pip check. Состав requirements.lock не менялся.
+pip в этой версии удалялся после pip check. Состав requirements.lock не менялся.
 
-### Обновление базового образа
+## Исправление после второго запуска
 
-1. Получите текущий digest командой `docker buildx imagetools inspect python:3.12-slim-trixie`.
-   Сверьте официальный источник, версию Python, ветку Debian и наличие нужной платформы.
-   Замените digest в Dockerfile отдельным изменением с review.
+[Запуск 49248501001](https://github.com/truchekaterina/inform_system/actions/runs/49248501001)
+на 161408d подтвердил 47 HIGH в системных пакетах Trixie. Сверка образа, HTTP и ZAP прошли.
+Публикацию остановил порог Trivy. Таблица выше описывает эти две предыдущие сборки.
+
+Теперь Dockerfile устанавливает готовые пакеты из requirements.lock на отдельном этапе
+с CPython 3.12. В рабочий образ Wolfi с glibc переносится только каталог зависимостей.
+Пакеты установлены в site-packages, поскольку дочерний процесс импорта документов
+стартует без переменных окружения. Сборка проверяет импорт библиотек в изолированном
+режиме Python. UID и GID остаются 10001, база пакетов ОС сохранена для Trivy.
+
+В локальном образе прошли 434 теста без пропусков с RUN_E5=1 и PostgreSQL 15.
+Изолированный Compose прошёл provision, migrate, bootstrap и reindex-documents.
+Filter, Worker, Registry и PostgreSQL получили статус healthy. Сверка архива и порог Trivy
+пройдены. Пассивный ZAP и публикация нового образа в GHCR локально не выполнялись.
+
+Локально 14 декабря 2026 года Trivy проверил 35 системных и 60 Python-пакетов.
+В базе сканера от 07:10 UTC совпадений нет. В CycloneDX 96 компонентов. Источники
+сведений об уязвимостях различаются между дистрибутивами. Отсутствие совпадений
+не доказывает устранение каждой CVE на уровне исходного кода. Исключения не добавлялись.
+
+- SHA-256 локального архива — `70229e6266372d366848525c08f9fb80c59dc6092f5b270a5678d6a886e370a6`.
+- ImageID конфигурации — `sha256:98004602052ae13176e56075ce80d3a24ee4bfd405eaf5d2d8589b0c6c05dc26`.
+- Метка соответствует HEAD 161408d при локальной сборке с изменённым Dockerfile.
+  Для выпуска нужен новый запуск Actions по новой ревизии. Повтор старого запуска
+  использует прежний Dockerfile.
+
+### Обновление базовых образов
+
+1. Сверьте digest образов `python:3.12-slim-trixie` и `cgr.dev/chainguard/wolfi-base:latest`
+   с выводом `docker buildx imagetools inspect` для каждого образа. Проверьте доступность
+   закреплённой версии python-3.12 в репозитории Wolfi и совместимость бинарных пакетов.
+   Обновляйте digest и версию Python отдельным изменением с review.
 2. Для проверки свежих обновлений соберите с `docker build --pull --no-cache` и меткой
    org.opencontainers.image.revision, как в workflow. Сохраните сведения об образе,
-   SHA-256 архива и SBOM. Digest закрепляет базу. Репозитории Debian обновляются,
+   SHA-256 архива и SBOM. Digest закрепляет базу. Репозитории пакетов обновляются,
    поэтому при последующей сборке версии пакетов и байты архива могут измениться.
    Для точного возврата используйте сохранённый образ по digest.
 3. Проверьте разницу пакетов и CVE, выполните полный workflow на ветке. Перед выпуском
@@ -186,7 +215,7 @@ docker image inspect $release --format '{{json .Config.Labels}}'
 docker image tag $release $local
 docker compose up -d --no-build --no-deps --force-recreate --wait registry worker filter
 docker compose ps
-curl.exe --fail --cacert deploy/certs/ca.pem https://localhost:8443/readyz
+python scripts/healthcheck.py https://localhost:8443/readyz deploy/certs/ca.pem
 ```
 
 При ошибке верните сохранённый образ и повторите проверку готовности.
@@ -195,7 +224,7 @@ curl.exe --fail --cacert deploy/certs/ca.pem https://localhost:8443/readyz
 docker image tag vyvod-reestr-app:rollback $local
 docker compose up -d --no-build --no-deps --force-recreate --wait registry worker filter
 docker compose ps
-curl.exe --fail --cacert deploy/certs/ca.pem https://localhost:8443/readyz
+python scripts/healthcheck.py https://localhost:8443/readyz deploy/certs/ca.pem
 ```
 
 Эти команды сохраняют PostgreSQL и его том. Замена образа сама по себе не откатывает изменения данных.
