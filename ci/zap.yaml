@@ -1,0 +1,31 @@
+# Импорт записанных ответов без повторной отправки. Контейнер запускается без сети.
+env:
+  contexts:
+    - name: filter
+      urls: ["https://localhost:8443"]
+  parameters:
+    failOnError: true
+    failOnWarning: true
+    progressToStdout: false
+jobs:
+  - type: import
+    parameters:
+      type: har
+      fileName: /zap/wrk/session.har
+      sendRequests: false
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 3
+    tests:
+      - name: Ответы прошли через пассивный анализ
+        type: stats
+        statistic: stats.pscan.recordsToScan
+        operator: '>'
+        value: 0
+        onFail: error
+  - type: report
+    parameters:
+      template: traditional-json
+      reportDir: /zap/wrk
+      reportFile: raw.json
+      displayReport: false

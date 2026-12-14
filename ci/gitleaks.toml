@@ -1,0 +1,22 @@
+title = "Проверка репозитория Filter"
+
+[extend]
+useDefault = true
+
+# Это публичный SHA-256 файла токенизатора. Любое другое значение снова проверяется.
+[[allowlists]]
+condition = "AND"
+paths = ['''(^|/)src/filter/adapters/e5\.py$''']
+regexTarget = "line"
+regexes = ['''^\s*"tokenizer\.json": "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39",\s*$''']
+
+[[rules]]
+id = "local-configuration"
+description = "Локальная конфигурация или закрытый ключ в репозитории"
+path = '''(^|/)(\.env(\.test|\.local|\.production)?|[^/]+\.key)$'''
+
+[[rules]]
+id = "service-credential"
+description = "Присвоение литерального пароля или служебного ключа"
+regex = '''(?i)\b(?:[a-z0-9_]*password|service_(?:read|write)_key|deepseek_api_key)\s*=\s*['"]?([a-z0-9_+./=-]{12,})['"]?\s*$'''
+secretGroup = 1

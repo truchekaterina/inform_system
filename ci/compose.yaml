@@ -1,0 +1,21 @@
+# Проект, образ и том уникальны для каждой попытки CI. Compose запускают из корня.
+x-tested: &tested
+  image: ${CI_IMAGE:?}
+  restart: "no"
+
+services:
+  filter:
+    <<: *tested
+    environment:
+      MODEL_TYPE: template
+      DEEPSEEK_API_KEY: !reset null
+  registry: *tested
+  worker: *tested
+  migrate: *tested
+  cli: *tested
+  postgres:
+    restart: "no"
+
+volumes:
+  pgdata:
+    name: ${COMPOSE_PROJECT_NAME:?}-pgdata
