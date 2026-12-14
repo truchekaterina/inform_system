@@ -19,23 +19,24 @@ async function apiRequest(url, options = {}) {
   if (method !== "GET" && method !== "HEAD") {
     headers["X-CSRF-Token"] = csrfToken();
   }
-  const response = await fetch(url, { method, body, headers, credentials: "same-origin" });
-  // Даже если тело ответа пустое, сохраняем HTTP-статус для обработки ошибки формой.
-  let data = {};
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), options.timeout ?? 15000);
   try {
-    data = await response.json();
-  } catch (error) {
-    data = {};
+    const response = await fetch(url, {
+      method, body, headers, credentials: "same-origin", signal: controller.signal
+    });
+    if (response.status === 204) return null;
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data) {
+      // Не выводим в интерфейс произвольные сообщения прокси и сервера.
+      const error = new Error(data?.error?.message === REFUSAL_TEXT ? REFUSAL_TEXT : "");
+      error.status = response.ok ? undefined : response.status;
+      throw error;
+    }
+    return data;
+  } finally {
+    clearTimeout(timer);
   }
-  if (!response.ok) {
-    const message = data && data.error && data.error.message
-      ? data.error.message
-      : "Ошибка " + response.status;
-    const failure = new Error(message);
-    failure.status = response.status;
-    throw failure;
-  }
-  return data;
 }
 
 function formatDate(value) {
@@ -72,7 +73,9 @@ function setupChat() {
   const login = document.getElementById("chat-status");
   const url = "/api/v1/chat/messages";
   let refresh;
-  let latestId;
+  let busy = false;
+  let retry;
+  let notice;
 
   function bubble(author, text, time, type) {
     const article = document.createElement("article");
@@ -102,77 +105,103 @@ function setupChat() {
     return "Не удалось получить ответ. Проверьте историю перед повторной отправкой.";
   }
 
-  // Источник переписки — сервер. Ввод может содержать маркеры, которые сервер маскирует.
+  function render(item) {
+    bubble("Вы", item.question, item.created_at, "mine");
+    const waiting = item.decision === "generating";
+    const result = waiting ? "Готовлю ответ…" : "Не удалось обработать вопрос. Попробуйте позже.";
+    bubble("Помощник", item.visible_text || result, item.created_at,
+      waiting ? "pending" : item.decision === "pass" ? "reply" : "denied");
+  }
+
+  function report(message) {
+    notice?.remove();
+    notice = bubble("Помощник", message, null, "denied");
+  }
+
+  // У формы и опроса один владелец. Следующий таймер появляется только после
+  // чтения истории, поэтому запоздалый GET не перезапишет результат POST.
   async function history() {
     const data = await apiRequest(url + "?limit=100");
+    if (!Array.isArray(data.items) || data.items.some(item => !item?.request_id)) {
+      throw new Error();
+    }
     log.replaceChildren();
     if (!data.items.length) log.textContent = "Задайте первый вопрос о внутренних правилах.";
     if (data.total > data.items.length) log.textContent = "Последние 100 обращений";
-    for (const item of data.items.reverse()) {
-      bubble("Вы", item.question, item.created_at, "mine");
-      const waiting = item.decision === "generating";
-      const result = waiting ? "Готовлю ответ…" : "Не удалось обработать вопрос. Попробуйте позже.";
-      bubble("Помощник", item.visible_text || result, item.created_at,
-        waiting ? "pending" : item.decision === "pass" ? "reply" : "denied");
-    }
+    data.items.reverse().forEach(render);
     if (data.items.some(item => item.decision === "generating")) {
-      refresh = setTimeout(loadHistory, 3000);
+      refresh = setTimeout(() => update(), 3000);
     }
-    latestId = data.items.at(-1)?.request_id;
     return data.items;
   }
 
-  async function loadHistory() {
-    button.disabled = true;
+  async function send(question) {
+    if (retry?.question !== question) retry = { question, key: crypto.randomUUID() };
+    const headers = { "Idempotency-Key": retry.key };
+    let answer;
     try {
-      await history();
+      answer = await apiRequest(url, {method: "POST", body: {question}, headers, timeout: 120000});
+      if (!answer.request_id || typeof answer.visible_text !== "string" || !answer.visible_text) {
+        throw new Error();
+      }
     } catch (error) {
-      if (!log.children.length) log.replaceChildren();
-      bubble("Помощник", error.status === 401 ? failure(error) :
-        "Не удалось загрузить переписку. Обновите страницу.", null, "denied");
-    } finally {
-      button.disabled = false;
+      if (error.status < 500 && error.status !== 409 && error.message !== REFUSAL_TEXT) throw error;
+      // При потере ответа другая вкладка могла задать даже тот же вопрос.
+      // Сверяем только ключ этой операции, POST автоматически не повторяем.
+      answer = await apiRequest("/api/v1/chat/operation", {headers}).catch(() => null);
+      if (!answer?.request_id) throw error;
+      if (!["pass", "refused"].includes(answer.decision) || !answer.visible_text) {
+        if (answer.decision === "technical_error") retry = undefined;
+        const items = await history();
+        if (!items.some(item => item.request_id === answer.request_id)) throw error;
+        return;
+      }
+    }
+    field.value = "";
+    retry = undefined;
+    const items = await history().catch(() => []);
+    if (!items.some(item => item.request_id === answer.request_id)) {
+      // Только сервер знает маскированный вариант вопроса.
+      render({...answer, question: answer.question || "Вопрос отправлен. Обновите историю для просмотра.",
+        decision: answer.visible_text === REFUSAL_TEXT ? "refused" : "pass"});
     }
   }
 
-  form.addEventListener("submit", async event => {
-    event.preventDefault();
-    const question = field.value.trim();
-    if (!question || button.disabled) return;
-    const lastId = latestId;
+  async function update(question) {
+    if (busy) return;
+    busy = true;
     clearTimeout(refresh);
     button.disabled = true;
-    field.disabled = true;
-    field.value = "";
+    field.readOnly = Boolean(question);
     login.hidden = true;
-    if (!log.children.length) log.replaceChildren();
-    const pending = bubble("Помощник", "Ищу документы и проверяю контекст…", null, "pending");
+    let pending;
     try {
-      const answer = await apiRequest(url, {method: "POST", body: {question}});
-      // Не добавляем второй экземпляр ответа, если он уже получен в истории.
-      const items = await history().catch(() => []);
-      if (!items.some(item => item.request_id === answer.request_id)) {
-        pending.remove();
-        bubble("Вы", "Вопрос отправлен. Обновите историю для просмотра.", answer.created_at, "mine");
-        bubble("Помощник", answer.visible_text, answer.created_at,
-          answer.visible_text === REFUSAL_TEXT ? "denied" : "reply");
+      if (question) {
+        notice?.remove();
+        if (!log.children.length) log.replaceChildren();
+        pending = bubble("Помощник", "Ищу документы и проверяю контекст…", null, "pending");
+        await send(question);
+      } else {
+        await history();
       }
     } catch (error) {
-      pending.remove();
-      // После сетевого сбоя или 503 сервер уже мог сохранить обращение.
-      // Повторяем только чтение. Автоматический повтор POST создал бы новый вопрос.
-      if (!error.status || error.status >= 500 || error.message === REFUSAL_TEXT) {
-        await history().catch(() => {});
-        if (latestId && latestId !== lastId) return;
-      }
-      bubble("Помощник", failure(error), null, "denied");
+      report(question || error.status === 401 ? failure(error) :
+        "Не удалось загрузить переписку. Обновите страницу.");
     } finally {
-      field.disabled = false;
+      pending?.remove();
+      field.readOnly = false;
       button.disabled = false;
-      field.focus();
+      busy = false;
+      if (question) field.focus();
     }
+  }
+
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    const question = field.value.trim();
+    if (question) update(question);
   });
-  loadHistory();
+  update();
 }
 
 function setupAdmin() {
@@ -217,7 +246,8 @@ function setupAdmin() {
         showError(policyStatus,
           "Политика была изменена. Обновите страницу и повторите изменение");
       } else {
-        showError(policyStatus, "Не удалось опубликовать: " + error.message);
+        showError(policyStatus, error.status === 401 ? "Войдите повторно." :
+          "Публикация не подтверждена. Проверьте параметры и текущую версию.");
       }
       setLoading(button, false);
     }
