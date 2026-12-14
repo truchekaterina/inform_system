@@ -46,9 +46,11 @@
 - Там же `backup.ps1` и `_backup_common.ps1` обслуживают резервирование. `restore_check.ps1` предназначен только для выделенного экземпляра. `setup_local_test.ps1` и `provision_local_test.py` готовят тестовые базы, `e5_host.py` связывает хост и контейнер, `smoke_deepseek.py` выполняет отдельную платную проверку.
 - [tests](../tests/) — общие фикстуры в `conftest.py`, модульные проверки в `unit`, проверки с PostgreSQL в `integration`, HTTP-сценарии в `system`.
 
+- [ci.yml](../.github/workflows/ci.yml) задаёт порядок проверок и выпуска. В [ci](../ci/) находятся подготовка окружения, отдельный Compose, проверки HTTP, анализаторы и обработка отчётов. [Инструкция по CI/CD](CI_CD.md).
+
 ## Требования и история
 
-В корне — [ТЗ v5](../ТЗ_Вывод_Реестр_v5.md), расширение [RAG_TASK.md](../RAG_TASK.md) и правила работы AGENTS.md. Файлы `.gitignore`, `.dockerignore` и `.gitattributes` задают исключения и правила обработки файлов. [Журнал исправлений](FIX_PROGRESS.md) ведёт к [архиву исправлений](history/FIX_PROGRESS.md), рядом находятся [предыдущие этапы RAG](history/RAG_PROGRESS.md) и [отчёт по ТЗ](history/REFACTORING_REPORT.md).
+В docs находятся [ТЗ v5](ТЗ_Вывод_Реестр_v5.md), расширение [RAG_TASK.md](RAG_TASK.md) и правила работы [AGENTS.md](AGENTS.md). Файлы `.gitignore`, `.dockerignore` и `.gitattributes` задают исключения и правила обработки файлов. [Журнал исправлений](FIX_PROGRESS.md) ведёт к [архиву исправлений](history/FIX_PROGRESS.md), рядом находятся [предыдущие этапы RAG](history/RAG_PROGRESS.md) и [отчёт по ТЗ](history/REFACTORING_REPORT.md).
 В документации — [решения](decisions.md), [трассировка требований](traceability.md),
 [испытания](TEST_LOG.md), [текущее состояние](RAG_PROGRESS.md) и [архив разработки](history/).
 
