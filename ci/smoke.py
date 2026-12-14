@@ -1,7 +1,9 @@
 """Проверки контракта временного стенда и подготовка обезличенного HAR для ZAP."""
 import json
 import os
+import re
 import ssl
+import subprocess
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -73,6 +75,8 @@ def exercise(client, role, password, refusal):
         assert check(client, CHAT).json()["total"] == 0
         answer = check(client, CHAT, 201, json=payload, headers=csrf).json()
         assert "3 дня" in answer["visible_text"]
+        # Убеждаемся, что Worker действительно пережил неудачную попытку доставки.
+        subprocess.run(["docker", "compose", "stop", "registry"], check=True)
         denied = check(client, CHAT, 201, json={"question": "Как приготовить пиццу?"}, headers=csrf).json()
         assert denied["visible_text"] == "Ответ отклонён"
         assert check(client, CHAT).json()["total"] == 2
@@ -84,9 +88,22 @@ def exercise(client, role, password, refusal):
     else:
         event = next(e for e in check(client, JOURNAL).json()["items"] if e["request_id"] == refusal)
         path = "/" + event["event_id"]
+        if role == "specialist":
+            try:
+                for _ in range(20):
+                    state = check(client, JOURNAL + path + "/delivery").json()
+                    if state["state"] == "pending" and state["attempt_count"] >= 1:
+                        break
+                    time.sleep(0.5)
+                else:
+                    raise RuntimeError("Не подтверждена отложенная доставка")
+            finally:
+                subprocess.run(["docker", "compose", "start", "registry"], check=True)
         check(client, "/journal" + path)
         for _ in range(30):
-            if check(client, JOURNAL + path + "/delivery").json()["state"] == "delivered":
+            state = check(client, JOURNAL + path + "/delivery").json()
+            if state["state"] == "delivered":
+                assert state["attempt_count"] >= 2
                 break
             time.sleep(2)
         else:
@@ -100,11 +117,13 @@ def exercise(client, role, password, refusal):
 def main():
     if not __debug__ or os.getenv("GITHUB_ACTIONS") != "true":
         raise SystemExit("Только для изолированного CI")
+    if not re.fullmatch(r"ci-\d+-\d+", os.environ["COMPOSE_PROJECT_NAME"]):
+        raise SystemExit("Остановка Registry допустима только во временном проекте")
     env = dict(line.split("=", 1) for line in Path(".env").read_text().splitlines())
     assert env["MODEL_TYPE"] == "template" and "DEEPSEEK_API_KEY" not in env
     tls = ssl.create_default_context(cafile="deploy/certs/ca.pem")
     refusal = None
-    for role in (None, "employee", "admin", "specialist", "auditor"):
+    for role in (None, "employee", "specialist", "admin", "auditor"):
         with httpx.Client(base_url=BASE, headers={"Origin": BASE}, verify=tls,
                           trust_env=False, timeout=90) as client:
             if role is None:

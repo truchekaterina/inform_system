@@ -23,6 +23,8 @@ config = json.load(sys.stdin)
 assert config["volumes"]["pgdata"]["name"] == os.environ["COMPOSE_PROJECT_NAME"] + "-pgdata"
 for service in ("filter", "worker", "registry", "cli", "migrate"):
     assert config["services"][service]["image"] == os.environ["CI_IMAGE"]
+for service in ("postgres", "provision"):
+    assert config["services"][service]["image"] == os.environ["DB_IMAGE"]
 env = config["services"]["filter"]["environment"]
 assert env["MODEL_TYPE"] == "template" and "DEEPSEEK_API_KEY" not in env
 '

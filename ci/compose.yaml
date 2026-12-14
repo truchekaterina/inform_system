@@ -10,10 +10,16 @@ services:
       MODEL_TYPE: template
       DEEPSEEK_API_KEY: !reset null
   registry: *tested
-  worker: *tested
+  worker:
+    <<: *tested
+    environment:
+      WORKER_RETRY_DELAY_SECONDS: "20"
   migrate: *tested
   cli: *tested
+  provision:
+    image: ${DB_IMAGE:?}
   postgres:
+    image: ${DB_IMAGE:?}
     restart: "no"
 
 volumes:
