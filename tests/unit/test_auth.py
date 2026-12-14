@@ -146,3 +146,17 @@ def test_logout_revokes_session():
 def test_authenticate_without_token():
     service = AuthService(FakeAccounts(), clock=Clock())
     assert service.authenticate(None) is None
+
+
+def test_full_window_keeps_active_keys_until_expiry():
+    clock = Clock()
+    limiter = RateWindow(1, clock=clock, capacity=2)
+    limiter.hit("first")
+    clock.advance(10)
+    limiter.hit("second")
+    with pytest.raises(RateLimited):
+        limiter.hit("third")
+    clock.advance(50)
+    limiter.hit("third")
+    with pytest.raises(RateLimited):
+        limiter.hit("second")

@@ -17,10 +17,12 @@ class RateWindow:
     """
 
     def __init__(self, limit: int = 30, window: timedelta = timedelta(minutes=1),
-                 clock: Callable[[], datetime] = utcnow) -> None:
-        if limit < 1:
+                 clock: Callable[[], datetime] = utcnow, *, capacity: int = 4096) -> None:
+        if limit < 1 or capacity < 1 or window <= timedelta(0):
             raise ValueError("invalid_limit")
         self._limit = limit
+        self._capacity = capacity
+        self._sweep_at = clock() + window
         self._window = window
         self._clock = clock
         self._lock = threading.Lock()
@@ -28,9 +30,16 @@ class RateWindow:
 
     def hit(self, key: str) -> None:
         """Учитывает обращение в скользящем окне и останавливает запрос при превышении лимита."""
-        now = self._clock()
-        horizon = now - self._window
         with self._lock:
+            now = self._clock()
+            horizon = now - self._window
+            # При заполнении освобождаем только истёкшие окна. Вытеснение
+            # активного ключа позволило бы сбросить его счётчик.
+            if now >= self._sweep_at or (key not in self._hits and len(self._hits) >= self._capacity):
+                self._hits = {k: v for k, v in self._hits.items() if v[-1] > horizon}
+                self._sweep_at = now + self._window
+            if key not in self._hits and len(self._hits) >= self._capacity:
+                raise RateLimited("Превышена частота обращений")
             items = [item for item in self._hits.get(key, ()) if item > horizon]
             if len(items) >= self._limit:
                 self._hits[key] = items
