@@ -5,7 +5,7 @@ set -euo pipefail
 export POSTGRES_PASSWORD
 POSTGRES_PASSWORD=$(openssl rand -hex 24)
 id=$(docker run --rm -d --tmpfs /var/lib/postgresql/data -p 127.0.0.1::5432 \
-  -e POSTGRES_PASSWORD pgvector/pgvector:0.8.1-pg15-bookworm)
+  -e POSTGRES_PASSWORD "${DB_IMAGE:?}")
 trap 'docker stop "$id" >/dev/null' EXIT
 port=$(docker port "$id" 5432/tcp)
 [[ $port =~ ^127\.0\.0\.1:[0-9]+$ ]]

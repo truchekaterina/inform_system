@@ -11,6 +11,7 @@ env:
   MODEL_TYPE: template
   COMPOSE_FILE: compose.yaml:ci/compose.yaml
   COMPOSE_PROJECT_NAME: ci-${{ github.run_id }}-${{ github.run_attempt }}
+  DB_IMAGE: pg15-vector087:${{ github.sha }}
   CI_IMAGE: filter-ci:${{ github.sha }}
 
 jobs:
@@ -25,7 +26,9 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - run: python -m pip install -r requirements.lock
+      - run: |
+          python -m pip install --no-deps -r requirements.lock
+          python -m pip check
       - name: Проверка Python, JavaScript и шаблонов
         run: |
           python -m pip install ruff==0.17.7
@@ -45,7 +48,8 @@ jobs:
         run: python -m src.filter.adapters.e5
       - name: Полный pytest с E5 и проверкой числа испытаний
         run: |
-          # Для pytest нужен только отдельный сервер, без переменных стека Compose.
+          # Отдельная тестовая сборка не публикуется. Для выпуска оба архива создаются в image.
+          docker build -f deploy/postgres.Dockerfile -t "$DB_IMAGE" .
           bash ci/test.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -74,7 +78,10 @@ jobs:
         run: python -m pip install bandit==1.9.4
       - if: matrix.tool == 'audit'
         run: python -m pip install pip-audit==2.9.0
-      - run: bash ci/security.sh "${{ matrix.tool }}"
+      - id: security_check
+        run: bash ci/security.sh "${{ matrix.tool }}"
+      - if: always()
+        run: echo "### ${{ matrix.tool }} — ${{ steps.security_check.outcome }}" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -82,7 +89,7 @@ jobs:
           path: reports/*-report.json
           retention-days: 7
 
-  # Сборка выполняется единожды. Сканер и публикация читают один архив образа.
+  # Каждый выпускаемый образ собирается один раз. Сканер и публикация читают те же архивы.
   image:
     needs: [quality, security]
     runs-on: ubuntu-24.04
@@ -91,17 +98,16 @@ jobs:
       id: ${{ steps.build.outputs.id }}
       checksum: ${{ steps.build.outputs.checksum }}
       artifact: ${{ steps.bundle.outputs.artifact-id }}
-      identity: ${{ steps.verify.outputs.identity }}
-      threshold: ${{ steps.verify.outputs.threshold }}
-      CRITICAL: ${{ steps.verify.outputs.CRITICAL }}
-      HIGH: ${{ steps.verify.outputs.HIGH }}
-      MEDIUM: ${{ steps.verify.outputs.MEDIUM }}
-      LOW: ${{ steps.verify.outputs.LOW }}
-      UNKNOWN: ${{ steps.verify.outputs.UNKNOWN }}
-      with_fix: ${{ steps.verify.outputs.with_fix }}
-      without_fix: ${{ steps.verify.outputs.without_fix }}
+      db_id: ${{ steps.build.outputs.db_id }}
+      db_checksum: ${{ steps.build.outputs.db_checksum }}
+      app: ${{ steps.verify.outputs.summary }}
+      db: ${{ steps.db_verify.outputs.summary }}
+      verify: ${{ steps.verify.outcome }}
+      db_verify: ${{ steps.db_verify.outcome }}
       scan: ${{ steps.scan.outcome }}
+      db_scan: ${{ steps.db_scan.outcome }}
       stand: ${{ steps.stand.outcome }}
+      runtime: ${{ steps.stand.outputs.runtime }}
       http: ${{ steps.http.outcome }}
       zap: ${{ steps.zap.outcome }}
     steps:
@@ -114,20 +120,29 @@ jobs:
       - id: build
         name: Сборка и фиксация SHA-256 архива
         run: |
-          mkdir -p "$RUNNER_TEMP/scans"
-          docker build --pull --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$CI_IMAGE" .
-          id=$(docker image inspect "$CI_IMAGE" --format '{{.Id}}')
-          echo "IMAGE_ID=$id" >> "$GITHUB_ENV"
-          echo "id=$id" >> "$GITHUB_OUTPUT"
-          docker save "$CI_IMAGE" -o "$RUNNER_TEMP/scans/image.tar"
-          echo "checksum=$(sha256sum "$RUNNER_TEMP/scans/image.tar" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          export_image() {
+            local dir="$RUNNER_TEMP/scans/$1" id
+            mkdir -p "$dir"
+            docker build --pull -f "$3" --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$2" .
+            id=$(docker image inspect "$2" --format '{{.Id}}')
+            echo "$4=$id" >> "$GITHUB_ENV"
+            echo "${5}id=$id" >> "$GITHUB_OUTPUT"
+            docker save "$2" -o "$dir/image.tar"
+            echo "${5}checksum=$(sha256sum "$dir/image.tar" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          }
+          export_image app "$CI_IMAGE" Dockerfile IMAGE_ID ""
+          export_image db "$DB_IMAGE" deploy/postgres.Dockerfile DB_ID db_
       - id: scan
-        name: Trivy и перечень компонентов CycloneDX
-        run: bash ci/security.sh trivy
+        name: Trivy и CycloneDX для Wolfi
+        run: bash ci/security.sh trivy app
+      - id: db_scan
+        if: always() && steps.build.outcome == 'success'
+        name: Trivy и CycloneDX для PostgreSQL
+        run: bash ci/security.sh trivy db
       - id: stand
         name: Запуск четырёх компонентов и проверка готовности
         run: |
-          python -m pip install -r requirements.lock
+          python -m pip install --no-deps -r requirements-runtime.lock
           python -m src.filter.adapters.e5
           bash ci/prepare.sh
           bash ci/stand.sh
@@ -142,8 +157,16 @@ jobs:
       - id: verify
         name: Проверка идентификатора образа и порога Trivy
         env:
+          SCAN_TARGET: app
           ARCHIVE_SHA256: ${{ steps.build.outputs.checksum }}
         if: always() && steps.build.outcome == 'success'
+        run: python ci/check.py trivy
+      - id: db_verify
+        name: Проверка архива, SBOM и порога PostgreSQL
+        if: always() && steps.build.outcome == 'success'
+        env:
+          SCAN_TARGET: db
+          ARCHIVE_SHA256: ${{ steps.build.outputs.db_checksum }}
         run: python ci/check.py trivy
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -152,6 +175,8 @@ jobs:
           path: |
             reports/trivy-report.json
             reports/sbom.json
+            reports/db-trivy-report.json
+            reports/db-sbom.json
             reports/zap-report.json
             reports/zap-report.html
           retention-days: 7
@@ -161,7 +186,7 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
           name: image-${{ github.sha }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/scans/image.tar
+          path: ${{ runner.temp }}/scans/*/image.tar
           compression-level: 0
           if-no-files-found: error
           retention-days: 1
@@ -175,17 +200,18 @@ jobs:
     steps:
       - name: Сводка проверок и решение о допуске к публикации
         env:
-          IDENTITY: ${{ needs.image.outputs.identity }}
-          THRESHOLD: ${{ needs.image.outputs.threshold }}
-          CRITICAL: ${{ needs.image.outputs.CRITICAL }}
-          HIGH: ${{ needs.image.outputs.HIGH }}
-          MEDIUM: ${{ needs.image.outputs.MEDIUM }}
-          LOW: ${{ needs.image.outputs.LOW }}
-          UNKNOWN: ${{ needs.image.outputs.UNKNOWN }}
-          WITH_FIX: ${{ needs.image.outputs.with_fix }}
-          WITHOUT_FIX: ${{ needs.image.outputs.without_fix }}
+          APP: ${{ needs.image.outputs.app }}
+          DB: ${{ needs.image.outputs.db }}
+          APP_ID: ${{ needs.image.outputs.id }}
+          DB_ID: ${{ needs.image.outputs.db_id }}
+          APP_SHA: ${{ needs.image.outputs.checksum }}
+          DB_SHA: ${{ needs.image.outputs.db_checksum }}
           SCAN: ${{ needs.image.outputs.scan }}
+          DB_SCAN: ${{ needs.image.outputs.db_scan }}
+          VERIFY: ${{ needs.image.outputs.verify }}
+          DB_VERIFY: ${{ needs.image.outputs.db_verify }}
           STAND: ${{ needs.image.outputs.stand }}
+          RUNTIME: ${{ needs.image.outputs.runtime }}
           HTTP: ${{ needs.image.outputs.http }}
           ZAP: ${{ needs.image.outputs.zap }}
           QUALITY: ${{ needs.quality.result }}
@@ -195,7 +221,9 @@ jobs:
           decision=failure
           if [[ "$QUALITY/$SECURITY/$IMAGE" == success/success/success &&
                 "$SCAN/$STAND/$HTTP/$ZAP" == success/success/success/success &&
-                "$IDENTITY/$THRESHOLD" == success/success ]]; then
+                "$DB_SCAN/$VERIFY/$DB_VERIFY" == success/success/success &&
+                "$RUNTIME" == success && -n "$APP" && -n "$DB" && -n "$APP_ID" && -n "$DB_ID" &&
+                -n "$APP_SHA" && -n "$DB_SHA" ]]; then
             decision=success
           fi
           {
@@ -205,12 +233,14 @@ jobs:
             echo "| Код, Compose, E5 и pytest | $QUALITY |"
             echo "| Gitleaks, Bandit и pip-audit | $SECURITY |"
             echo "| Задание image | $IMAGE |"
-            echo "| Сканирование Trivy и SBOM | ${SCAN:-нет данных} |"
-            echo "| Идентификатор, архив и ревизия | ${IDENTITY:-нет данных} |"
-            echo "| Порог Trivy | ${THRESHOLD:-нет данных} |"
-            echo "| Critical / High / Medium / Low / Unknown | ${CRITICAL:--} / ${HIGH:--} / ${MEDIUM:--} / ${LOW:--} / ${UNKNOWN:--} |"
-            echo "| С исправлением / без исправления | ${WITH_FIX:--} / ${WITHOUT_FIX:--} |"
-            echo "| Временный стенд | ${STAND:-нет данных} |"
+            echo "| $CI_IMAGE | $APP_ID |"
+            echo "| SHA-256 архива приложения | $APP_SHA |"
+            echo "| Trivy / допуск приложения | $SCAN / $VERIFY — ${APP:-нет отчёта} |"
+            echo "| $DB_IMAGE | $DB_ID |"
+            echo "| SHA-256 архива PostgreSQL | $DB_SHA |"
+            echo "| Trivy / допуск PostgreSQL | $DB_SCAN / $DB_VERIFY — ${DB:-нет отчёта} |"
+            echo "| PDF, E5, TLS и поиск pgvector | ${RUNTIME:-не подтверждено} |"
+            echo "| Четыре компонента | ${STAND:-нет данных} |"
             echo "| HTTP | ${HTTP:-нет данных} |"
             echo "| Пассивный ZAP | ${ZAP:-нет данных} |"
             echo "| **Quality Gate** | **$decision** |"
@@ -242,12 +272,19 @@ jobs:
       - name: Проверка архива и исходного коммита
         env:
           CHECKSUM: ${{ needs.image.outputs.checksum }}
+          DB_CHECKSUM: ${{ needs.image.outputs.db_checksum }}
+          DB_ID: ${{ needs.image.outputs.db_id }}
           EXPECTED_ID: ${{ needs.image.outputs.id }}
         run: |
-          [[ $(sha256sum image.tar | cut -d' ' -f1) == "$CHECKSUM" ]]
-          docker load -i image.tar
-          [[ $(docker image inspect "$CI_IMAGE" --format '{{.Id}}') == "$EXPECTED_ID" ]]
-          [[ $(docker inspect "$CI_IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}') == "$GITHUB_SHA" ]]
+          verify_archive() {
+            local file="$1/image.tar"
+            [[ $(sha256sum "$file" | cut -d' ' -f1) == "$2" ]]
+            docker load -i "$file"
+            [[ $(docker image inspect "$3" --format '{{.Id}}') == "$4" ]]
+            [[ $(docker inspect "$3" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}') == "$GITHUB_SHA" ]]
+          }
+          verify_archive app "$CHECKSUM" "$CI_IMAGE" "$EXPECTED_ID"
+          verify_archive db "$DB_CHECKSUM" "$DB_IMAGE" "$DB_ID"
       - name: Публикация проверенного образа в GHCR
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -255,8 +292,12 @@ jobs:
           echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           trap 'docker logout ghcr.io' EXIT
           for tag in "sha-$GITHUB_SHA" "build-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT"; do
-            ref="ghcr.io/${GITHUB_REPOSITORY,,}:$tag"
-            docker tag "$CI_IMAGE" "$ref"
-            docker push "$ref"
-            echo "Опубликован $ref" >> "$GITHUB_STEP_SUMMARY"
+            for source in "$DB_IMAGE" "$CI_IMAGE"; do
+              prefix=""
+              if [[ "$source" == "$DB_IMAGE" ]]; then prefix=postgres-; fi
+              ref="ghcr.io/${GITHUB_REPOSITORY,,}:$prefix$tag"
+              docker tag "$source" "$ref"
+              docker push "$ref"
+              echo "Опубликован $ref" >> "$GITHUB_STEP_SUMMARY"
+            done
           done

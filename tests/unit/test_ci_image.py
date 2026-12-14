@@ -3,9 +3,11 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tarfile
+import textwrap
 from pathlib import Path
 
 import pytest
@@ -21,6 +23,12 @@ CHECK = Path(__file__).resolve().parents[2] / "ci/check.py"
     ("config", "Metadata.ImageID"),
     ("revision", "Метка ревизии"),
     ("empty", "success"),
+    ("missing-sbom", "success"),
+    ("wrong-sbom", "success"),
+    ("broken-sbom", "success"),
+    ("missing", "success"),
+    ("broken", "success"),
+    ("malformed", "success"),
 ])
 def test_release_check(tmp_path, case, reason):
     """Отдельно проверяем подмену, пустой анализ и отказ при верном идентификаторе."""
@@ -44,15 +52,49 @@ def test_release_check(tmp_path, case, reason):
             stream.write(b"changed")
     image_id = "sha256:" + ("0" * 64 if case == "config" else digest)
     severity = case.upper() if case in {"high", "critical"} else "LOW"
-    result = {"Class": "os-pkgs", "Vulnerabilities": [{"Severity": severity, "FixedVersion": "2"}]}
+    result = {"Class": "os-pkgs", "Packages": [{"Name": "example"}],
+              "Vulnerabilities": [{"Severity": severity, "FixedVersion": "2", "PkgName": "example",
+                                   "InstalledVersion": "1", "VulnerabilityID": "test"}]}
+    prop = {"name": "aquasecurity:trivy:ImageID", "value": "wrong" if case == "wrong-sbom" else image_id}
+    sbom = {"bomFormat": "CycloneDX", "components": [{"name": "example", "type": "library"}],
+            "metadata": {"component": {"properties": [prop]}}}
+    if case != "missing-sbom":
+        (raw / "sbom.json").write_text("{" if case == "broken-sbom" else json.dumps(sbom))
+    if case == "malformed":
+        del result["Vulnerabilities"][0]["Severity"]
     data = {"Metadata": {"ImageID": image_id}, "Results": [] if case == "empty" else [result]}
-    (raw / "trivy.json").write_text(json.dumps(data))
+    if case != "missing":
+        (raw / "trivy.json").write_text("{" if case == "broken" else json.dumps(data))
     env = dict(os.environ, GITHUB_SHA=sha, ARCHIVE_SHA256=expected, RUNNER_TEMP=str(tmp_path),
                GITHUB_OUTPUT=str(tmp_path / "outputs"), PYTHONUTF8="1", IMAGE_ID="index-digest")
     run = subprocess.run([sys.executable, str(CHECK), "trivy"], cwd=tmp_path, env=env, check=False)
     report = json.loads((tmp_path / "reports/trivy-report.json").read_text())
     assert run.returncode == int(case != "clean")
     assert report["blocked"] == (case != "clean")
+    if case in {"missing", "broken", "malformed"}:
+        assert report["error"]
+        return
     assert reason in report["identity"]
     assert (report["threshold"] == "success") == (case not in {"high", "critical", "empty"})
     assert report["with_fix"] == int(case != "empty")
+
+
+@pytest.mark.parametrize("failed", [
+    "", "QUALITY", "SECURITY", "IMAGE", "SCAN", "DB_SCAN", "STAND", "HTTP", "ZAP",
+    "RUNTIME", "VERIFY", "DB_VERIFY", "APP", "DB", "APP_ID", "DB_ID", "APP_SHA", "DB_SHA",
+])
+def test_actual_release_gate(tmp_path, failed):
+    """Исполняем условие из workflow. Пустое поле имитирует пропущенный этап."""
+    workflow = (CHECK.parents[1] / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    script = textwrap.dedent(workflow[workflow.index("          decision=failure"):].split("      - uses:")[0])
+    bash = shutil.which("bash")
+    if os.name == "nt":
+        bash = str(Path(os.environ["PROGRAMFILES"]) / "Git/bin/bash.exe")
+    fields = "QUALITY SECURITY IMAGE SCAN DB_SCAN STAND HTTP ZAP VERIFY DB_VERIFY RUNTIME APP DB APP_ID DB_ID APP_SHA DB_SHA"
+    env = dict(os.environ, GITHUB_STEP_SUMMARY="summary")
+    env.update(dict.fromkeys(fields.split(), "success"))
+    if failed:
+        env[failed] = "failure" if failed in fields.split()[:11] else ""
+    rc = subprocess.run([bash, "-ec", script], cwd=tmp_path, env=env, check=False).returncode
+    assert rc == int(bool(failed))
+    assert "**Quality Gate**" in (tmp_path / "summary.md").read_text(encoding="utf-8")

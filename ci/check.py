@@ -9,7 +9,8 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 TEMP = Path(os.environ["RUNNER_TEMP"])
-RAW = TEMP / "scans"
+TARGET = os.getenv("SCAN_TARGET", "")
+RAW = TEMP / "scans" / TARGET
 OUT = Path("reports")
 OUT.mkdir(exist_ok=True)
 
@@ -46,7 +47,7 @@ def junit():
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
         print(text, file=summary)
     print(text)
-    if passed < 434 or any(counts.values()) or not {"system", "integration", "unit"} <= groups:
+    if passed < 458 or any(counts.values()) or not {"system", "integration", "unit"} <= groups:
         sys.exit(1)
 
 
@@ -72,7 +73,13 @@ def leaks():
 
 def audit():
     deps = read("audit.json")["dependencies"]
-    if not deps or any("skip_reason" in d for d in deps):
+    # При --disable-pip вложенные -r могут быть пропущены без ошибки.
+    required = {line.split("==")[0].lower().replace("_", "-")
+                for group in ("runtime", "dev")
+                for line in Path(f"requirements-{group}.lock").read_text().splitlines()
+                if "==" in line and ";" not in line}
+    checked = {dep["name"].lower().replace("_", "-") for dep in deps}
+    if not deps or not required <= checked or any("skip_reason" in d for d in deps):
         sys.exit("Не все зависимости проверены")
     rows = [{"package": d["name"], "version": d["version"], "id": v["id"],
              "fix": v["fix_versions"], "impact": v.get("description", "")}
@@ -98,8 +105,40 @@ def image_identity(path, expected_checksum, image_id, sha):
     return "success"
 
 
+def valid_sbom(image_id):
+    """Сверяем компоненты с конфигурацией именно этого архива."""
+    try:
+        sbom = read("sbom.json")
+        props = sbom["metadata"]["component"]["properties"]
+        ids = [p["value"] for p in props if p["name"] == "aquasecurity:trivy:ImageID"]
+        components = sbom["components"]
+        return (sbom["bomFormat"] == "CycloneDX" and ids == [image_id] and bool(image_id)
+                and isinstance(components, list) and bool(components)
+                and all(c["name"] and c["type"] for c in components))
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def trivy():
-    data = read("trivy.json")
+    prefix = "db-" if TARGET == "db" else ""
+    try:
+        data = read("trivy.json")
+        results = data["Results"]
+        if not isinstance(results, list) or not isinstance(data["Metadata"]["ImageID"], str):
+            raise ValueError
+        for result in results:
+            if not isinstance(result, dict) or not isinstance(result.get("Vulnerabilities", []), list):
+                raise ValueError
+            for v in result.get("Vulnerabilities", []):
+                if (not v["PkgName"] or not v["VulnerabilityID"] or not v["InstalledVersion"]
+                        or v["Severity"] not in ("UNKNOWN", "LOW", "MEDIUM", "HIGH", "CRITICAL")):
+                    raise ValueError
+    except (OSError, ValueError, KeyError, TypeError):
+        save(prefix + "trivy", [], True, error="Отчёт Trivy отсутствует или повреждён")
+    image_id = data["Metadata"]["ImageID"]
+    sbom_ok = valid_sbom(image_id)
+    if sbom_ok:
+        (OUT / (prefix + "sbom.json")).write_bytes((RAW / "sbom.json").read_bytes())
     rows = [{key: v.get(key) for key in ("PkgName", "InstalledVersion", "FixedVersion",
                                          "VulnerabilityID", "Severity", "Title")}
             for result in data["Results"] for v in result.get("Vulnerabilities", [])]
@@ -110,19 +149,26 @@ def trivy():
               for level in ("CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN")}
     fixed = sum(bool(r["FixedVersion"]) for r in rows)
     status = "success"
-    if not data["Results"] or not any(r.get("Class") == "os-pkgs" for r in data["Results"]):
+    if not any(r.get("Class") == "os-pkgs" and isinstance(r.get("Packages"), list)
+               and r["Packages"] for r in results):
         status = "Отсутствует результат проверки пакетов ОС"
     elif counts["CRITICAL"] or counts["HIGH"]:
         status = "Превышен порог HIGH или CRITICAL"
-    info = {"identity": identity, "threshold": status, **counts,
+    elif TARGET == "app" and not any(r.get("Type") == "python-pkg" and r.get("Packages") for r in results):
+        status = "Нет сведений о пакетах Python"
+    info = {"identity": identity, "threshold": status, "sbom": "success" if sbom_ok else "failure", **counts,
             "with_fix": fixed, "without_fix": len(rows) - fixed}
     for key, value in info.items():
         print(f"{key} = {value}")
     if "GITHUB_OUTPUT" in os.environ:
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+            levels = "/".join(str(n) for n in counts.values())
+            print(f"summary=ID: {identity}, SBOM: {info['sbom']}, {status}, "
+                  f"C/H/M/L/U: {levels}, с исправлением/без: {fixed}/{len(rows) - fixed}", file=output)
             for key, value in info.items():
                 print(f"{key}={value}", file=output)
-    save("trivy", rows, identity != "success" or status != "success", **info)
+    save(prefix + "trivy", rows, identity != "success" or status != "success" or not sbom_ok,
+         config_id=image_id, archive_sha256=os.environ["ARCHIVE_SHA256"], **info)
 
 
 def zap():
