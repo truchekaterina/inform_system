@@ -647,3 +647,39 @@ def test_retry_during_generation_calls_model_once(filter_db):
         result = future.result(timeout=10)
     assert other.submit(*args) == result
     model.generate.assert_called_once()
+
+
+def test_parallel_refusals_create_one_burst(filter_db, owner):
+    from concurrent.futures import ThreadPoolExecutor
+
+    add_document(owner, body=DANGER_TEXT)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        answers = list(pool.map(lambda i: ask(filter_db, f"{DANGER_QUESTION}, шаг {i}"), range(3)))
+    assert all(answer.refused for answer in answers)
+    rows = owner.execute("SELECT reason_code FROM security_events JOIN outbox USING(event_id) "
+                         "ORDER BY reason_code").fetchall()
+    assert [row[0] for row in rows] == ["danger_phrase", "danger_phrase", "topic_burst"]
+
+
+def test_parallel_publications_only_one_success(operator_db):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from src.filter.repositories.admin import AdminRepository
+
+    admin = AdminRepository(operator_db)
+    current = admin.active_policy()
+
+    def publish(i):
+        try:
+            return admin.create_policy(phrases=current["phrases"], markers=current["output_markers"],
+                                       n=current["n"], t_seconds=current["t_seconds"],
+                                       predicate_specs=current["predicate_specs"],
+                                       expected_version_id=current["version_id"],
+                                       author_id=None, comment=str(i))
+        except Conflict:
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(publish, range(2)))
+    assert results.count(None) == 1
+    assert admin.active_policy()["version_id"] in results

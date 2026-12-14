@@ -329,3 +329,20 @@ def test_filter_to_registry(filter_db, owner, worker_conninfo, registry_conninfo
         assert AdminRepository(filter_db).delivery_health()["heartbeat_age"] > 45
     finally:
         db.close()
+
+
+def test_two_workers_claim_one_delivery(filter_db, owner, worker_conninfo):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from src.common.db import Database
+
+    _refusal(filter_db, owner)
+    db = Database(worker_conninfo, name="worker-test")
+    db.open()
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda _: Worker(db, FakeClient()).run_once(), range(2)))
+        assert sorted(results) == [0, 1]
+        assert owner.execute("SELECT count(*) FROM delivery_attempts").fetchone()[0] == 1
+    finally:
+        db.close()
