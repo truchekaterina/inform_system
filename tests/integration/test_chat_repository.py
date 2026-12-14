@@ -683,3 +683,20 @@ def test_parallel_publications_only_one_success(operator_db):
         results = list(pool.map(publish, range(2)))
     assert results.count(None) == 1
     assert admin.active_policy()["version_id"] in results
+
+
+def test_restart_after_reserve_closes_orphan_once(filter_db, owner):
+    from src.common.errors import Unavailable
+    from src.filter.repositories.turns import NEUTRAL_QUESTION
+
+    employee = account(filter_db)
+    request_id, key = uuid4(), uuid4()
+    ChatRepository(filter_db).reserve(employee.user_id, key, request_id, DANGER_QUESTION)
+    restarted = service(filter_db)
+    assert restarted.recover_interrupted() == 1
+    assert restarted.recover_interrupted() == 0
+    with pytest.raises(Unavailable):
+        restarted.submit(employee, key, DANGER_QUESTION)
+    saved = ChatRepository(filter_db).existing(request_id, employee.user_id)
+    assert saved.question == NEUTRAL_QUESTION and saved.decision == "technical_error"
+    assert owner.execute("SELECT count(*) FROM outbox").fetchone()[0] == 1

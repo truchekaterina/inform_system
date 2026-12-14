@@ -119,7 +119,7 @@ def clean(owner: Connection, prepared, operator_conninfo: str):
         bootstrap(db, passwords=prepared)
     finally:
         db.close()
-    for table in ("delivery_attempts", "outbox", "security_events", "messages", "sessions",
+    for table in ("chat_operations", "delivery_attempts", "outbox", "security_events", "messages", "sessions",
                   "audit_events"):
         owner.execute(f"TRUNCATE {table} CASCADE")
     yield

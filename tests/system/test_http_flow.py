@@ -636,3 +636,15 @@ def test_operation_retry_and_owner(client):
     assert client.get("/api/v1/chat/operation", headers={"Idempotency-Key": str(uuid4())}).status_code == 404
     login(client, "auditor")
     assert client.get("/api/v1/chat/operation", headers=headers).status_code == 403
+
+
+def test_operation_requires_valid_key_and_csrf(client):
+    csrf = login(client, "employee")
+    headers = {**ORIGIN, "Idempotency-Key": str(uuid4())}
+    url = "/api/v1/chat/messages"
+    payload = {"question": "Какой срок оформления пропуска?"}
+    assert client.post(url, json=payload, headers=headers).status_code == 403
+    assert client.get("/api/v1/chat/operation", headers=headers).status_code == 404
+    headers.update({"X-CSRF-Token": csrf, "Idempotency-Key": "x" * 256})
+    assert client.post(url, json=payload, headers=headers).status_code == 422
+    assert client.get(url).json()["total"] == 0

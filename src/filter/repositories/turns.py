@@ -206,6 +206,14 @@ class ChatRepository:
         генерацию другого работающего процесса не завершает.
         """
         with self._db.transaction() as conn:
+            # Между резервированием ключа и записью допуска процесс мог прерваться.
+            # Исходный текст ещё не маскирован, поэтому восстановить его нельзя.
+            conn.execute(
+                "INSERT INTO messages (request_id, user_id, created_at, question, decision) "
+                "SELECT o.request_id, o.user_id, clock_timestamp(), %s, 'generating' "
+                "FROM chat_operations o WHERE NOT EXISTS "
+                "(SELECT 1 FROM messages m WHERE m.request_id = o.request_id) "
+                "ON CONFLICT DO NOTHING", (NEUTRAL_QUESTION,))
             with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(
                     "UPDATE messages SET decision = 'technical_error', "
