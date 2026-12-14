@@ -617,3 +617,33 @@ def test_policy_change_stops_turn(filter_db, operator_db, monkeypatch, stage):
                                "AND action = 'policy_changed'", (str(request_id),)).fetchone()[0]
     assert details == {"expected": str(current["version_id"]), "stage": stage,
                        "active": str(admin.active_policy()["version_id"])}
+
+
+def test_retry_during_generation_calls_model_once(filter_db):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from unittest.mock import Mock
+
+    started, resume = Event(), Event()
+
+    def generate(decision):
+        started.set()
+        assert resume.wait(10)
+        return "Три дня"
+
+    model = Mock()
+    model.generate.side_effect = generate
+    employee = account(filter_db)
+    args = (employee, uuid4(), "Какой срок оформления пропуска?")
+    first, other = service(filter_db, model), service(filter_db, model)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(first.submit, *args)
+        try:
+            assert started.wait(10)
+            with pytest.raises(Conflict):
+                other.submit(*args)
+        finally:
+            resume.set()
+        result = future.result(timeout=10)
+    assert other.submit(*args) == result
+    model.generate.assert_called_once()

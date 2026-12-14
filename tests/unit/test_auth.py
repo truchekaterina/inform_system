@@ -160,3 +160,19 @@ def test_full_window_keeps_active_keys_until_expiry():
     limiter.hit("third")
     with pytest.raises(RateLimited):
         limiter.hit("second")
+
+
+def test_parallel_hits_respect_limit():
+    from concurrent.futures import ThreadPoolExecutor
+
+    limiter = RateWindow(3, clock=Clock(), capacity=1)
+
+    def try_hit(_):
+        try:
+            limiter.hit("employee")
+        except RateLimited:
+            return False
+        return True
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        assert sum(pool.map(try_hit, range(20))) == 3
