@@ -125,6 +125,8 @@ class ChatService:
         # Сначала фиксируем допуск и ссылки на снимок. Вызов модели идёт уже
         # вне транзакции, а незавершённое обращение можно обнаружить при запуске.
         self._repo.mark_generating(decision, account.user_id, safe_question)
+        if not self._repo.can_generate(decision, account.user_id):
+            raise Unavailable("Обработка запроса прервана")
         try:
             # Результат даже доверенного адаптера нельзя показывать до выходной проверки.
             text = self._model.generate(decision)
@@ -150,7 +152,7 @@ class ChatService:
             self._technical(account, request_id, safe_question, policy,
                             topic_id=decision.topic_id, message="Генерация недоступна")
 
-        created_at = self._repo.mark_answer(request_id, account.user_id, text)
+        created_at = self._repo.mark_answer(decision, account.user_id, text)
         if created_at is None:
             # Запись отменена (истёк `generating`) или принадлежит другому обращению:
             # незафиксированный ответ не выдаётся.

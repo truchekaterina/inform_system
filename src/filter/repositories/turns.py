@@ -25,6 +25,7 @@ from src.filter.domain.limits import MAX_PRIOR_EVENTS
 from src.filter.domain.policy import PolicySnapshot
 from src.filter.domain.refusal_rules import LEVEL_REASONS, level_for_count
 from src.filter.repositories import snapshot as snapshot_repo
+from src.filter.repositories.admin import POLICY_LOCK_KEY
 
 PRIOR_BYTES_LIMIT = 1_900_000
 DEFAULT_VISIBLE = "Ответ отклонён"
@@ -153,14 +154,40 @@ class ChatRepository:
         except psycopg.errors.UniqueViolation:
             raise Conflict("Повторный идентификатор запроса") from None
 
-    def mark_answer(self, request_id: UUID, user_id: UUID, text: str) -> datetime | None:
+    def _current_policy(self, conn: Connection, decision: AdmissionDecision,
+                        user_id: UUID, stage: str) -> bool:
+        # Публикация берёт исключительную блокировку с тем же ключом. При записи
+        # ответа политику уже нельзя сменить между проверкой и фиксацией результата.
+        conn.execute("SELECT pg_advisory_xact_lock_shared(%s)", (POLICY_LOCK_KEY,))
+        row = conn.execute("SELECT version_id FROM policy_versions WHERE active").fetchone()
+        active = row[0] if row else None
+        if active is not None and active == decision.policy_version_id:
+            return True
+        if self._interrupt(conn, decision.request_id, user_id, 0):
+            details = {"stage": stage, "expected": str(decision.policy_version_id),
+                       "active": str(active) if active else None}
+            conn.execute(
+                "INSERT INTO audit_events (audit_id, created_at, actor_id, actor_type, action, "
+                "target_id, outcome, details) VALUES (%s, clock_timestamp(), NULL, 'system', "
+                "'policy_changed', %s, 'success', %s)",
+                (uuid4(), str(decision.request_id), Jsonb(details)))
+        return False
+
+    def can_generate(self, decision: AdmissionDecision, user_id: UUID) -> bool:
+        # Сетевой вызов не должен задерживать администратора в транзакции.
+        with self._db.transaction() as conn:
+            return self._current_policy(conn, decision, user_id, "before_generation")
+
+    def mark_answer(self, decision: AdmissionDecision, user_id: UUID, text: str) -> datetime | None:
         """Фиксирует ответ. `None` — генерация отменена или принадлежит другому обращению."""
         with self._db.transaction() as conn:
+            if not self._current_policy(conn, decision, user_id, "before_save"):
+                return None
             row = conn.execute(
                 "UPDATE messages SET decision = 'pass', visible_text = %s, "
                 "finished_at = clock_timestamp() "
                 "WHERE request_id = %s AND user_id = %s AND decision = 'generating' "
-                "RETURNING created_at", (text, request_id, user_id)).fetchone()
+                "RETURNING created_at", (text, decision.request_id, user_id)).fetchone()
         return row[0] if row else None
 
     def recover_interrupted_messages(self) -> int:
@@ -185,18 +212,22 @@ class ChatRepository:
                            stale_seconds: int) -> bool:
         """Закрывает зависший запрос при повторном обращении пользователя."""
         with self._db.transaction() as conn:
-            with conn.cursor(row_factory=dict_row) as cur:
-                cur.execute(
-                    "UPDATE messages SET decision = 'technical_error', "
-                    "finished_at = clock_timestamp() "
-                    "WHERE request_id = %s AND user_id = %s AND decision = 'generating' "
-                    "AND created_at < clock_timestamp() - make_interval(secs => %s) "
-                    "RETURNING request_id, user_id, topic_id, policy_version_id, question, "
-                    "finished_at", (request_id, user_id, stale_seconds))
-                row = cur.fetchone()
-            if row is None:
-                return False
-            self._close_generating(conn, row)
+            return self._interrupt(conn, request_id, user_id, stale_seconds)
+
+    def _interrupt(self, conn: Connection, request_id: UUID, user_id: UUID,
+                   stale_seconds: int) -> bool:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                "UPDATE messages SET decision = 'technical_error', "
+                "finished_at = clock_timestamp() "
+                "WHERE request_id = %s AND user_id = %s AND decision = 'generating' "
+                "AND created_at < clock_timestamp() - make_interval(secs => %s) "
+                "RETURNING request_id, user_id, topic_id, policy_version_id, question, "
+                "finished_at", (request_id, user_id, stale_seconds))
+            row = cur.fetchone()
+        if row is None:
+            return False
+        self._close_generating(conn, row)
         return True
 
     def _close_generating(self, conn: Connection, row: dict[str, Any]) -> None:

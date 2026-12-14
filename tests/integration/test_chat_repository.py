@@ -574,3 +574,46 @@ def test_concurrent_reservations_survive_repository_restart(filter_db):
     assert ChatRepository(filter_db).operation(uuid4(), key) is None
     with pytest.raises(Conflict):
         ChatRepository(filter_db).reserve(user, key, uuid4(), "Отпуск")
+
+
+@pytest.mark.parametrize("stage", ["before_generation", "before_save"])
+def test_policy_change_stops_turn(filter_db, operator_db, monkeypatch, stage):
+    from unittest.mock import Mock
+
+    from src.common.errors import Unavailable
+    from src.filter.repositories.admin import AdminRepository
+
+    admin = AdminRepository(operator_db)
+    current = admin.active_policy()
+    request_id = uuid4()
+    employee = account(filter_db)
+
+    def publish(*args):
+        admin.create_policy(phrases=current["phrases"], markers=current["output_markers"],
+                            n=current["n"], t_seconds=current["t_seconds"],
+                            predicate_specs=current["predicate_specs"],
+                            expected_version_id=current["version_id"],
+                            author_id=None, comment="test")
+        return "Ответ по первой версии"
+
+    model = Mock()
+    model.generate.side_effect = publish
+    chat = service(filter_db, model)
+    if stage == "before_generation":
+        reserve = chat._repo.mark_generating
+
+        def reserve_and_publish(*args):
+            reserve(*args)
+            publish()
+
+        monkeypatch.setattr(chat._repo, "mark_generating", reserve_and_publish)
+    with pytest.raises(Unavailable):
+        chat.ask(employee, request_id, "Какой срок оформления пропуска?")
+    assert model.generate.call_count == int(stage == "before_save")
+    saved = chat._repo.existing(request_id, employee.user_id)
+    assert saved.decision == "technical_error" and not saved.visible_text
+    with operator_db.transaction() as conn:
+        details = conn.execute("SELECT details FROM audit_events WHERE target_id = %s "
+                               "AND action = 'policy_changed'", (str(request_id),)).fetchone()[0]
+    assert details == {"expected": str(current["version_id"]), "stage": stage,
+                       "active": str(admin.active_policy()["version_id"])}
