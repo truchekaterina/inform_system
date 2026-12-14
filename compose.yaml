@@ -21,7 +21,10 @@ x-app: &app
 services:
   # Один сервер PostgreSQL обслуживает filter_db с pgvector и отдельную registry_db.
   postgres:
-    image: pgvector/pgvector:0.8.1-pg15-bookworm
+    image: &database-image vyvod-reestr-db:15-vector0.8.7
+    build:
+      context: .
+      dockerfile: deploy/postgres.Dockerfile
     restart: unless-stopped
     user: "0:0"
     environment:
@@ -33,6 +36,10 @@ services:
     entrypoint: ["/bin/sh", "-c"]
     command:
       - >
+        if [ -f /var/lib/postgresql/data/PG_VERSION ] &&
+           [ "$$(stat -c %u /var/lib/postgresql/data)" != "$$(id -u postgres)" ]; then
+          echo "Требуется перенос кластера в новый том через pg_dump и pg_restore" >&2; exit 1;
+        fi;
         install -m 600 -o postgres -g postgres /certs/postgres.key /var/lib/postgresql/server.key &&
         install -m 644 -o postgres -g postgres /certs/postgres.pem /var/lib/postgresql/server.crt &&
         install -m 644 -o postgres -g postgres /certs/ca.pem /var/lib/postgresql/root.crt &&
@@ -196,7 +203,7 @@ services:
 
   # Профиль tools запускают отдельно. Эти команды не входят в четыре постоянных сервиса.
   provision:
-    image: postgres:15.10-bookworm
+    image: *database-image
     profiles: ["tools"]
     restart: "no"
     entrypoint: ["/bin/sh", "/init/provision.sh"]
@@ -263,7 +270,7 @@ services:
 # Именованный том сохраняет обе базы между пересозданиями контейнеров.
 volumes:
   pgdata:
-    name: vyvod-reestr-pgdata
+    name: ${PGDATA_VOLUME:-vyvod-reestr-pgdata}
 
 # service связывает приложения, database даёт им путь к PostgreSQL.
 networks:
