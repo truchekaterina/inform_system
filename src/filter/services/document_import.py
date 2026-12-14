@@ -8,15 +8,14 @@ from src.common.canonical import sha256_hex
 from src.common.db import Database
 from src.filter.adapters.document_text import ImportFailure, read_upload
 from src.filter.domain.manifest import ChunkKey, parse_claims
-from src.filter.repositories import documents
+from src.filter.repositories import documents, vectors
 from src.filter.repositories.snapshot import load_manifests
 
 
 def import_draft(db: Database, key: ChunkKey, topic: str, title: str, name: str,
                  data: bytes, *, index: bool = False, claims: list | None = None) -> dict:
     """Создаёт отдельную версию без записи в доверенный manifest.
-    Возвращает реквизиты черновика. Если последующая индексация не удалась,
-    черновик уже сохранён и его можно обработать отдельно.
+    При --index версия, фрагменты и аудит фиксируются в одной транзакции.
     """
     if claims is None:
         claims = []
@@ -35,6 +34,15 @@ def import_draft(db: Database, key: ChunkKey, topic: str, title: str, name: str,
     # в аудите относится к загруженным байтам, включая форматирование.
     digest = sha256_hex(body.encode())
     version = uuid4()
+    prepared = None
+    if index:
+        from src.filter.adapters.e5 import local_model
+        from src.filter.services.vector_search import prepare_index
+
+        try:
+            prepared = prepare_index(local_model(), version, body)
+        except Exception:  # noqa: BLE001 - не выводим данные модели или документа
+            raise ImportFailure("Индексация не выполнена. Черновик не создан.") from None
     # Проверки источника, создание версии и аудит должны завершиться вместе.
     # Повторное имя версии не даёт права перезаписать оригинал.
     with db.transaction(isolation="SERIALIZABLE") as conn:
@@ -47,18 +55,12 @@ def import_draft(db: Database, key: ChunkKey, topic: str, title: str, name: str,
             raise ImportFailure("Неизвестная или неактивная тема.")
         if not documents.insert_draft(conn, version, key, topic, title.strip(), body, claims, digest):
             raise ImportFailure("Версия уже существует. Выберите новый номер.")
+        if prepared:
+            vectors.replace(conn, *prepared)
         documents.audit_document(conn, version, "document.import", {
             "format": name.rsplit(".", 1)[1].lower(), "bytes": len(data),
             "file_sha256": sha256_hex(data), "text_sha256": digest,
         })
     result = {"id": str(version), "Документ": key.document, "Версия": key.version, "SHA-256 текста": digest,
-              "Статус": "Ожидает утверждения", "Фрагменты": 0}
-    if index:
-        from src.filter.adapters.e5 import local_model
-        from src.filter.services.vector_search import index_versions
-
-        try:
-            result["Фрагменты"] = index_versions(db, local_model(), [(version, body)])
-        except Exception:  # noqa: BLE001 - черновик уже зафиксирован отдельно
-            raise ImportFailure("Черновик сохранён. Индексация не выполнена.") from None
+              "Статус": "Ожидает утверждения", "Фрагменты": len(prepared[2]) if prepared else 0}
     return result

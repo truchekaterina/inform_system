@@ -81,3 +81,19 @@ def test_e5_search(operator_db, owner, filter_conninfo):
     finally:
         db.close()
         owner.execute("DELETE FROM document_chunks")
+
+
+def test_concurrent_reindex_reverse_order(operator_db, embeddings):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from src.filter.services.vector_search import index_versions
+
+    with operator_db.transaction(readonly=True) as conn:
+        versions = vectors.documents(conn)
+    assert len(versions) >= 2
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        counts = list(pool.map(lambda rows: index_versions(operator_db, embeddings, rows),
+                               [versions, versions[::-1]]))
+    with operator_db.transaction(readonly=True) as conn:
+        total = conn.execute("SELECT count(*) FROM document_chunks").fetchone()[0]
+    assert counts == [total, total]

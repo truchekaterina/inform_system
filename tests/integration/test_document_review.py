@@ -85,3 +85,23 @@ def test_catalog_counts_documents_across_versions(review_db, embeddings):  # noq
     import_draft(review_db, ChunkKey("hr", "extra", "v2"), *args)
     after = admin.catalog()["stats"]
     assert after == {**before, "В обработку": before["В обработку"] + 1}
+
+
+def test_atomic_indexed_import(review_db, embeddings, monkeypatch):  # noqa: F811
+    from src.filter.adapters import e5
+    from src.filter.repositories import vectors
+
+    args = (review_db, ChunkKey("hr", "atomic", "v1"), "access", "Срок",
+            "test.txt", "Пропуск оформляют 3 дня.".encode())
+    monkeypatch.setattr(e5, "local_model", lambda: embeddings)
+    with monkeypatch.context() as patch:
+        def fail(*args):
+            raise ValueError("index")
+
+        patch.setattr(vectors, "replace", fail)
+        with pytest.raises(ValueError, match="index"):
+            import_draft(*args, index=True)
+    # Повтор того же номера возможен только после отката вставки версии.
+    result = import_draft(*args, index=True)
+    assert result["Фрагменты"] == 1
+    assert inspect_document(review_db, UUID(result["id"]))["chunks"] == 1

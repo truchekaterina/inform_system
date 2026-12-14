@@ -247,8 +247,12 @@ def build_parser() -> argparse.ArgumentParser:
     draft.add_argument("--index", action="store_true", help="индексировать только эту версию")
     draft.add_argument("--claims", default="[]", help="проверяемые утверждения в JSON")
     draft.set_defaults(func=cmd_import)
-    for action in ("inspect-document", "approve-document", "index-document"):
-        command = sub.add_parser(action)
+    for action, description in {
+        "inspect-document": "проверить версию и получить отпечаток для утверждения",
+        "approve-document": "утвердить проверенную версию по отпечатку",
+        "index-document": "заменить индекс одной версии",
+    }.items():
+        command = sub.add_parser(action, help=description, description=description)
         command.add_argument("id", type=UUID)
         if action == "approve-document":
             command.add_argument("--fingerprint", required=True)
@@ -293,7 +297,19 @@ def main(argv: list[str] | None = None) -> int:
     _prepare_console()
     parser = build_parser()
     args = parser.parse_args(argv)
-    return args.func(args)
+    from psycopg import DatabaseError
+    from psycopg.errors import DeadlockDetected, SerializationFailure
+
+    from src.common.errors import Unavailable
+
+    try:
+        return args.func(args)
+    except (SerializationFailure, DeadlockDetected):
+        print("Конкурирующее изменение. Проверьте состояние и повторите команду.", file=sys.stderr)
+        return 1
+    except (Unavailable, DatabaseError):
+        print("Ошибка базы данных. Проверьте доступность и результат операции.", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

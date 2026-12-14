@@ -20,18 +20,23 @@ def index_versions(db: Database, model: E5, documents) -> int:
     """Готовит фрагменты и векторы до транзакции записи, возвращает число фрагментов.
     При ошибке подготовки предыдущий индекс остаётся доступен.
     """
-    prepared = []
-    for version, body in documents:
-        bounds = spans(body, model.offsets(body))
-        embeddings = []
-        for i in range(0, len(bounds), 16):
-            texts = [body[a:b] for a, b in bounds[i:i + 16]]
-            embeddings.extend(model.passages(texts))
-        prepared.append((version, body, bounds, embeddings))
+    prepared = [prepare_index(model, version, body) for version, body in documents]
+    # Пересекающиеся наборы версий всегда захватывают блокировки в одном порядке.
+    prepared.sort(key=lambda item: item[0])
     with db.transaction() as conn:
         for item in prepared:
             vectors.replace(conn, *item)
     return sum(len(bounds) for _, _, bounds, _ in prepared)
+
+
+def prepare_index(model: E5, version, body: str):
+    """Готовит данные для замены индекса без удержания транзакции БД."""
+    bounds = spans(body, model.offsets(body))
+    embeddings = []
+    for i in range(0, len(bounds), 16):
+        texts = [body[a:b] for a, b in bounds[i:i + 16]]
+        embeddings.extend(model.passages(texts))
+    return version, body, bounds, embeddings
 
 
 def search(db: Database, model: E5, question: str,
