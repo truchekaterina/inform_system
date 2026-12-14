@@ -10,7 +10,7 @@ import pytest
 from src.common.config import Settings
 from src.common.errors import Forbidden, Unavailable
 from src.filter.adapters.deepseek import DeepSeekModel
-from src.filter.repositories.turns import DEFAULT_VISIBLE
+from src.filter.repositories.turns import DEFAULT_VISIBLE, ChatRepository
 
 from tests.integration.test_chat_repository import DANGER_TEXT, account, add_document, service
 from tests.unit.test_deepseek import ACCESS_QUESTIONS, DEMO_PROMPT, KEY, QUESTION, TEXT, completion
@@ -24,7 +24,8 @@ def external(filter_db, monkeypatch):
     monkeypatch.setenv("DEEPSEEK_DEMO_ONLY", "1")
     monkeypatch.setenv("DEEPSEEK_API_KEY", KEY)
     handler = Mock()
-    model = Mock(wraps=DeepSeekModel(Settings.from_env(), transport=httpx.MockTransport(handler)))
+    model = Mock(wraps=DeepSeekModel(Settings.from_env(), transport=httpx.MockTransport(handler),
+                                    can_transfer=ChatRepository(filter_db).can_transfer))
     return service(filter_db, model), model, handler
 
 
@@ -150,3 +151,33 @@ def test_no_disclosure_of_new_trusted_version(filter_db, owner, external):
     assert owner.execute(
         "SELECT reason_code, evidence_refs FROM security_events JOIN outbox USING(event_id)"
     ).fetchone() == ("technical_error", ["external_transfer_denied"])
+
+
+def test_publish_after_payload_before_transport(filter_db, operator_db, external, monkeypatch):
+    from src.filter.adapters import deepseek
+    from src.filter.repositories.admin import AdminRepository
+
+    chat, _, handler = external
+    admin = AdminRepository(operator_db)
+    original = deepseek.demo_payload
+    request_id = uuid4()
+
+    def prepare(*args, **kwargs):
+        payload = original(*args, **kwargs)
+        current = admin.active_policy()
+        admin.create_policy(phrases=current["phrases"], markers=current["output_markers"],
+                            n=current["n"], t_seconds=current["t_seconds"],
+                            predicate_specs=current["predicate_specs"],
+                            expected_version_id=current["version_id"],
+                            author_id=None, comment="test")
+        return payload
+
+    monkeypatch.setattr(deepseek, "demo_payload", prepare)
+    with pytest.raises(Unavailable):
+        chat.ask(account(filter_db), request_id, QUESTION)
+    handler.assert_not_called()
+    with operator_db.transaction() as conn:
+        assert conn.execute("SELECT details->>'stage' FROM audit_events WHERE target_id=%s "
+                            "AND action='policy_changed'", (str(request_id),)).fetchone() == ("before_transfer",)
+        assert conn.execute("SELECT count(*) FROM security_events WHERE request_id=%s",
+                            (request_id,)).fetchone() == (1,)

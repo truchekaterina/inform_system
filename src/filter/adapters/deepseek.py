@@ -3,10 +3,12 @@
 генерацию без автоматического повтора или подмены модели.
 """
 import json
+from collections.abc import Callable
 
 import httpx
 
 from src.common.config import ConfigError, Settings
+from src.common.errors import Unavailable
 from src.filter.domain.admission import AdmissionDecision
 from src.filter.domain.external_transfer import demo_payload
 from src.filter.domain.matcher import EmptyOutput, OutputBlocked
@@ -24,9 +26,13 @@ class GenerationError(Exception):
 
 class DeepSeekModel:
     """Граница внешней генерации. Получает решение Filter и не меняет доверие к документам."""
-    def __init__(self, settings: Settings, *, transport: httpx.BaseTransport | None = None):
+    def __init__(self, settings: Settings, *, transport: httpx.BaseTransport | None = None,
+                 can_transfer: Callable[[AdmissionDecision], bool] | None = None):
         if settings.model_type != "deepseek":
             raise ConfigError("Не выбран режим DeepSeek")
+        if can_transfer is None and not isinstance(transport, httpx.MockTransport):
+            raise ConfigError("Не задана проверка актуальности допуска")
+        self._can_transfer = can_transfer
         self._settings = settings
         self._transport = transport
 
@@ -49,9 +55,17 @@ class DeepSeekModel:
             "temperature": cfg.deepseek_temperature,
             "max_tokens": cfg.deepseek_max_tokens,
         }
+
+        def before_send(request: httpx.Request) -> None:
+            # После этой точки запрос уже может уйти в сеть. При смене версии
+            # во время ожидания сервис отдельно блокирует публикацию ответа.
+            if self._can_transfer is not None and not self._can_transfer(decision):
+                raise Unavailable("Обработка запроса прервана")
+
         try:
             with httpx.Client(timeout=cfg.deepseek_timeout_seconds, trust_env=False,
-                              follow_redirects=False, transport=self._transport) as client:
+                              follow_redirects=False, transport=self._transport,
+                              event_hooks={"request": [before_send]}) as client:
                 response = client.post(
                     cfg.deepseek_base_url + "/chat/completions",
                     headers={"Authorization": f"Bearer {cfg.deepseek_api_key}"},

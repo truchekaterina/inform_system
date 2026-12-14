@@ -178,6 +178,15 @@ class ChatRepository:
         with self._db.transaction() as conn:
             return self._current_policy(conn, decision, user_id, "before_generation")
 
+    def can_transfer(self, decision: AdmissionDecision) -> bool:
+        """Последняя проверка после сборки HTTP-запроса, до передачи транспорту."""
+        with self._db.transaction() as conn:
+            row = conn.execute(
+                "SELECT user_id FROM messages WHERE request_id = %s AND decision = 'generating' "
+                "AND policy_version_id = %s AND context_hash = %s FOR UPDATE",
+                (decision.request_id, decision.policy_version_id, decision.context_hash)).fetchone()
+            return bool(row and self._current_policy(conn, decision, row[0], "before_transfer"))
+
     def mark_answer(self, decision: AdmissionDecision, user_id: UUID, text: str) -> datetime | None:
         """Фиксирует ответ. `None` — генерация отменена или принадлежит другому обращению."""
         with self._db.transaction() as conn:

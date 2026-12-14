@@ -94,7 +94,9 @@ def build_core(settings: Settings, filter_db: Database) -> Core:
     """Связывает репозитории с сервисами и выбирает модель по настройке при запуске."""
     accounts = AccountRepository(filter_db)
     auth = AuthService(accounts)
-    model = DeepSeekModel(settings) if settings.model_type == "deepseek" else TemplateModel()
-    chat = ChatService(ChatRepository(filter_db), model=model)
+    turns = ChatRepository(filter_db)
+    model = (DeepSeekModel(settings, can_transfer=turns.can_transfer)
+             if settings.model_type == "deepseek" else TemplateModel())
+    chat = ChatService(turns, model=model)
     return Core(settings=settings, filter_db=filter_db, accounts=accounts, auth=auth,
                 chat=chat, journal=JournalRepository(filter_db), admin=AdminRepository(filter_db))
