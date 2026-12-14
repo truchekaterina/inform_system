@@ -1,0 +1,205 @@
+name: Проверка и поставка
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  MODEL_TYPE: template
+  COMPOSE_FILE: compose.yaml:ci/compose.yaml
+  COMPOSE_PROJECT_NAME: ci-${{ github.run_id }}-${{ github.run_attempt }}
+  CI_IMAGE: filter-ci:${{ github.sha }}
+
+jobs:
+  # PostgreSQL для pytest не использует сети и тома рабочего приложения.
+  quality:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.lock
+      - name: Проверка Python, JavaScript и шаблонов
+        run: |
+          python -m pip install ruff==0.17.7
+          ruff check .
+          python -m compileall -q src scripts ci tests
+          for file in ui/static/*.js; do node --check "$file"; done
+          python - <<'PY'
+          from jinja2 import Environment, FileSystemLoader
+          env = Environment(loader=FileSystemLoader("ui/templates"))
+          assert env.list_templates()
+          for name in env.list_templates():
+              env.get_template(name)
+          PY
+      - name: Проверка Compose и подготовка временной конфигурации
+        run: bash ci/prepare.sh
+      - name: Проверка модели и контрольных сумм
+        run: python -m src.filter.adapters.e5
+      - name: Полный pytest с E5 и проверкой числа испытаний
+        run: |
+          # Для pytest нужен только отдельный сервер, без переменных стека Compose.
+          bash ci/test.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: tests-${{ github.sha }}-${{ github.run_attempt }}
+          path: reports/pytest-report.xml
+          retention-days: 7
+
+  # Независимые проверки выполняются даже при сбое соседнего анализатора.
+  security:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        tool: [gitleaks, bandit, audit]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - if: matrix.tool == 'bandit'
+        run: python -m pip install bandit==1.9.4
+      - if: matrix.tool == 'audit'
+        run: python -m pip install pip-audit==2.9.0
+      - run: bash ci/security.sh "${{ matrix.tool }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ${{ matrix.tool }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: reports/*-report.json
+          retention-days: 7
+
+  # Сборка выполняется единожды. Сканер и публикация читают один архив образа.
+  image:
+    needs: [quality, security]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    outputs:
+      id: ${{ steps.build.outputs.id }}
+      checksum: ${{ steps.build.outputs.checksum }}
+      artifact: ${{ steps.bundle.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - id: build
+        run: |
+          mkdir -p "$RUNNER_TEMP/scans"
+          docker build --pull --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$CI_IMAGE" .
+          id=$(docker image inspect "$CI_IMAGE" --format '{{.Id}}')
+          echo "IMAGE_ID=$id" >> "$GITHUB_ENV"
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          docker save "$CI_IMAGE" -o "$RUNNER_TEMP/scans/image.tar"
+          echo "checksum=$(sha256sum "$RUNNER_TEMP/scans/image.tar" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Trivy и перечень компонентов CycloneDX
+        run: bash ci/security.sh trivy
+      - name: Временный стенд, проверки HTTP и пассивный ZAP
+        run: |
+          python -m pip install -r requirements.lock
+          python -m src.filter.adapters.e5
+          bash ci/prepare.sh
+          bash ci/stand.sh
+      - name: Проверка идентификатора образа и порога Trivy
+        if: always() && steps.build.outcome == 'success'
+        run: python ci/check.py trivy
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: container-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            reports/trivy-report.json
+            reports/sbom.json
+            reports/zap-report.json
+            reports/zap-report.html
+          retention-days: 7
+      # Даже архив для CD не создаётся для PR и сторонних веток.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: bundle
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: image-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/scans/image.tar
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  # Единственная точка решения. Отмена или пропуск обязательного задания блокирует CD.
+  gate:
+    if: always()
+    needs: [quality, security, image]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          QUALITY: ${{ needs.quality.result }}
+          SECURITY: ${{ needs.security.result }}
+          IMAGE: ${{ needs.image.result }}
+        run: |
+          {
+            echo "## Проверки $GITHUB_SHA"
+            echo '| Этап | Результат |'
+            echo '|---|---|'
+            echo "| Код, Compose, E5 и pytest | $QUALITY |"
+            echo "| Gitleaks, Bandit и pip-audit | $SECURITY |"
+            echo "| Сборка, Trivy, стенд и ZAP | $IMAGE |"
+          } > summary.md
+          cat summary.md >> "$GITHUB_STEP_SUMMARY"
+          [[ "$QUALITY/$SECURITY/$IMAGE" == success/success/success ]]
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: summary-${{ github.sha }}-${{ github.run_attempt }}
+          path: summary.md
+          retention-days: 7
+
+  # Права записи выдаются только этому заданию. Код репозитория здесь не исполняется.
+  publish:
+    needs: [gate, image]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.gate.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.image.outputs.artifact }}
+          merge-multiple: true
+      - name: Проверка архива и исходного коммита
+        env:
+          CHECKSUM: ${{ needs.image.outputs.checksum }}
+          EXPECTED_ID: ${{ needs.image.outputs.id }}
+        run: |
+          [[ $(sha256sum image.tar | cut -d' ' -f1) == "$CHECKSUM" ]]
+          docker load -i image.tar
+          [[ $(docker image inspect "$CI_IMAGE" --format '{{.Id}}') == "$EXPECTED_ID" ]]
+          [[ $(docker inspect "$CI_IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}') == "$GITHUB_SHA" ]]
+      - name: Публикация проверенного образа в GHCR
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          for tag in "sha-$GITHUB_SHA" "build-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT"; do
+            ref="ghcr.io/${GITHUB_REPOSITORY,,}:$tag"
+            docker tag "$CI_IMAGE" "$ref"
+            docker push "$ref"
+            echo "Опубликован $ref" >> "$GITHUB_STEP_SUMMARY"
+          done

@@ -1,8 +1,10 @@
 """Сохраняет только разрешённые поля отчётов. Сырые результаты остаются на runner."""
+import hashlib
 import html
 import json
 import os
 import sys
+import tarfile
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
@@ -83,13 +85,23 @@ def trivy():
     rows = [{key: v.get(key) for key in ("PkgName", "InstalledVersion", "FixedVersion",
                                          "VulnerabilityID", "Severity", "Title")}
             for result in data["Results"] for v in result.get("Vulnerabilities", [])]
-    if not data["Results"] or data["Metadata"]["ImageID"] != os.environ["IMAGE_ID"]:
+    # Docker с containerd возвращает ID индекса, а Trivy — хеш конфигурации платформы.
+    # Читаем конфигурацию из того же архива, без распаковки его содержимого на диск.
+    with tarfile.open(RAW / "image.tar") as archive:
+        manifest, = json.load(archive.extractfile("manifest.json"))
+        config = archive.extractfile(manifest["Config"]).read()
+    config_id = "sha256:" + hashlib.sha256(config).hexdigest()
+    revision = json.loads(config)["config"]["Labels"]["org.opencontainers.image.revision"]
+    if (not data["Results"] or data["Metadata"]["ImageID"] != config_id
+            or revision != os.environ["GITHUB_SHA"]):
         sys.exit("Не подтверждён идентификатор проверенного образа")
     save("trivy", rows, any(r["Severity"] in {"CRITICAL", "HIGH"} for r in rows))
 
 
 def zap():
     data = json.loads((TEMP / "zap/raw.json").read_text())
+    # При отсутствии предупреждений site может быть пустым. Обработку HAR проверяет
+    # отдельное условие на счётчик пассивного анализатора в zap.yaml.
     # Не переносим запросы, параметры, доказательства, URL и содержимое страниц.
     rows = [{"rule": a["pluginid"], "name": a["name"], "risk": int(a["riskcode"])}
             for site in data["site"] for a in site["alerts"]]

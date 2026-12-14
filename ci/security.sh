@@ -15,7 +15,7 @@ case "$1" in
         path=$PWD
         opts=(--log-opts=--all)
       fi
-      docker run --rm --network none -v "$path:/repo:ro" -v "$tmp:/out" -w /repo \
+      docker run --rm --user "$(id -u):$(id -g)" --network none -v "$path:/repo:ro" -v "$tmp:/out" -w /repo \
         -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo \
         zricethezav/gitleaks@sha256:cdbb7c955abce02001a9f6c9f602fb195b7fadc1e812065883f695d1eeaba854 \
         "$mode" --config /repo/ci/gitleaks.toml --redact=100 --report-path "/out/$mode.json" \
@@ -38,13 +38,13 @@ case "$1" in
   trivy)
     # Анализируем экспорт именно того образа, который затем передаётся на публикацию.
     run_trivy() {
-      docker run --rm -v "$tmp:/work" aquasec/trivy@sha256:bcc376de8d77cfe086a917230e818dc9f8528e3c852f7b1aff648949b6258d1c \
-        image --input /work/image.tar --scanners vuln --timeout 12m --no-progress "$@"
+      docker run --rm -v "$tmp:/work" aquasec/trivy@sha256:bcc376de8d77cfe086a917230e818dc9f8528e3c852f7b1aff648949b6258d1c "$@"
     }
-    run_trivy --format json -o /work/trivy.json
-    run_trivy --format cyclonedx -o /work/sbom.json
+    run_trivy image --input /work/image.tar --scanners vuln --timeout 12m --no-progress \
+      --list-all-pkgs --format json -o /work/trivy.json
+    run_trivy convert --format cyclonedx -o /work/sbom.json /work/trivy.json
     cp "$tmp/sbom.json" reports/sbom.json
-    python ci/check.py trivy
+    # Решение по находкам принимаем после стенда, чтобы собрать оба отчёта.
     ;;
   *) exit 2 ;;
 esac
