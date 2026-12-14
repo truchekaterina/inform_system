@@ -11,36 +11,37 @@ from src.common.canonical import canonical_hash
 from src.filter.domain.admission import AdmissionDecision
 from src.filter.domain.manifest import ChunkKey, context_digest
 
-# Разрешение на передачу выдаётся отдельно от manifest и доверия к источнику.
-# Второй элемент — фиксированное задание модели для разрешённого документа.
-DEMO_CORPUS = {
-    ChunkKey("hr", "access-rules", "v1"): (
-        {"8515bc03c32c8ee1f4e2367bf32f036686b8511b1f082c0b1727c77a0fe4d4aa"},
-        "Какой срок оформления пропуска?",
-    ),
-    ChunkKey("hr", "leave-rules", "v1"): (
-        {"72d7cd5350015b41e078ba4e7c55dfa137ad4ddd81676c3f08a33a307d029550"},
-        "Как заранее подать заявление на отпуск?",
-    ),
-}
-
+# Выпуск нового списка требует проверки в Git и смены доверенного хеша.
 TRANSFER_FILE = Path(__file__).resolve().parents[3] / "fixtures" / "transfer41.json"
-TRANSFER_HASH = "7c46671206d6372300057856d237ec0d0354f153e172bebf0f27b211f1d78499"
-SUMMARY = "Кратко изложи сроки, условия и ответственных по каждому приведённому фрагменту."
+TRANSFER_HASH = "9339113ead1376cd87dac75b32afe25c339475926a05c2903ccba83c8ef48acf"
+Permissions = dict[ChunkKey, tuple[frozenset[str], str]]
 
 
-def _load_permissions() -> None:
-    """Загружает дополнительные разрешения только при совпадении хеша демонстрационного списка."""
+def _load_permissions(path: Path) -> tuple[Permissions, str]:
+    """При любой ошибке отклоняем весь список, включая начальные документы."""
     try:
-        rows = json.loads(TRANSFER_FILE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return
-    if canonical_hash(rows) == TRANSFER_HASH:
-        for source, document, version, hashes in rows:
-            DEMO_CORPUS[ChunkKey(source, document, version)] = (set(hashes), SUMMARY)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if canonical_hash(data) != TRANSFER_HASH or data["version"] != 1:
+            return {}, ""
+        summary = data["summary"]
+        if not isinstance(summary, str) or not summary.strip():
+            return {}, ""
+        permissions: Permissions = {}
+        for source, document, version, hashes, prompt in data["documents"]:
+            key = ChunkKey(source, document, version)
+            if (not all(isinstance(s, str) and s.strip() for s in (source, document, version))
+                    or key in permissions or not isinstance(hashes, list) or not hashes
+                    or any(not re.fullmatch("[0-9a-f]{64}", h) for h in hashes)
+                    or len(set(hashes)) != len(hashes)
+                    or prompt is not None and (not isinstance(prompt, str) or not prompt.strip())):
+                return {}, ""
+            permissions[key] = (frozenset(hashes), prompt or summary)
+        return permissions, summary
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        return {}, ""
 
 
-_load_permissions()
+DEMO_CORPUS, SUMMARY = _load_permissions(TRANSFER_FILE)
 
 SENSITIVE_INPUT = re.compile(
     r"@|(?:https?://|www\.)|\b(?:\d[ ().-]*){7}|"

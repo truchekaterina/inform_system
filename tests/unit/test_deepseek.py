@@ -212,3 +212,23 @@ def test_smoke_is_explicit_and_uses_filter(settings, monkeypatch, capsys):
         "auth/login", "chat/messages", "auth/logout"]
     output = capsys.readouterr().out
     assert all(value not in output for value in (KEY, "private-answer", "synthetic-password"))
+
+
+@pytest.mark.parametrize("damage", ["missing", "broken", "changed"])
+def test_permissions_fail_closed(tmp_path, monkeypatch, settings, decision, damage):
+    from src.filter.domain import external_transfer as transfer
+
+    path = tmp_path / "permissions.json"
+    assert len(transfer.DEMO_CORPUS) == 40
+    if damage == "broken":
+        path.write_text("{", encoding="utf-8")
+    if damage == "changed":
+        text = transfer.TRANSFER_FILE.read_text(encoding="utf-8")
+        path.write_text(text.replace("access-rules", "another"), encoding="utf-8")
+    permissions, _ = transfer._load_permissions(path)
+    assert permissions == {}
+    monkeypatch.setattr(transfer, "DEMO_CORPUS", permissions)
+    handler = Mock()
+    with pytest.raises(ExternalTransferDenied):
+        DeepSeekModel(settings, transport=httpx.MockTransport(handler)).generate(decision)
+    handler.assert_not_called()
