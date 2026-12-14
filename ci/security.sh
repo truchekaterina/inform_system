@@ -43,6 +43,20 @@ case "$1" in
     run_trivy image --input /work/image.tar --scanners vuln --timeout 12m --no-progress \
       --list-all-pkgs --format json -o /work/trivy.json
     run_trivy convert --format cyclonedx -o /work/sbom.json /work/trivy.json
+    # Пустой SBOM или перечень от другого образа нельзя считать подтверждением состава.
+    python - "$tmp" <<'PY'
+import json
+import sys
+from pathlib import Path
+root = Path(sys.argv[1])
+sbom = json.loads((root / "sbom.json").read_bytes())
+image = json.loads((root / "trivy.json").read_bytes())["Metadata"]["ImageID"]
+properties = sbom["metadata"]["component"]["properties"]
+ids = [p["value"] for p in properties if p["name"] == "aquasecurity:trivy:ImageID"]
+if sbom["bomFormat"] != "CycloneDX" or not sbom["components"] or not image or ids != [image]:
+    sys.exit("Не подтверждён состав проверенного образа")
+print("Компонентов CycloneDX:", len(sbom["components"]))
+PY
     cp "$tmp/sbom.json" reports/sbom.json
     # Решение по находкам принимаем после стенда, чтобы собрать оба отчёта.
     ;;

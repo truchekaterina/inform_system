@@ -91,6 +91,19 @@ jobs:
       id: ${{ steps.build.outputs.id }}
       checksum: ${{ steps.build.outputs.checksum }}
       artifact: ${{ steps.bundle.outputs.artifact-id }}
+      identity: ${{ steps.verify.outputs.identity }}
+      threshold: ${{ steps.verify.outputs.threshold }}
+      CRITICAL: ${{ steps.verify.outputs.CRITICAL }}
+      HIGH: ${{ steps.verify.outputs.HIGH }}
+      MEDIUM: ${{ steps.verify.outputs.MEDIUM }}
+      LOW: ${{ steps.verify.outputs.LOW }}
+      UNKNOWN: ${{ steps.verify.outputs.UNKNOWN }}
+      with_fix: ${{ steps.verify.outputs.with_fix }}
+      without_fix: ${{ steps.verify.outputs.without_fix }}
+      scan: ${{ steps.scan.outcome }}
+      stand: ${{ steps.stand.outcome }}
+      http: ${{ steps.http.outcome }}
+      zap: ${{ steps.zap.outcome }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -99,6 +112,7 @@ jobs:
         with:
           python-version: '3.12'
       - id: build
+        name: Сборка и фиксация SHA-256 архива
         run: |
           mkdir -p "$RUNNER_TEMP/scans"
           docker build --pull --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$CI_IMAGE" .
@@ -107,15 +121,28 @@ jobs:
           echo "id=$id" >> "$GITHUB_OUTPUT"
           docker save "$CI_IMAGE" -o "$RUNNER_TEMP/scans/image.tar"
           echo "checksum=$(sha256sum "$RUNNER_TEMP/scans/image.tar" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - name: Trivy и перечень компонентов CycloneDX
+      - id: scan
+        name: Trivy и перечень компонентов CycloneDX
         run: bash ci/security.sh trivy
-      - name: Временный стенд, проверки HTTP и пассивный ZAP
+      - id: stand
+        name: Запуск четырёх компонентов и проверка готовности
         run: |
           python -m pip install -r requirements.lock
           python -m src.filter.adapters.e5
           bash ci/prepare.sh
           bash ci/stand.sh
-      - name: Проверка идентификатора образа и порога Trivy
+      - id: http
+        name: Проверки HTTPS, ролей и доставки
+        run: |
+          mkdir "$RUNNER_TEMP/zap"
+          python ci/smoke.py
+      - id: zap
+        name: Пассивный анализ ZAP
+        run: bash ci/zap.sh
+      - id: verify
+        name: Проверка идентификатора образа и порога Trivy
+        env:
+          ARCHIVE_SHA256: ${{ steps.build.outputs.checksum }}
         if: always() && steps.build.outcome == 'success'
         run: python ci/check.py trivy
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -146,21 +173,50 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - env:
+      - name: Сводка проверок и решение о допуске к публикации
+        env:
+          IDENTITY: ${{ needs.image.outputs.identity }}
+          THRESHOLD: ${{ needs.image.outputs.threshold }}
+          CRITICAL: ${{ needs.image.outputs.CRITICAL }}
+          HIGH: ${{ needs.image.outputs.HIGH }}
+          MEDIUM: ${{ needs.image.outputs.MEDIUM }}
+          LOW: ${{ needs.image.outputs.LOW }}
+          UNKNOWN: ${{ needs.image.outputs.UNKNOWN }}
+          WITH_FIX: ${{ needs.image.outputs.with_fix }}
+          WITHOUT_FIX: ${{ needs.image.outputs.without_fix }}
+          SCAN: ${{ needs.image.outputs.scan }}
+          STAND: ${{ needs.image.outputs.stand }}
+          HTTP: ${{ needs.image.outputs.http }}
+          ZAP: ${{ needs.image.outputs.zap }}
           QUALITY: ${{ needs.quality.result }}
           SECURITY: ${{ needs.security.result }}
           IMAGE: ${{ needs.image.result }}
         run: |
+          decision=failure
+          if [[ "$QUALITY/$SECURITY/$IMAGE" == success/success/success &&
+                "$SCAN/$STAND/$HTTP/$ZAP" == success/success/success/success &&
+                "$IDENTITY/$THRESHOLD" == success/success ]]; then
+            decision=success
+          fi
           {
             echo "## Проверки $GITHUB_SHA"
             echo '| Этап | Результат |'
             echo '|---|---|'
             echo "| Код, Compose, E5 и pytest | $QUALITY |"
             echo "| Gitleaks, Bandit и pip-audit | $SECURITY |"
-            echo "| Сборка, Trivy, стенд и ZAP | $IMAGE |"
+            echo "| Задание image | $IMAGE |"
+            echo "| Сканирование Trivy и SBOM | ${SCAN:-нет данных} |"
+            echo "| Идентификатор, архив и ревизия | ${IDENTITY:-нет данных} |"
+            echo "| Порог Trivy | ${THRESHOLD:-нет данных} |"
+            echo "| Critical / High / Medium / Low / Unknown | ${CRITICAL:--} / ${HIGH:--} / ${MEDIUM:--} / ${LOW:--} / ${UNKNOWN:--} |"
+            echo "| С исправлением / без исправления | ${WITH_FIX:--} / ${WITHOUT_FIX:--} |"
+            echo "| Временный стенд | ${STAND:-нет данных} |"
+            echo "| HTTP | ${HTTP:-нет данных} |"
+            echo "| Пассивный ZAP | ${ZAP:-нет данных} |"
+            echo "| **Quality Gate** | **$decision** |"
           } > summary.md
           cat summary.md >> "$GITHUB_STEP_SUMMARY"
-          [[ "$QUALITY/$SECURITY/$IMAGE" == success/success/success ]]
+          [[ "$decision" == success ]]
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -178,7 +234,8 @@ jobs:
       actions: read
       packages: write
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Загрузка проверенного архива по ID текущего запуска
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.image.outputs.artifact }}
           merge-multiple: true

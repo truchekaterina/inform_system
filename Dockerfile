@@ -1,5 +1,8 @@
 # Единый образ Python для Filter, Worker, Registry и разовых команд оператора.
-FROM python:3.12-slim-bookworm
+FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+
+# Закреплённая база может отставать от исправлений Debian. Обновляем пакеты до установки Python-зависимостей.
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y --no-install-recommends upgrade && rm -rf /var/lib/apt/lists/*
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -15,6 +18,8 @@ WORKDIR /app
 # Слой зависимостей можно повторно использовать при правках прикладного кода.
 COPY requirements.lock ./
 RUN pip install --no-cache-dir -r requirements.lock
+# Установщик из базового образа нужен только при сборке. Приложение не меняет окружение.
+RUN python -m pip check && python -m pip uninstall -y pip
 
 # Копируем код и учебные данные. Модель E5 и секреты подключаются при запуске.
 COPY pyproject.toml README.md ./
