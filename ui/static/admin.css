@@ -79,3 +79,21 @@ summary { cursor: pointer; color: var(--accent); font-weight: 600; }
   dl { grid-template-columns: 1fr; }
   .top, .row { flex-wrap: wrap; }
 }
+
+.rule {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: .75rem;
+  margin: 0 0 1rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.rule label { min-width: 0; overflow-wrap: anywhere; }
+.rule :is(input:not([type=checkbox]), select, textarea), #specs {
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: .3rem;
+}
+.rule input[type=checkbox] { width: auto; }
+.rule button, #add-rule, #rule-mode { justify-self: start; align-self: end; }

@@ -95,7 +95,10 @@ def _predicates(raw: Any) -> dict[str, PredicateSpec]:
         if not isinstance(spec, Mapping):
             raise ValidationFailed(f"Недопустимое правило предиката {name}")
         datatype = spec.get("datatype")
-        if datatype not in DATATYPES:
+        if set(spec) - {"datatype", "unit", "functional", "required_for_topics",
+                        "min_value", "max_value"}:
+            raise ValidationFailed(f"Неизвестный параметр предиката {name}")
+        if not isinstance(datatype, str) or datatype not in DATATYPES:
             raise ValidationFailed(f"Недопустимый тип предиката {name}")
         # functional обязателен: значение по умолчанию скрыло бы ошибку конфигурации.
         if not isinstance(spec.get("functional"), bool):

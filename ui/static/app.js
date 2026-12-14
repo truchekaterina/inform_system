@@ -210,7 +210,8 @@ function setupAdmin() {
     return;
   }
   const policyStatus = document.getElementById("policy-status");
-  const button = policyForm.querySelector("button");
+  const button = policyForm.querySelector('button[type="submit"]');
+  const readRules = setupRuleEditor(policyStatus);
   // Передаём изменённые параметры как новую версию политики через общий клиент API.
   policyForm.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -220,9 +221,9 @@ function setupAdmin() {
       .split("\n").map((line) => line.trim()).filter((line) => line.length > 0);
     let specs;
     try {
-      specs = JSON.parse(document.getElementById("specs").value);
+      specs = readRules();
     } catch (error) {
-      showError(policyStatus, "Правила графа должны быть корректным JSON.");
+      showError(policyStatus, error.message);
       return;
     }
     const payload = {

@@ -59,6 +59,8 @@ def test_duplicate_markers_after_normalization_rejected():
     {"datatype": "integer", "functional": "true", "required_for_topics": []},
     {"datatype": "integer", "functional": True},
     {"datatype": "integer", "functional": True, "required_for_topics": ["access", "access"]},
+    {"datatype": [], "functional": True, "required_for_topics": []},
+    {"datatype": "integer", "functional": True, "required_for_topics": [], "minimum": 1},
     {"datatype": "float", "functional": True, "required_for_topics": []},
     {"datatype": "boolean", "unit": "day", "functional": True, "required_for_topics": []},
     {"datatype": "string", "functional": True, "required_for_topics": [], "min_value": 1},

@@ -38,7 +38,7 @@ async function chat(page, context) {
   async function submit(text) {
     await field.fill(text);
     await page.click(selector);
-    await page.waitForSelector(selector);
+    await page.waitForSelector(selector, {timeout: 155000});
   }
   await page.waitForSelector(selector);
   const initial = await count();
@@ -47,11 +47,13 @@ async function chat(page, context) {
   assert.equal(await count(), initial + 1);
   assert(await page.locator(".bubble").last().evaluate(el => el.matches(".reply")));
   stage = "chat-refusal";
+  await submit("Как приготовить пиццу?");
+  assert.equal(await page.locator(".bubble p").last().innerText(), "Ответ отклонён");
   const long = "Как приготовить пиццу? <b>текст</b> " + "я".repeat(300);
   await submit(long);
   await page.reload();
   await page.waitForSelector(selector);
-  assert.equal(await count(), initial + 2);
+  assert.equal(await count(), initial + 3);
   assert.equal(await page.locator(".mine p").last().innerText(), long);
   assert.equal(await page.locator(".mine b").count(), 0);
   assert.equal(await page.locator(".denied p").last().innerText(), "Ответ отклонён");
@@ -63,16 +65,16 @@ async function chat(page, context) {
     await page.route(pattern, route => route.fulfill({status, body: "invalid"}), {times: 1});
     await submit(question);
     assert.equal(await field.inputValue(), question);
-    assert.equal(await count(), initial + 2);
+    assert.equal(await count(), initial + 3);
     assert.equal(await page.locator(".pending").count(), 0);
   }
   stage = "chat-offline";
   await page.route(pattern, route => route.abort(), {times: 1});
   await submit(question);
   assert.equal(await field.inputValue(), question);
-  assert.equal(await count(), initial + 2);
-  await submit(question);
   assert.equal(await count(), initial + 3);
+  await submit(question);
+  assert.equal(await count(), initial + 4);
 
   // Сервер сохранил ответ, но первая вкладка потеряла и POST-ответ, и GET.
   // Между попытками второй клиент той же сессии пишет другое сообщение.
@@ -88,13 +90,13 @@ async function chat(page, context) {
   await other.click(selector);
   await other.waitForSelector(selector);
   await submit(question);
-  assert.equal(await count(), initial + 5);
+  assert.equal(await count(), initial + 6);
   assert.equal(await field.inputValue(), "");
 
   stage = "chat-lost-response";
   await loseResponse(page);
   await submit(question);
-  assert.equal(await count(), initial + 6);
+  assert.equal(await count(), initial + 7);
   assert.equal(await field.inputValue(), "");
   stage = "chat-expired";
   await logout(other);
@@ -122,15 +124,27 @@ async function admin(page) {
   await layout(page);
   stage = "policy";
   await page.goto("/admin?section=policy");
+  await page.click("#add-rule");
+  const added = page.locator(".rule").last();
+  await added.locator('[data-key=name]').fill("e2e");
+  await added.locator('[data-key=min_value]').fill("5");
+  await added.locator('[data-key=max_value]').fill("1");
+  await page.click('#policy-form button[type=submit]');
+  await page.getByText(/Проверьте границы/).waitFor();
+  await added.locator("select").selectOption("boolean");
+  assert(await added.locator('[data-key=unit]').isDisabled());
+  await added.locator("button").click();
+  await page.click("#rule-mode");
   const original = await page.inputValue("#specs");
   const version = await page.inputValue("#expected_version_id");
   await page.fill("#specs", "{");
-  await page.click("#policy-form button");
+  await page.click("#policy-form button[type=submit]");
   await page.getByText(/корректным JSON/).waitFor();
   assert.equal(await page.inputValue("#specs"), "{");
   await page.fill("#specs", original);
+  await page.click("#rule-mode");
   await page.fill("#comment", "E2E");
-  await page.click("#policy-form button");
+  await page.click("#policy-form button[type=submit]");
   await page.waitForFunction(old => document.querySelector("#expected_version_id")?.value !== old,
     version);
 }

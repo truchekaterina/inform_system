@@ -1,8 +1,8 @@
 {% extends "base.html" %}
 {% block head %}
 {% if section == 'delivery' %}<meta http-equiv="refresh" content="15">{% endif %}
-<link rel="stylesheet" href="/static/admin.css">
-<script defer src="/static/admin.js"></script>
+<link rel="stylesheet" href="/static/admin.css?v=rules1">
+<script defer src="/static/admin.js?v=rules1"></script>
 {% endblock %}
 {% macro date(value) %}{{ value.strftime('%d.%m.%Y') if value else '—' }}{% endmacro %}
 {# Доверие, наличие индекса и разрешение передачи показываем раздельно. #}{% macro trust(d) %}<span class="tag {{ 'ok' if d.trusted else 'wait' if d.trust == 'Ожидает утверждения' else 'bad' }}">{{ d.trust }}</span>{% endmacro %}
@@ -108,8 +108,31 @@
       <div><label for="n">Порог N</label><input id="n" name="n" type="number" min="2" max="100" value="{{ policy.n }}" required></div>
       <div><label for="t_seconds">Окно T, секунд</label><input id="t_seconds" name="t_seconds" type="number" min="1" max="86400" value="{{ policy.t_seconds }}" required></div>
     </div>
-    <label for="specs">Правила графа (JSON)</label>
-    <textarea id="specs" name="specs" rows="6" required>{{ policy.predicate_specs | tojson(indent=2) }}</textarea>
+    <h3>Правила графа</h3>
+    <div id="rules"></div>
+    <template id="rule-template">
+      <fieldset class="rule">
+        <legend>Правило</legend>
+        <label>Предикат<input data-key="name" required></label>
+        <label>Тип значения<select data-key="datatype">
+          <option value="integer">Целое число</option>
+          <option value="string">Строка</option>
+          <option value="boolean">Логическое значение</option>
+        </select></label>
+        <label>Единица измерения<input data-key="unit"></label>
+        <label>Минимум<input data-key="min_value" type="number" step="1"></label>
+        <label>Максимум<input data-key="max_value" type="number" step="1"></label>
+        <label>Обязательные темы (по одной в строке)<textarea data-key="required_for_topics" rows="2"></textarea></label>
+        <label><input data-key="functional" type="checkbox"> Только одно значение</label>
+        <button type="button">Удалить правило</button>
+      </fieldset>
+    </template>
+    <button id="add-rule" type="button">Добавить правило</button>
+    <button id="rule-mode" type="button" aria-controls="specs" aria-expanded="false">Изменить JSON</button>
+    <div id="advanced" hidden>
+      <label for="specs">Правила графа (JSON)</label>
+      <textarea id="specs" name="specs" rows="10" disabled>{{ policy.predicate_specs | tojson(indent=2) }}</textarea>
+    </div>
     <label for="comment">Комментарий</label>
     <input id="comment" name="comment" type="text" maxlength="500">
     <button type="submit">Опубликовать</button>
