@@ -51,3 +51,23 @@ def test_invalid(name, content):
 def test_scan():
     with pytest.raises(ImportFailure, match="OCR"):
         read_upload("scan.pdf", pdf(blank=True))
+
+
+def test_child_timeout_and_recovery(monkeypatch):
+    from src.filter.adapters import document_text
+
+    with monkeypatch.context() as patch:
+        patch.setattr(document_text, "PARSE_TIMEOUT", 0)
+        with pytest.raises(ImportFailure, match="время"):
+            read_upload("a.txt", b"sample")
+    assert read_upload("a.txt", b"sample") == "sample"
+
+
+@pytest.mark.parametrize("code", [-9, 1, 137])
+def test_aborted_child_never_returns_partial_document(monkeypatch, code):
+    from subprocess import CompletedProcess
+
+    monkeypatch.setattr("subprocess.run", lambda *a, **kw: CompletedProcess([], code, b"private"))
+    with pytest.raises(ImportFailure, match="безопасно") as error:
+        read_upload("a.pdf", b"data")
+    assert "private" not in str(error.value)

@@ -17,6 +17,7 @@ from src.filter.domain.limits import MAX_DOCUMENT_BYTES
 MAX_UPLOAD = 5 * 1024 * 1024
 MAX_UNPACKED = 16 * 1024 * 1024
 MAX_PAGES = 60
+PARSE_TIMEOUT = 15
 WORD = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
 
@@ -85,19 +86,22 @@ def _pdf(data: bytes) -> str:
 
     if not data.startswith(b"%PDF-") or not data.rstrip().endswith(b"%%EOF"):
         raise ImportFailure("Некорректный PDF.")
-    reader = PdfReader(BytesIO(data), strict=True)
-    if reader.is_encrypted:
-        raise ImportFailure("Зашифрованный PDF не поддерживается.")
-    if len(reader.pages) > MAX_PAGES:
-        raise ImportFailure("Допускается не более 60 страниц PDF.")
-    result = []
-    for page in reader.pages:
-        text = page.extract_text()
-        if not text.strip():
-            raise ImportFailure("Страница PDF без извлекаемого текста. OCR не поддерживается.")
-        _check_size(text)
-        result.append(text)
-    return "\n".join(result)
+    with PdfReader(BytesIO(data), strict=True) as reader:
+        if reader.is_encrypted:
+            raise ImportFailure("Зашифрованный PDF не поддерживается.")
+        if len(reader.pages) > MAX_PAGES:
+            raise ImportFailure("Допускается не более 60 страниц PDF.")
+        result = []
+        size = 0
+        for page in reader.pages:
+            text = page.extract_text()
+            if not text.strip():
+                raise ImportFailure("Страница PDF без извлекаемого текста. OCR не поддерживается.")
+            size += len(text.encode("utf-8")) + int(bool(result))
+            if size > MAX_DOCUMENT_BYTES:
+                raise ImportFailure("Извлечённый текст превышает лимит документа.")
+            result.append(text)
+        return "\n".join(result)
 
 
 def extract(name: str, data: bytes) -> str:
@@ -134,23 +138,33 @@ def read_upload(name: str, data: bytes) -> str:
     if len(data) > MAX_UPLOAD:
         raise ImportFailure("Размер файла превышает 5 МиБ.")
     try:
-        result = subprocess.run([sys.executable, "-m", "src.filter.adapters.document_text", name],
-                                input=data, capture_output=True, timeout=15, env={})
+        # run убивает и дожидается дочернего процесса по тайм-ауту. Запускаем
+        # текущий Python без оболочки, передаём имя отдельным аргументом.
+        result = subprocess.run([sys.executable, "-B", "-m", "src.filter.adapters.document_text", name],
+                                input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                timeout=PARSE_TIMEOUT, env={}, close_fds=True)
     except subprocess.TimeoutExpired:
         raise ImportFailure("Превышено время разбора файла.") from None
-    if result.returncode:
-        raise ImportFailure(result.stdout.decode() or "Не удалось безопасно разобрать документ.")
+    except (OSError, ValueError):
+        raise ImportFailure("Не удалось запустить процесс разбора.") from None
+    # При сигнале, OOM или аварии stdout может содержать часть документа.
+    if result.returncode == 2:
+        raise ImportFailure(result.stdout.decode("utf-8", errors="replace"))
+    if result.returncode or not 0 < len(result.stdout) <= MAX_DOCUMENT_BYTES:
+        raise ImportFailure("Не удалось безопасно разобрать документ.")
     return result.stdout.decode()
+
 
 
 if __name__ == "__main__":
     if sys.platform == "linux":
         import resource
 
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
         resource.setrlimit(resource.RLIMIT_AS, (384 << 20, 384 << 20))
     logging.disable(logging.CRITICAL)
     try:
         sys.stdout.buffer.write(extract(sys.argv[1], sys.stdin.buffer.read(MAX_UPLOAD + 1)).encode())
     except ImportFailure as error:
         sys.stdout.buffer.write(str(error).encode())
-        sys.exit(1)
+        sys.exit(2)
