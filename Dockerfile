@@ -1,14 +1,19 @@
 # Собираем зависимости под CPython 3.12 и glibc. Переносим зависимости из lock вместе с транзитивными.
 FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS dependencies
 WORKDIR /build
-COPY requirements.lock ./
-RUN python -m pip install --no-cache-dir --only-binary=:all: --target /packages -r requirements.lock \
+COPY requirements-runtime.lock ./
+RUN python -m pip install --no-cache-dir --no-deps --only-binary=:all: --target /packages -r requirements-runtime.lock \
  && PYTHONPATH=/packages python -m pip check
 
 # Минимальная среда с glibc для ONNX Runtime. Сохраняем базу пакетов для проверки Trivy.
 FROM cgr.dev/chainguard/wolfi-base@sha256:bfabb3bc945076de490603cd5bd0592c5cc1ae32b5f98450816754a08bd0ab3b
+COPY deploy/wolfi.lock /tmp/wolfi.lock
+# Выход за проверенный состав требует явного обновления списка.
 RUN apk upgrade --no-cache \
  && apk add --no-cache python-3.12=3.12.16-r3 libstdc++ libgcc ca-certificates-bundle \
+ && apk info -v | LC_ALL=C sort > /tmp/installed \
+ && diff -u /tmp/wolfi.lock /tmp/installed \
+ && rm /tmp/installed /tmp/wolfi.lock \
  && ln -sf /usr/bin/python3.12 /usr/bin/python \
  && addgroup -g 10001 app \
  && adduser -D -H -u 10001 -G app app
@@ -20,7 +25,7 @@ WORKDIR /app
 # Разбор документов запускается без переменных окружения, поэтому не полагаемся на PYTHONPATH.
 COPY --from=dependencies /packages /usr/lib/python3.12/site-packages
 RUN python -I -c "import ssl, fastapi, httpx, onnxruntime, psycopg, pypdf, tokenizers"
-COPY requirements.lock ./
+COPY requirements-runtime.lock ./
 
 # Копируем код и учебные данные. Модель E5 и секреты подключаются при запуске.
 COPY pyproject.toml README.md ./
