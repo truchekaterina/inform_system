@@ -25,3 +25,14 @@ def test_help_exits_with_zero(capsys: pytest.CaptureFixture[str]) -> None:
     assert exc.value.code == 0
     out = capsys.readouterr().out
     assert "bootstrap" in out and "outbox" in out
+
+
+@pytest.mark.parametrize("args, option", [
+    (["retry"], "--event-id"),
+    (["retry", "--event-id", "abc"], "--event-id"),
+    (["list", "--limit", "-1"], "--limit"),
+])
+def test_outbox_validates_before_connecting(args, option, capsys, monkeypatch):
+    monkeypatch.setattr("src.filter.cli._db", lambda: pytest.fail("unexpected connection"))
+    assert main(["outbox", *args]) == 2
+    assert option in capsys.readouterr().err

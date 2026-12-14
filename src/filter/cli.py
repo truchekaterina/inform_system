@@ -115,6 +115,15 @@ def cmd_sources(args: argparse.Namespace) -> int:
 
 def cmd_outbox(args: argparse.Namespace) -> int:
     """Запускает новый цикл доставки с сохранением прежних попыток и записью аудита."""
+    if args.action == "retry":
+        try:
+            event_id = UUID(args.event_id or "")
+        except ValueError:
+            print("Для outbox retry укажите --event-id в формате UUID.", file=sys.stderr)
+            return 2
+    elif args.limit < 1:
+        print("Параметр --limit должен быть положительным.", file=sys.stderr)
+        return 2
     db = _db()
     try:
         if args.action == "list":
@@ -132,13 +141,13 @@ def cmd_outbox(args: argparse.Namespace) -> int:
                 "UPDATE outbox SET state = 'pending', cycle_no = cycle_no + 1, "
                 "cycle_attempts = 0, next_attempt_at = NULL, lease_until = NULL, "
                 "lease_token = NULL, last_error = NULL "
-                "WHERE event_id = %s AND state = 'failed'", (UUID(args.event_id),))
+                "WHERE event_id = %s AND state = 'failed'", (event_id,))
             if cur.rowcount:
                 conn.execute(
                     "INSERT INTO audit_events (audit_id, created_at, actor_type, action, "
                     "target_id, outcome, details) VALUES (gen_random_uuid(), clock_timestamp(), "
                     "'operator', 'delivery.retry', %s, 'success', '{}'::jsonb)",
-                    (str(UUID(args.event_id)),))
+                    (str(event_id),))
         if cur.rowcount == 0:
             print("событие не найдено или не в состоянии failed", file=sys.stderr)
             return 1
