@@ -41,7 +41,7 @@
 
 ## Запуск и проверка
 
-- `compose.yaml` описывает четыре контейнера, `Dockerfile` — образ приложения. `.env.example` — образец настроек. `requirements.txt` и `requirements.lock` задают зависимости, `pyproject.toml` — пакет и настройки pytest и Ruff.
+- `compose.yaml` описывает четыре контейнера, `Dockerfile` — образ приложения. `deploy/postgres.Dockerfile` объединяет сервер и provision, `deploy/wolfi.lock` фиксирует состав среды приложения. `.env.example` — образец настроек. `requirements.txt` и `requirements.lock` подключают requirements-runtime.lock и requirements-dev.lock, `pyproject.toml` — пакет и настройки pytest и Ruff.
 - [scripts](../scripts/) — `setup.ps1`, `start.ps1`, `stop.ps1`, `check.ps1` управляют стендом. `make_certs.py` создаёт сертификаты, `healthcheck.py` проверяет состояние, `migrate.py` применяет миграции, `bootstrap.py` загружает начальные данные, `approve_demo.py` публикует демонабор.
 - Там же `backup.ps1` и `_backup_common.ps1` обслуживают резервирование. `restore_check.ps1` предназначен только для выделенного экземпляра. `setup_local_test.ps1` и `provision_local_test.py` готовят тестовые базы, `e5_host.py` связывает хост и контейнер, `smoke_deepseek.py` выполняет отдельную платную проверку.
 - [tests](../tests/) — общие фикстуры в `conftest.py`, модульные проверки в `unit`, проверки с PostgreSQL в `integration`, HTTP-сценарии в `system`.
