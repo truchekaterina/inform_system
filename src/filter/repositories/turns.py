@@ -277,7 +277,7 @@ class ChatRepository:
                 evidence = list(record.evidence)
                 prior: list[dict[str, Any]] = []
                 truncated = False
-                if record.reason_code == "danger_phrase":
+                if LEVEL_REASONS.get(record.reason_code) == "L3":
                     policy = record.policy
                     if policy is None:
                         raise ValueError("policy_required")
@@ -297,11 +297,12 @@ class ChatRepository:
                     if level == "L4":
                         # При достижении порога меняется и причина, и уровень. Предыдущие L4
                         # тоже учитываются при следующих срабатываниях в этом окне.
-                        reason_code = "topic_burst"
+                        reason_code = ("transfer_burst" if reason_code == "transfer_sensitive"
+                                       else "topic_burst")
                         # Ограничение истории в карточке не меняет полный счётчик для эскалации.
                         prior, truncated = self._prior_events(
                             conn, record.user_id, record.topic_id, policy, now)
-                        evidence = [item["prior_event_id"] for item in prior] or evidence
+                        evidence = [*record.evidence, *(item["prior_event_id"] for item in prior)] or evidence
                 else:
                     now = conn.execute("SELECT clock_timestamp() AS now").fetchone()[0]
                 event_id = uuid4()

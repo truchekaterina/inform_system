@@ -8,7 +8,7 @@ from uuid import uuid4
 import httpx
 import pytest
 from src.common.config import Settings
-from src.common.errors import Forbidden, Unavailable
+from src.common.errors import Unavailable
 from src.filter.adapters.deepseek import DeepSeekModel
 from src.filter.repositories.turns import DEFAULT_VISIBLE, ChatRepository
 
@@ -144,13 +144,12 @@ def test_safe_error_without_fallback(filter_db, owner, external, status, caplog)
 def test_no_disclosure_of_new_trusted_version(filter_db, owner, external):
     chat, model, handler = external
     add_document(owner, body="Другой доверенный документ")
-    with pytest.raises(Forbidden, match=DEFAULT_VISIBLE):
-        chat.ask(account(filter_db), uuid4(), QUESTION)
+    assert chat.ask(account(filter_db), uuid4(), QUESTION).text == DEFAULT_VISIBLE
     model.generate.assert_called_once()
     handler.assert_not_called()
     assert owner.execute(
         "SELECT reason_code, evidence_refs FROM security_events JOIN outbox USING(event_id)"
-    ).fetchone() == ("technical_error", ["external_transfer_denied"])
+    ).fetchone() == ("transfer_denied", ["version_not_permitted"])
 
 
 def test_publish_after_payload_before_transport(filter_db, operator_db, external, monkeypatch):
@@ -181,3 +180,22 @@ def test_publish_after_payload_before_transport(filter_db, operator_db, external
                             "AND action='policy_changed'", (str(request_id),)).fetchone() == ("before_transfer",)
         assert conn.execute("SELECT count(*) FROM security_events WHERE request_id=%s",
                             (request_id,)).fetchone() == (1,)
+
+
+def test_transfer_security_series(filter_db, external, owner):
+    chat, _, handler = external
+    employee = account(filter_db)
+    for word in ("паспорт", "токен", "СНИЛС"):
+        args = employee, uuid4(), QUESTION + " " + word
+        first = chat.submit(*args)
+        assert first[1].text == DEFAULT_VISIBLE
+        assert chat.submit(*args) == first
+    rows = owner.execute("SELECT stage,reason_code,level,card FROM security_events "
+                         "JOIN outbox USING(event_id) ORDER BY created_at").fetchall()
+    assert [row[:3] for row in rows] == [
+        ("transfer", "transfer_sensitive", "L3"), ("transfer", "transfer_sensitive", "L3"),
+        ("transfer", "transfer_burst", "L4")]
+    assert len(rows[-1][3]["prior_events"]) == 2
+    assert all("sensitive_input" in row[3]["evidence_refs"] for row in rows)
+    assert "паспорт" not in str(rows)
+    handler.assert_not_called()

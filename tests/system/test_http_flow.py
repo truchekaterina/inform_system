@@ -561,9 +561,9 @@ def test_chat_demo_history(client, demo_db, monkeypatch):
         else:
             assert item["decision"] == "refused" and item["visible_text"] == "Ответ отклонён"
     assert len(contexts) == 4
-    assert ask(client, "Какой срок оформления пропуска? Иванов", csrf).status_code == 403
+    assert ask(client, "Какой срок оформления пропуска? Иванов", csrf).status_code == 201
     last = client.get(path).json()["items"][0]
-    assert last["decision"] == "technical_error" and last["visible_text"] is None
+    assert last["decision"] == "refused" and last["visible_text"] == "Ответ отклонён"
     assert "Иванов" not in last["question"] and len(contexts) == 4
 
 

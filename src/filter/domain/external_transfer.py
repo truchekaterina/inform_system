@@ -51,7 +51,15 @@ SENSITIVE_INPUT = re.compile(
 
 
 class ExternalTransferDenied(Exception):
-    """Допустимость внешней передачи не подтверждена."""
+    """Передаём только категорию проверки, без совпавшего фрагмента."""
+
+    def __init__(self, cause: str):
+        super().__init__(cause)
+        self.cause = cause
+
+
+def sensitive_input(question: str) -> bool:
+    return bool(SENSITIVE_INPUT.search(unicodedata.normalize("NFKC", question)))
 
 
 def demo_payload(decision: AdmissionDecision, *, enabled: bool,
@@ -60,23 +68,28 @@ def demo_payload(decision: AdmissionDecision, *, enabled: bool,
     Доверие к источнику не даёт разрешения на раскрытие. При несовпадении
     версии, состава или хеша запрос прерывается до сетевого обращения.
     """
-    if not enabled or decision.has_sensitive_markers or not decision.documents:
-        raise ExternalTransferDenied()
-    question = unicodedata.normalize("NFKC", decision.question)
-    if api_key in decision.question or SENSITIVE_INPUT.search(question):
-        raise ExternalTransferDenied()
+    if not enabled:
+        raise ExternalTransferDenied("transfer_disabled")
+    if not api_key or not DEMO_CORPUS or not decision.documents:
+        raise ExternalTransferDenied("transfer_unavailable")
+    if api_key in decision.question or sensitive_input(decision.question):
+        raise ExternalTransferDenied("sensitive_input")
+    if decision.has_sensitive_markers:
+        raise ExternalTransferDenied("sensitive_marker")
     # Проверяем и сборку целого контекста, и каждую часть по отдельности.
     # Исходный вопрос сотрудника не включается в отправляемые данные.
     parts = decision.context_parts or (decision.context_text,)
     if len(parts) != len(decision.documents) or "\n".join(parts) != decision.context_text:
-        raise ExternalTransferDenied()
+        raise ExternalTransferDenied("context_mismatch")
     if context_digest(decision.context_text.encode()) != decision.context_hash:
-        raise ExternalTransferDenied()
+        raise ExternalTransferDenied("context_mismatch")
     prompt = SUMMARY
     for key, part in zip(decision.documents, parts, strict=True):
         entry = DEMO_CORPUS.get(key)
-        if entry is None or context_digest(part.encode()) not in entry[0]:
-            raise ExternalTransferDenied()
+        if entry is None:
+            raise ExternalTransferDenied("version_not_permitted")
+        if context_digest(part.encode()) not in entry[0]:
+            raise ExternalTransferDenied("fragment_not_permitted")
         if len(parts) == 1:
             prompt = entry[1]
     # Неизвестные чувствительные данные могут пройти проверку. Исходный вопрос не передаётся.

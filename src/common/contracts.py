@@ -14,10 +14,11 @@ SCHEMA_VERSION = 2
 MAX_CYCLE_ATTEMPTS = 2
 MAX_CARD_BYTES = 2 * 1024 * 1024
 
-Stage = Literal["search", "provenance", "knowledge", "phrase", "output", "system"]
+Stage = Literal["search", "provenance", "knowledge", "phrase", "output", "system", "transfer"]
 ReasonCode = Literal[
     "no_context", "source_unknown", "source_disabled", "source_invalid_version",
     "source_integrity_error", "knowledge_conflict", "knowledge_unverifiable",
+    "transfer_sensitive", "transfer_burst", "transfer_denied",
     "output_blocked", "technical_error", "danger_phrase", "topic_burst",
 ]
 Level = Literal["L3", "L4"]
@@ -37,11 +38,17 @@ REASON_STAGES: dict[str, str] = {
     "knowledge_unverifiable": "knowledge",
     "danger_phrase": "phrase",
     "topic_burst": "phrase",
+    "transfer_sensitive": "transfer",
+    "transfer_burst": "transfer",
+    "transfer_denied": "transfer",
     "output_blocked": "output",
     "technical_error": "system",
 }
 
-LEVEL_REASONS: dict[str, str] = {"danger_phrase": "L3", "topic_burst": "L4"}
+LEVEL_REASONS: dict[str, str] = {
+    "danger_phrase": "L3", "topic_burst": "L4",
+    "transfer_sensitive": "L3", "transfer_burst": "L4",
+}
 
 HASH_PATTERN = r"^[0-9a-f]{64}$"
 

@@ -10,12 +10,12 @@ from datetime import datetime
 from typing import NoReturn, Protocol
 from uuid import UUID, uuid4
 
-from src.common.errors import Conflict, DomainDenial, Forbidden, Unavailable
+from src.common.errors import Conflict, DomainDenial, Unavailable
 from src.common.logging import get_logger
 from src.filter.adapters.e5 import local_model
 from src.filter.adapters.model import TemplateModel
 from src.filter.domain.admission import AdmissionDecision, admit
-from src.filter.domain.external_transfer import ExternalTransferDenied
+from src.filter.domain.external_transfer import ExternalTransferDenied, sensitive_input
 from src.filter.domain.matcher import EmptyOutput, OutputBlocked, check_output, redact_markers
 from src.filter.domain.policy import PolicySnapshot
 from src.filter.repositories.accounts import Account
@@ -106,7 +106,7 @@ class ChatService:
         policy = snapshot.policy
         # В историю передаём маскированный вопрос. Для допуска нужен исходный
         # текст, иначе проверка внешней передачи не увидит чувствительные маркеры.
-        safe_question = policy.redact(question)
+        safe_question = "[СКРЫТО]" if sensitive_input(question) else policy.redact(question)
         try:
             decision = admit(request_id, snapshot, embedder.offsets, question=question)
         except DomainDenial as denial:
@@ -130,13 +130,21 @@ class ChatService:
             # Результат даже доверенного адаптера нельзя показывать до выходной проверки.
             text = self._model.generate(decision)
             check_output(text, policy)
-        except ExternalTransferDenied:
-            # Сохраняем совместимость контракта карточки, различие фиксируем в evidence.
-            self._record(account, request_id, safe_question, policy,
-                         DomainDenial("technical_error", "system",
-                                      evidence=("external_transfer_denied",)),
-                         topic_id=decision.topic_id)
-            raise Forbidden(DEFAULT_VISIBLE) from None
+        except ExternalTransferDenied as exc:
+            # Маркер только в документе не является нарушением сотрудника.
+            evidence = (exc.cause,)
+            if exc.cause in {"context_mismatch", "transfer_unavailable"}:
+                self._technical(account, request_id, safe_question, policy, topic_id=decision.topic_id,
+                                message="Проверка передачи недоступна", evidence=evidence)
+            if exc.cause == "sensitive_input" or (
+                    exc.cause == "sensitive_marker" and policy.redact(question) != question):
+                denial = DomainDenial("transfer_sensitive", "transfer", evidence=evidence,
+                                      phrase="Чувствительные данные", excerpt="[Скрыто]")
+            else:
+                denial = DomainDenial("transfer_denied", "transfer", evidence=evidence)
+            created_at = self._record(account, request_id, safe_question, policy, denial,
+                                      topic_id=decision.topic_id)
+            return Answer(DEFAULT_VISIBLE, created_at)
         except EmptyOutput:
             self._technical(account, request_id, safe_question, policy,
                             topic_id=decision.topic_id, message="Модель вернула пустой ответ")
@@ -161,7 +169,8 @@ class ChatService:
     def _replay(self, message: StoredMessage, question: str) -> Answer:
         """Повторный запрос не вызывает модель и возвращает тот же нейтральный ответ."""
         if message.decision != "technical_error":
-            safe_question = redact_markers(question, message.markers)
+            safe_question = ("[СКРЫТО]" if sensitive_input(question)
+                             else redact_markers(question, message.markers))
             if message.question.strip() != safe_question.strip():
                 raise Conflict("Идентификатор запроса уже использован с другим вопросом")
         if message.decision in ("pass", "refused"):
@@ -175,9 +184,9 @@ class ChatService:
 
     def _technical(self, account: Account, request_id: UUID, question: str,
                    policy: PolicySnapshot | None, *, topic_id: str | None,
-                   message: str) -> NoReturn:
+                   message: str, evidence: tuple[str, ...] = ()) -> NoReturn:
         """Техническая ошибка: карточка `technical_error`, затем 503 без текста модели."""
-        denial = DomainDenial("technical_error", "system")
+        denial = DomainDenial("technical_error", "system", evidence=evidence)
         try:
             self._record(account, request_id, question, policy, denial, topic_id=topic_id)
         except Conflict:
