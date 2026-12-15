@@ -1,3 +1,21 @@
-{% set reasons = {'no_context':'Нет подходящих сведений','source_unknown':'Неизвестный источник','source_disabled':'Источник отключён','source_invalid_version':'Недействующая версия','source_integrity_error':'Нарушена целостность','knowledge_conflict':'Конфликт с графом','knowledge_unverifiable':'Факт не подтверждён','danger_phrase':'A · Запрещённая фраза','topic_burst':'C · Повторные отказы','output_blocked':'Ответ заблокирован','technical_error':'Технический отказ'} %}
+{% set reasons = {'no_context':'Нет подходящих сведений','source_unknown':'Неизвестный источник','source_disabled':'Источник отключён','source_invalid_version':'Недействующая версия','source_integrity_error':'Нарушена целостность','knowledge_conflict':'Конфликт с графом','knowledge_unverifiable':'Факт не подтверждён','danger_phrase':'A · Запрещённая фраза','topic_burst':'C · Повторные отказы','output_blocked':'Ответ заблокирован','technical_error':'Технический отказ',
+'transfer_sensitive':'Чувствительные данные в вопросе',
+'transfer_burst':'Повторное нарушение при передаче',
+'transfer_denied':'Передача контекста не разрешена'} %}
 {% set states = {'pending':'Ожидает','sending':'Отправка','delivered':'Доставлено','failed':'Ошибка'} %}
 {# Общее оформление состояний доставки на страницах журнала. #}{% macro badge(state) %}<span class="badge {{ state or '' }}">{{ states.get(state,state or '—') }}</span>{% endmacro %}
+
+{% set reviews = {'new':'Новое','working':'В работе','closed':'Закрыто','not_required':'Не требуется'} %}
+{% set results = {'confirmed':'Нарушение подтверждено','dismissed':'Нарушение не подтверждено','inconclusive':'Недостаточно данных'} %}
+{% set stages = {'search':'Поиск сведений','phrase':'Проверка фраз','knowledge':'Сверка с графом знаний','provenance':'Проверка источника','output':'Контроль ответа','system':'Системная обработка','transfer':'Контроль внешней передачи'} %}
+{% set evidence = {'sensitive_input':'Сработала проверка чувствительных данных. Значение скрыто.',
+'sensitive_marker':'Обнаружен защищённый маркер политики. Значение скрыто.',
+'transfer_disabled':'Внешняя передача отключена',
+'version_not_permitted':'Версия документа отсутствует в разрешениях',
+'fragment_not_permitted':'Фрагмент не входит в разрешённый набор',
+'transfer_unavailable':'Не удалось проверить разрешения передачи',
+'context_mismatch':'Нарушена целостность контекста',
+'external_transfer_denied':'Прежняя версия системы не записала точное основание запрета.'} %}
+{% set outcomes = {'started':'Начата','ack_verified':'Подтверждена','temporary_error':'Временная ошибка','permanent_error':'Неустранимая ошибка','invalid_ack':'Некорректное подтверждение','interrupted':'Прервана'} %}
+{% macro risk(level) %}<span class="badge {{ level or 'neutral' }}">{{ level or 'Не присвоен' }}</span>{% endmacro %}
+{% macro reason(code, legacy) %}{% if legacy %}Запрет внешней передачи (архив){% elif code == 'technical_error' %}<span class="technical">{{ reasons[code] }}</span>{% else %}{{ reasons[code] }}{% endif %}{% endmacro %}

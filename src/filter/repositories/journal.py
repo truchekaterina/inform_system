@@ -45,6 +45,7 @@ class EventItem:
     delivery_state: str | None
     review_status: str
     responsible: str | None
+    legacy_transfer: bool
 
 
 @dataclass(frozen=True)
@@ -106,7 +107,12 @@ class JournalRepository:
             with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(
                     _MESSAGE_SELECT + "ORDER BY created_at DESC, request_id DESC LIMIT %s", (limit,))
-                return [JournalItem(**row) for row in cur.fetchall()]
+                rows = cur.fetchall()
+                # Исторические сообщения старых версий могут содержать исходный ввод.
+                for row in rows:
+                    if sensitive_input(row["question"]):
+                        row["question"] = "[СКРЫТО]"
+                return [JournalItem(**row) for row in rows]
 
     def own_messages(self, user_id: UUID, *, limit: int = 50,
                      offset: int = 0) -> tuple[list[JournalItem], int]:
@@ -150,6 +156,7 @@ class JournalRepository:
                 cur.execute(
                     "SELECT e.event_id, e.request_id, e.user_id, e.created_at, e.stage, "
                     "e.reason_code, e.level, e.topic_id, e.payload_hash, o.state AS delivery_state, "
+                    "e.evidence_refs ? 'external_transfer_denied' AS legacy_transfer, "
                     "u.login AS responsible, " + _REVIEW_STATUS + " AS review_status"
                     + query + " ORDER BY " + order + " LIMIT %s OFFSET %s",
                     [*params, limit, offset])

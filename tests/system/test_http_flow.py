@@ -670,6 +670,9 @@ def test_specialist_review_is_separate_and_audited(client, owner):
     assert change({**start, "specialist_id": str(uuid4())}).status_code == 422
     assert change(close).status_code == 409
     assert client.get("/api/v1/journal").json()["items"][0]["event_id"] == str(event)
+    page = client.get(f"/journal/{event}").text
+    assert "Повышенный риск" in page and "Проверка фраз" in page and "Порог достигнут" in page
+    assert "Взять в работу" in page and str(card["user_id"]) in page
     assert change(start).status_code == 200
     assert change(start).status_code == 409
     counts = client.get("/api/v1/journal/summary?level=L4&review=working").json()
@@ -683,6 +686,9 @@ def test_specialist_review_is_separate_and_audited(client, owner):
     review = client.get(url).json()["review"]
     assert review["review_status"] == "closed" and review["responsible"] == "specialist"
     assert review["comment"] == close["comment"] and review["closed_at"]
+    page = client.get(f"/journal/{event}").text
+    assert close["comment"] in page and "Закрыть событие" not in page
+    assert "Рассмотрение · Закрыто" in page
     assert client.get("/api/v1/journal?review=closed").json()["total"] == 1
     assert owner.execute("SELECT card,payload_hash FROM security_events WHERE event_id=%s",
                          (event,)).fetchone() == (card, digest)
@@ -694,5 +700,33 @@ def test_information_not_assigned(client, owner):
     event = owner.execute("SELECT event_id FROM security_events").fetchone()[0]
     token = login(client, "specialist")
     assert client.get("/api/v1/journal?review=new").json()["total"] == 0
+    detail = client.get(f"/journal/{event}").text
+    assert "Не присвоен" in detail and "Нет подходящих сведений" in detail
+    assert "Взять в работу" not in detail
     assert client.post(f"/api/v1/journal/{event}/review", json={"action": "start"},
                        headers={**ORIGIN, "X-CSRF-Token": token}).status_code == 409
+
+
+def test_external_denial_visible_only_to_reviewers(client, monkeypatch):
+    from unittest.mock import Mock
+
+    monkeypatch.setenv("MODEL_TYPE", "deepseek")
+    monkeypatch.setenv("DEEPSEEK_DEMO_ONLY", "1")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", KEY)
+    transport = Mock()
+    model = DeepSeekModel(Settings.from_env(), transport=httpx.MockTransport(transport))
+    monkeypatch.setattr(client.app.state.core.chat, "_model", model)
+    csrf = login(client, "employee")
+    response = ask(client, "Какой срок оформления пропуска? паспорт", csrf)
+    assert response.status_code == 201
+    assert response.json()["visible_text"] == "Ответ отклонён"
+    history = client.get("/api/v1/chat/messages").json()["items"][0]
+    assert history["decision"] == "refused" and "паспорт" not in history["question"]
+    assert "transfer" not in response.text and "L3" not in response.text
+    transport.assert_not_called()
+    login(client, "specialist")
+    event = client.get("/api/v1/journal").json()["items"][0]
+    detail = client.get("/journal/" + event["event_id"]).text
+    assert "Чувствительные данные в вопросе" in detail and "Контроль внешней передачи" in detail
+    assert "L3" in detail and "паспорт" not in detail
+    assert "Взять в работу" in detail and "transfer_sensitive" not in detail

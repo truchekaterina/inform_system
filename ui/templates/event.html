@@ -1,37 +1,69 @@
 {% extends "base.html" %}
-{% from "labels.html" import reasons, badge %}
+{% from "labels.html" import reason, badge, stages, reviews, results, evidence, outcomes, risk %}
 {% block content %}
+{% set legacy = 'external_transfer_denied' in card.evidence_refs %}
 <a href="/journal">← Все события</a>
 {# Карточка отражает состояние на момент отказа. #}<section class="card">
-  <h1>Карточка события · {{ reasons.get(card.reason_code,card.reason_code) }}</h1>
+  <h1>Карточка события · {{ reason(card.reason_code,legacy) }}</h1>
   <dl class="grid">
     <dt>Событие</dt><dd>{{ card.event_id }}</dd>
     <dt>Обращение</dt><dd>{{ card.request_id }}</dd>
-    <dt>Время (UTC)</dt><dd>{{ card.created_at }}</dd>
-    <dt>Стадия</dt><dd>{{ card.stage }}</dd>
-    <dt>Причина</dt><dd>{{ card.reason_code }}</dd>
-    <dt>Уровень</dt><dd>{{ badge(card.level) }}</dd>
+    <dt>Сотрудник</dt><dd>{{ event.user_id }}</dd>
+    <dt>Время (UTC)</dt><dd>{{ event.created_at.strftime("%d.%m.%Y %H:%M:%S") }}</dd>
+    <dt>Стадия</dt><dd>{{ stages['transfer' if legacy else card.stage] }}</dd>
+    <dt>Причина</dt><dd>{{ reason(card.reason_code,legacy) }}</dd>
+    <dt>Уровень</dt><dd>{{ risk(card.level) }}</dd>
     <dt>Тема</dt><dd>{{ card.topic_id or "—" }}</dd>
     <dt>Хеш карточки</dt><dd class="mono">{{ card.payload_hash or event.payload_hash }}</dd>
     <dt>Доставка</dt><dd>{{ badge(event.delivery_state) }} (попыток: {{ event.attempts }})</dd>
   </dl>
 
-  <h2>Опасная фраза</h2>
-  <p class="mono">{{ card.phrase or "—" }}</p>
-  <h2>Фрагмент</h2>
-  <p class="excerpt">{{ card.excerpt or "—" }}</p>
-  <h2>Ссылки на доказательства</h2>
-  <ul>
-    {% for ref in card.evidence_refs %}<li class="mono">{{ ref }}</li>{% else %}<li>—</li>{% endfor %}
-  </ul>
+  {% if card.stage == 'phrase' %}
+  <h2>Совпадение с правилом</h2>
+  <p>{{ card.phrase }}</p><p class="excerpt">{{ card.excerpt }}</p>
+  {% endif %}
+  {% for ref in card.evidence_refs %}
+    {% if ref in evidence %}<p>{{ evidence[ref] }}</p>
+    {% elif ref.startswith('phrase:') %}<p>Отпечаток правила · {{ ref[7:] }}</p>
+    {% elif not card.prior_events %}<p>Ссылка на доказательство · {{ ref }}</p>{% endif %}
+  {% endfor %}
+  {% if card.level == 'L4' %}
+  <p class="L4 badge">Повышенный риск. Требуется приоритетная проверка.</p>
+  <p>Порог достигнут с учётом текущего обращения. Не менее {{ event.n }} нарушений
+  одного сотрудника по одной теме за {{ event.t_seconds }} с.</p>
+  {% endif %}
   {# Для эскалации отображаем сохранённую часть истории серии. #}{% if card.prior_events %}
   <h2>Предшествующие события ({{ card.prior_events | length }})</h2>
   <ol>
     {% for prior in card.prior_events %}
-    <li>{{ prior.occurred_at }} — <span class="mono">{{ prior.phrase }}</span> — {{ prior.excerpt }}</li>
+    <li><a href="/journal/{{ prior.prior_event_id }}">{{ prior.occurred_at }}</a> · {{ prior.phrase }}</li>
     {% endfor %}
   </ol>
   {% if card.prior_truncated %}<p class="hint">Список усечён по лимиту карточки.</p>{% endif %}
+  {% endif %}
+</section>
+<section class="card" id="review">
+  <h2>Рассмотрение · {{ reviews[event.review_status] }}</h2>
+  {% if event.responsible %}
+  <p>Ответственный · {{ event.responsible }}. В работе с {{ event.started_at.strftime('%d.%m.%Y %H:%M:%S') }} UTC</p>
+  {% endif %}
+  {% if event.closed_at %}
+  <p>{{ results[event.result] }} · {{ event.closed_at.strftime('%d.%m.%Y %H:%M:%S') }} UTC</p>
+  <p class="excerpt">{{ event.comment }}</p>
+  {% elif account.role == 'specialist' and (event.review_status == 'new' or event.specialist_id == account.user_id) %}
+  <form id="review-form" data-id="{{ event.event_id }}">
+    {% if event.review_status == 'new' %}
+      <button type="submit">Взять в работу</button>
+    {% else %}
+      <label for="result">Результат рассмотрения</label>
+      <select id="result" name="result" required><option value="">Выберите результат</option>
+      {% for key, label in results.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select>
+      <label for="comment">Комментарий и меры без персональных данных</label>
+      <textarea id="comment" name="comment" required maxlength="500" rows="3"></textarea>
+      <button type="submit">Закрыть событие</button>
+    {% endif %}
+    <p role="status" hidden></p>
+  </form>
   {% endif %}
 </section>
 {# Состояние доставки и попытки могут меняться после регистрации события. #}<section class="card">
@@ -42,7 +74,7 @@
 <p id="inspection" role="status"></p>
 {% else %}<p>Доступ только для чтения.</p>{% endif %}
 <table><thead><tr><th>Попытка</th><th>Цикл</th><th>Начало (UTC)</th><th>HTTP</th><th>Результат</th></tr></thead>
-<tbody>{% for c in calls %}<tr><td>{{ c.attempt_no }}</td><td>{{ c.cycle_no }}</td><td>{{ c.started_at }}</td><td>{{ c.http_status or '—' }}</td><td>{{ c.outcome }}</td></tr>
+<tbody>{% for c in calls %}<tr><td>{{ c.attempt_no }}</td><td>{{ c.cycle_no }}</td><td>{{ c.started_at }}</td><td>{{ c.http_status or '—' }}</td><td>{{ outcomes[c.outcome] }}</td></tr>
 {% else %}<tr><td colspan="5">Попыток пока нет.</td></tr>{% endfor %}</tbody></table>
 {% if event.attempts > 100 %}<p>Показаны первые 100 попыток.</p>{% endif %}
 </section>

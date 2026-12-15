@@ -151,3 +151,14 @@ dd { margin:0; overflow-wrap:anywhere; }
  .top nav { order:3; width:100%; }
  .grid { grid-template-columns:1fr; }
 }
+
+.review-metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr)); gap:.7rem; }
+.review-metrics > div { background:#edf2f8; color:#27456b; border-radius:.6rem; padding:.75rem; }
+.review-metrics strong { display:block; font-size:1.55rem; }
+.badge.L3, .review-metrics .L3 { background:#ffedd5; color:#9a4006; border-left:4px solid #ea7608; }
+.badge.L4, .review-metrics .L4 { background:#fee2e2; color:#991b1b; border-left:4px solid #dc2626; }
+.badge.neutral { background:#eef1f4; color:#455366; }
+.technical { color:#64429a; font-weight:600; }
+#review-form { max-width:42rem; grid-template-columns:minmax(0,1fr); }
+#review-form button { justify-self:start; }
+#review p, #event-list td { overflow-wrap:anywhere; }

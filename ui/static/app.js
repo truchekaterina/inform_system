@@ -292,3 +292,67 @@ document.addEventListener("DOMContentLoaded", () => {
   setupAdmin();
 });
 
+
+function setupJournal() {
+  const list = document.getElementById("event-list");
+  if (!list) return;
+  const status = document.getElementById("refresh-status");
+  // Обновляем только серверную выборку по текущему URL. Форма фильтров,
+  // в том числе ещё не отправленные изменения, остаётся на месте.
+  async function refresh() {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      if (document.hidden || list.contains(document.activeElement)) return;
+      const response = await fetch(location.href, {signal: controller.signal, cache: "no-store"});
+      if (response.status === 401 || response.status === 403 || response.redirected) {
+        location.replace("/login");
+        return;
+      }
+      if (!response.ok) throw new Error();
+      const page = new DOMParser().parseFromString(await response.text(), "text/html");
+      const next = page.getElementById("event-list");
+      if (!next) throw new Error();
+      if (!list.contains(document.activeElement)) {
+        list.replaceChildren(...next.childNodes);
+        status.textContent = "Обновлено в " + new Date().toLocaleTimeString("ru-RU");
+      }
+    } catch {
+      status.textContent = "Не удалось обновить журнал. Показаны предыдущие данные.";
+    } finally {
+      clearTimeout(timer);
+      setTimeout(refresh, 15000);
+    }
+  }
+  setTimeout(refresh, 15000);
+}
+
+function setupReview() {
+  const form = document.getElementById("review-form");
+  if (!form) return;
+  const button = form.querySelector("button");
+  const status = form.querySelector("[role=status]");
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (button.disabled) return;
+    const body = form.elements.result ? {action: "close", result: form.elements.result.value,
+      comment: form.elements.comment.value.trim()} : {action: "start"};
+    button.disabled = true;
+    try {
+      await apiRequest("/api/v1/journal/" + form.dataset.id + "/review", {method: "POST", body});
+      location.reload();
+    } catch (error) {
+      const messages = {
+        401: "Сессия истекла. Войдите повторно.",
+        403: "Нет доступа к действию. Проверьте сессию.",
+        409: "Статус изменился. Обновите карточку.",
+        422: "Выберите результат и проверьте комментарий. Не указывайте личные данные."
+      };
+      showError(status, messages[error.status] || "Изменение не подтверждено. Проверьте карточку.");
+      button.disabled = false;
+    }
+  });
+}
+
+setupJournal();
+setupReview();
