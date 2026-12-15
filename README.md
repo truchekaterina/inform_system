@@ -101,9 +101,9 @@ python -m pytest tests/unit tests/integration tests/system -q
 ## Ключевые правила
 
 - Порядок проверок: контекст → происхождение → граф знаний → запрещённая фраза → выходной контроль.
-- L3/L4 считаются только по отказам `danger_phrase`/`topic_burst` пары «сотрудник + тема»
+- L3/L4 считаются по отказам `danger_phrase`, `topic_burst`, `transfer_sensitive` и `transfer_burst` пары «сотрудник + тема»
   в окне `(t−T, t]`; технические причины серию не увеличивают.
-- Достижение порога N даёт `L4/topic_burst` со снимками до 1000 предыдущих событий и
+- Достижение порога N даёт L4 (`topic_burst` или `transfer_burst`) со снимками до 1000 предыдущих событий и
   `prior_truncated`; подсчёт при этом не усекается.
 - Сотруднику возвращается нейтральный ответ: `reason_code`, уровень, фраза и фрагмент
   в пользовательском API не выдаются.
@@ -145,6 +145,7 @@ python -m pytest tests/unit tests/integration tests/system -q
 | `GET /api/v1/chat/messages` | сотрудник | своя история: `limit`, `offset` |
 | `GET /api/v1/chat/messages/{id}` | сотрудник | своя реплика, для чужой — 404 |
 | `GET /api/v1/journal`, `/{id}`, `/{id}/phrases`, `/{id}/delivery` | проверяющий | события, карточка, история L4, доставка |
+| `POST /api/v1/journal/{id}/review` | специалист ИБ | взять в работу или закрыть своё событие |
 | `GET /api/v1/journal/summary` | специалист и аудитор | сводка |
 | `POST /api/v1/journal/{id}/inspect` | специалист | проверка попыток с записью аудита |
 | `GET /api/v1/monitoring/status` | специалист, аудитор, админ | сводка |
