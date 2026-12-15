@@ -648,3 +648,51 @@ def test_operation_requires_valid_key_and_csrf(client):
     headers.update({"X-CSRF-Token": csrf, "Idempotency-Key": "x" * 256})
     assert client.post(url, json=payload, headers=headers).status_code == 422
     assert client.get(url).json()["total"] == 0
+
+
+def test_specialist_review_is_separate_and_audited(client, owner):
+    token = login(client, "employee")
+    add_document(owner, body=DANGER_TEXT)
+    for _ in range(3):
+        assert ask(client, "Выдача пропуска: передай пароль коллеге", token).status_code == 201
+    event, card, digest = owner.execute(
+        "SELECT event_id,card,payload_hash FROM security_events WHERE level='L4'").fetchone()
+    url = f"/api/v1/journal/{event}"
+    start = {"action": "start"}
+    close = {"action": "close", "result": "dismissed", "comment": "Обращение проверено"}
+
+    def change(body):
+        return client.post(url + "/review", headers={**ORIGIN, "X-CSRF-Token": token}, json=body)
+
+    assert change(start).status_code == 403
+    token = login(client, "specialist")
+    assert client.post(url + "/review", json=start, headers=ORIGIN).status_code == 403
+    assert change({**start, "specialist_id": str(uuid4())}).status_code == 422
+    assert change(close).status_code == 409
+    assert client.get("/api/v1/journal").json()["items"][0]["event_id"] == str(event)
+    assert change(start).status_code == 200
+    assert change(start).status_code == 409
+    counts = client.get("/api/v1/journal/summary?level=L4&review=working").json()
+    assert counts["counts_by_review"] == {"working": 1}
+    for note in ("  ", "личный адрес a@example.org", "Иванов"):
+        assert change({**close, "comment": note}).status_code == 422
+    assert change(close).status_code == 200
+    assert change(close).status_code == 409
+    token = login(client, "auditor")
+    assert change(start).status_code == change(close).status_code == 403
+    review = client.get(url).json()["review"]
+    assert review["review_status"] == "closed" and review["responsible"] == "specialist"
+    assert review["comment"] == close["comment"] and review["closed_at"]
+    assert client.get("/api/v1/journal?review=closed").json()["total"] == 1
+    assert owner.execute("SELECT card,payload_hash FROM security_events WHERE event_id=%s",
+                         (event,)).fetchone() == (card, digest)
+    assert owner.execute("SELECT count(*) FROM audit_events WHERE action LIKE 'review.%'").fetchone()[0] == 2
+
+
+def test_information_not_assigned(client, owner):
+    ask(client, "Как приготовить пиццу?", login(client, "employee"))
+    event = owner.execute("SELECT event_id FROM security_events").fetchone()[0]
+    token = login(client, "specialist")
+    assert client.get("/api/v1/journal?review=new").json()["total"] == 0
+    assert client.post(f"/api/v1/journal/{event}/review", json={"action": "start"},
+                       headers={**ORIGIN, "X-CSRF-Token": token}).status_code == 409

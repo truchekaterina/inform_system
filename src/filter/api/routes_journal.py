@@ -10,6 +10,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import HTMLResponse
+from pydantic import BaseModel, ConfigDict, Field
 
 from src.common.clock import utcnow
 from src.common.errors import NotFound
@@ -42,18 +43,20 @@ def journal_page(request: Request, limit: int = Query(15, ge=1, le=100),
                  offset: int = Query(0, ge=0, le=1000000),
                  search: str = Query("", max_length=128),
                  level: str = Query("", max_length=8), state: str = Query("", max_length=16),
+                 review: Literal["", "new", "working", "closed", "not_required"] = "",
                  sort: Literal["new", "old"] = "new",
                  session: Session = Depends(journal_session),
                  core: Core = Depends(get_core)):
     """Загружает обращения и отдельную страницу событий с фильтрами и сортировкой."""
     items = core.journal.messages(limit)
-    filters = EventFilters(search=search.strip(), level=level or None, state=state or None)
+    filters = EventFilters(search=search.strip(), level=level or None, state=state or None,
+                           review=review or None)
     events, total = core.journal.events(filters, limit, offset, oldest=sort == "old")
     return request.app.state.templates.TemplateResponse(
         request=request, name="journal.html",
         context={"title": "Журнал", "account": session.account, "items": items,
                  "events": events, "total": total, "offset": offset, "limit": limit,
-                 "filters": filters, "sort": sort})
+                 "counts": core.journal.summary(filters), "filters": filters, "sort": sort})
 
 
 @router.get("/journal/{event_id}", response_class=HTMLResponse,
@@ -83,17 +86,44 @@ def inspect_delivery(event_id: UUID, request: Request,
     return {"attempts": attempts}
 
 
+class StartReview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["start"]
+
+
+class CloseReview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["close"]
+    result: Literal["confirmed", "dismissed", "inconclusive"]
+    comment: str = Field(min_length=1, max_length=500)
+
+
+@router.post("/api/v1/journal/{event_id}/review")
+def review_event(event_id: UUID, request: Request, payload: StartReview | CloseReview,
+                 session: Session = Depends(journal_session), core: Core = Depends(get_core)):
+    core.require_roles(session, frozenset({"specialist"}))
+    require_origin(request, core.settings.app_origin)
+    require_csrf(request, session, core.auth)
+    if isinstance(payload, CloseReview):
+        core.journal.review(event_id, session.account.user_id, result=payload.result,
+                            comment=payload.comment)
+    else:
+        core.journal.review(event_id, session.account.user_id)
+    return {"status": "ok"}
+
+
 def _filters(user_id: UUID | None = None, topic_id: str | None = Query(None, max_length=64),
              phrase: str | None = Query(None, max_length=256),
              reason_code: str | None = Query(None, max_length=64),
              level: str | None = None, state: str | None = None,
+             review: Literal["new", "working", "closed", "not_required"] | None = None,
              date_from: datetime | None = None, date_to: datetime | None = None,
              before: datetime | None = None, hours: int | None = Query(None, ge=1, le=720)):
     """Связывает параметры запроса с условиями отбора событий в репозитории."""
     if hours and date_from is None:
         date_from = utcnow() - timedelta(hours=hours)
     return EventFilters(user_id=user_id, topic_id=topic_id, phrase=phrase, reason_code=reason_code,
-                        level=level, state=state, date_from=date_from, date_to=date_to, before=before)
+                        level=level, state=state, review=review, date_from=date_from, date_to=date_to, before=before)
 
 
 @router.get("/api/v1/journal/summary")
@@ -124,7 +154,9 @@ def event_api(event_id: UUID, session: Session = Depends(journal_session),
               core: Core = Depends(get_core)):
     """Предоставляет сведения одного события пользователю с правом чтения журнала."""
     detail = _detail(core, event_id)
-    return {"event_id": str(detail["event_id"]), "card": detail["card"],
+    review = {key: detail[key] for key in ("review_status", "responsible", "started_at",
+                                         "closed_at", "result", "comment")}
+    return {"event_id": str(detail["event_id"]), "card": detail["card"], "review": review,
             "delivery_state": detail["delivery_state"], "attempts": detail["attempts"]}
 
 

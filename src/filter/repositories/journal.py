@@ -9,6 +9,9 @@ from uuid import UUID, uuid4
 from psycopg.rows import dict_row
 
 from src.common.db import Database
+from src.common.errors import Conflict, Forbidden, ValidationFailed
+from src.filter.domain.external_transfer import sensitive_input
+from src.filter.repositories.snapshot import load_policy
 
 MAX_PAGE = 100
 
@@ -40,6 +43,8 @@ class EventItem:
     topic_id: str | None
     payload_hash: str
     delivery_state: str | None
+    review_status: str
+    responsible: str | None
 
 
 @dataclass(frozen=True)
@@ -55,14 +60,23 @@ class EventFilters:
     date_to: datetime | None = None
     before: datetime | None = None
     search: str = ""
+    review: str | None = None
+
+
+_REVIEW_STATUS = ("CASE WHEN r.closed_at IS NOT NULL THEN 'closed' "
+                  "WHEN r.event_id IS NOT NULL THEN 'working' "
+                  "WHEN e.level IS NOT NULL THEN 'new' ELSE 'not_required' END")
+_REVIEW_JOIN = (" LEFT JOIN event_reviews r ON r.event_id=e.event_id"
+                " LEFT JOIN users u ON u.user_id=r.specialist_id")
 
 
 def _event_query(filters: EventFilters) -> tuple[str, list[Any]]:
     """Собирает условия из известных полей, передавая пользовательские значения параметрами."""
-    sql = " FROM security_events e LEFT JOIN outbox o ON o.event_id = e.event_id"
+    sql = " FROM security_events e LEFT JOIN outbox o ON o.event_id = e.event_id" + _REVIEW_JOIN
     clauses = []
     params = []
     for condition, value in (
+        (_REVIEW_STATUS + " = %s", filters.review),
         ("e.user_id = %s", filters.user_id), ("e.topic_id = %s", filters.topic_id),
         ("e.phrase = %s", filters.phrase), ("e.reason_code = %s", filters.reason_code),
         ("e.level = %s", filters.level), ("o.state = %s", filters.state),
@@ -125,14 +139,18 @@ class JournalRepository:
 
     def events(self, filters: EventFilters, limit: int, offset: int, *, oldest: bool = False) -> tuple[list[EventItem], int]:
         """Возвращает страницу событий и размер выборки с теми же условиями."""
-        order = "e.created_at ASC, e.event_id ASC" if oldest else "e.created_at DESC, e.event_id DESC"
+        order = ("e.created_at ASC, e.event_id ASC" if oldest else
+                 "CASE WHEN r.event_id IS NULL AND e.level='L4' THEN 0 "
+                 "WHEN r.event_id IS NULL AND e.level='L3' THEN 1 ELSE 2 END, "
+                 "e.created_at DESC, e.event_id DESC")
         query, params = _event_query(filters)
         with self._db.transaction(readonly=True, isolation="REPEATABLE READ") as conn:
             total = conn.execute("SELECT count(*)" + query, params).fetchone()[0]
             with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(
                     "SELECT e.event_id, e.request_id, e.user_id, e.created_at, e.stage, "
-                    "e.reason_code, e.level, e.topic_id, e.payload_hash, o.state AS delivery_state"
+                    "e.reason_code, e.level, e.topic_id, e.payload_hash, o.state AS delivery_state, "
+                    "u.login AS responsible, " + _REVIEW_STATUS + " AS review_status"
                     + query + " ORDER BY " + order + " LIMIT %s OFFSET %s",
                     [*params, limit, offset])
                 return [EventItem(**row) for row in cur.fetchall()], total
@@ -142,12 +160,13 @@ class JournalRepository:
         query, params = _event_query(filters)
         with self._db.transaction(readonly=True) as conn:
             rows = conn.execute(
-                "SELECT e.reason_code, e.level, o.state, count(*)" + query
-                + " GROUP BY e.reason_code, e.level, o.state", params).fetchall()
+                "SELECT e.reason_code, e.level, o.state, count(*), " + _REVIEW_STATUS + query
+                + " GROUP BY e.reason_code, e.level, o.state, 5", params).fetchall()
         counts = {"counts_by_reason": {}, "counts_by_level": {}, "counts_by_state": {}}
-        for reason, level, state, total in rows:
+        counts["counts_by_review"] = {}
+        for reason, level, state, total, review in rows:
             for name, value in (("counts_by_reason", reason), ("counts_by_level", level),
-                                ("counts_by_state", state)):
+                                ("counts_by_state", state), ("counts_by_review", review)):
                 if value is not None:
                     group = counts[name]
                     group[value] = group.get(value, 0) + total
@@ -171,14 +190,48 @@ class JournalRepository:
                     "SELECT e.event_id, e.request_id, e.user_id, e.created_at, e.stage, "
                     "e.reason_code, e.level, e.topic_id, e.payload_hash, e.card, "
                     "o.state AS delivery_state, o.attempt_count, o.delivered_at, o.last_error, "
+                    "u.login AS responsible, r.specialist_id, r.started_at, r.closed_at, "
+                    "r.comment, r.result, p.n, p.t_seconds, " + _REVIEW_STATUS + " AS review_status, "
                     "(SELECT count(*) FROM delivery_attempts d WHERE d.event_id = e.event_id) "
                     "AS attempts FROM security_events e "
-                    "LEFT JOIN outbox o ON o.event_id = e.event_id WHERE e.event_id = %s",
+                    "LEFT JOIN outbox o ON o.event_id = e.event_id "
+                    "LEFT JOIN policy_versions p ON p.version_id=e.policy_version_id"
+                    + _REVIEW_JOIN + " WHERE e.event_id = %s",
                     (event_id,))
                 return cur.fetchone()
 
     # В журнале осмотр отличается от доставки. При чтении карточки
     # состояние очереди не меняется.
+    def review(self, event_id: UUID, actor: UUID, *, result: str | None = None,
+               comment: str | None = None) -> None:
+        """Назначение и закрытие конкурируют за одну запись. Аудит фиксируется вместе с ней."""
+        with self._db.transaction() as conn:
+            if not conn.execute("SELECT 1 FROM users WHERE user_id=%s AND active "
+                                "AND role='specialist'", (actor,)).fetchone():
+                raise Forbidden("Действие не разрешено")
+            if result is None:
+                action = "review.start"
+                changed = conn.execute(
+                    "INSERT INTO event_reviews (event_id, specialist_id) "
+                    "SELECT event_id, %s FROM security_events WHERE event_id=%s AND level IS NOT NULL "
+                    "ON CONFLICT DO NOTHING RETURNING event_id", (actor, event_id))
+            else:
+                action = "review.close"
+                note = (comment or "").strip()
+                if (not note or len(note) > 500 or not note.isprintable()
+                        or sensitive_input(note) or load_policy(conn).redact(note) != note):
+                    raise ValidationFailed("Укажите краткий результат без персональных данных")
+                changed = conn.execute(
+                    "UPDATE event_reviews SET closed_at=clock_timestamp(), result=%s, comment=%s "
+                    "WHERE event_id=%s AND specialist_id=%s AND closed_at IS NULL RETURNING event_id",
+                    (result, note, event_id, actor))
+            if not changed.fetchone():
+                raise Conflict("Событие недоступно для этого перехода")
+            conn.execute(
+                "INSERT INTO audit_events (audit_id,created_at,actor_id,actor_type,action,"
+                "target_id,outcome) VALUES (%s,clock_timestamp(),%s,'user',%s,%s,'success')",
+                (uuid4(), actor, action, str(event_id)))
+
     def record_inspection(self, event_id: UUID, actor: UUID) -> None:
         """Записывает осмотр доставки с дополнительной проверкой активной роли в SQL."""
         with self._db.transaction() as conn:

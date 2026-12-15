@@ -700,3 +700,38 @@ def test_restart_after_reserve_closes_orphan_once(filter_db, owner):
     saved = ChatRepository(filter_db).existing(request_id, employee.user_id)
     assert saved.question == NEUTRAL_QUESTION and saved.decision == "technical_error"
     assert owner.execute("SELECT count(*) FROM outbox").fetchone()[0] == 1
+
+
+def test_only_one_specialist_can_claim(filter_db, owner):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from src.filter.repositories.journal import JournalRepository
+
+    add_document(owner, body=DANGER_TEXT)
+    ask(filter_db, DANGER_QUESTION)
+    event = owner.execute("SELECT event_id FROM security_events").fetchone()[0]
+    actors = [account(filter_db, name).user_id for name in ("specialist", "auditor")]
+    barrier = Barrier(2)
+    journal = JournalRepository(filter_db)
+
+    def claim(actor):
+        barrier.wait(timeout=10)
+        try:
+            journal.review(event, actor)
+            return actor
+        except Conflict:
+            return None
+
+    # Во временной БД на время гонки нужны два разных действующих специалиста.
+    owner.execute("UPDATE users SET role='specialist' WHERE user_id=%s", (actors[1],))
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            winners = [actor for actor in pool.map(claim, actors) if actor]
+        assert len(winners) == 1
+        assert journal.event_detail(event)["specialist_id"] == winners[0]
+        other = next(actor for actor in actors if actor != winners[0])
+        with pytest.raises(Conflict):
+            journal.review(event, other, result="confirmed", comment="Проверено")
+    finally:
+        owner.execute("UPDATE users SET role='auditor' WHERE user_id=%s", (actors[1],))
