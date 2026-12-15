@@ -144,9 +144,13 @@ async function admin(page) {
   assert.equal(await page.inputValue("#specs"), "{");
   await page.fill("#specs", original);
   await page.click("#rule-mode");
+  // Доверенный тестовый документ содержит эту фразу. После публикации
+  // штатный фильтр создаст реальные события для сценария специалиста.
+  await page.fill("#phrases", (await page.inputValue("#phrases")) + "\nСрок оформления пропуска");
   await page.fill("#comment", "E2E");
   await page.click("#policy-form button[type=submit]");
-  await page.waitForFunction(old => document.querySelector("#expected_version_id")?.value !== old,
+  await page.waitForFunction(old => document.querySelector("#expected_version_id")?.value
+    && document.querySelector("#expected_version_id").value !== old,
     version);
 }
 
@@ -159,16 +163,37 @@ async function journal(page, role) {
   await page.waitForURL("**/journal?*");
   assert.equal(await cards.count(), 0);
   await page.click('.filters a[href="/journal"]');
+  await page.selectOption("[name=level]", "L4");
+  await page.selectOption("[name=review]", role === "specialist" ? "new" : "closed");
+  await page.click(".filters button");
+  await page.waitForURL(url => url.searchParams.get("level") === "L4");
+  if (role === "specialist") {
+    await page.waitForFunction(() => document.getElementById("refresh-status").textContent.startsWith("Обновлено"),
+      null, {timeout: 40000});
+    assert.equal(await page.inputValue("[name=review]"), "new");
+    assert.equal(await page.inputValue("[name=level]"), "L4");
+  }
+  assert.equal(await cards.count(), 1);
+  assert.equal(await page.locator(".review-metrics .L4 strong").innerText(), "1");
   await cards.first().click();
   await page.waitForURL("**/journal/*");
   stage = role + "-card";
   await layout(page);
   assert.equal(await page.locator("#inspect").count(), Number(role === "specialist"));
   if (role === "specialist") {
+    stage = "review";
+    await page.getByRole("button", {name: "Взять в работу"}).click();
+    await page.selectOption("#result", "dismissed");
+    await page.fill("#comment", "Проверено специалистом");
+    await page.getByRole("button", {name: "Закрыть событие"}).click();
+    await page.locator("#review").getByText("Проверено специалистом").waitFor();
+    await page.reload();
     const response = page.waitForResponse(r => r.url().endsWith("/inspect"));
     await Promise.all([page.waitForEvent("load"), page.click("#inspect")]);
     assert.equal((await response).status(), 200);
   }
+  assert.equal(await page.locator("#review-form").count(), 0);
+  await page.locator("#review").getByText("Проверено специалистом").waitFor();
 }
 
 async function logout(page) {
@@ -187,7 +212,7 @@ async function run() {
   const browser = await chromium.launch({args: ["--ignore-certificate-errors-spki-list=" + pin]});
   let active;
   try {
-    const roles = {employee: "/chat", specialist: "/journal", auditor: "/journal", admin: "/admin"};
+    const roles = {employee: "/chat", admin: "/admin", specialist: "/journal", auditor: "/journal"};
     for (const [role, home] of Object.entries(roles)) {
       stage = role + "-login";
       const errors = [];
@@ -216,8 +241,22 @@ async function run() {
       }
       if (role === "employee") await chat(page, context);
       else {
-        if (role === "admin") await admin(page);
-        else await journal(page, role);
+        if (role === "admin") {
+          await admin(page);
+          await logout(page);
+          stage = "series";
+          await page.fill("#login", "employee");
+          const password = env.find(line => line.startsWith("BOOTSTRAP_EMPLOYEE_PASSWORD="));
+          await page.fill("#password", password.split("=")[1]);
+          await page.keyboard.press("Enter");
+          await page.waitForURL("**/chat");
+          for (let i = 0; i < 3; i++) {
+            await page.fill("#question", "Какой срок оформления пропуска?");
+            await page.click("#chat-form button:enabled");
+            await page.waitForSelector("#chat-form button:enabled");
+            assert.equal(await page.locator(".bubble p").last().innerText(), "Ответ отклонён");
+          }
+        } else await journal(page, role);
         await logout(page);
       }
       assert.equal(errors.length, 0);
