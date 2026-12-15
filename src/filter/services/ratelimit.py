@@ -9,11 +9,6 @@ from datetime import datetime, timedelta
 from src.common.errors import RateLimited
 
 
-def monotonic_now() -> datetime:
-    """Условная шкала только для интервалов. Не используется для дат сессий и аудита."""
-    return datetime.min + timedelta(seconds=time.monotonic())
-
-
 class RateWindow:
     """In-memory окно, потокобезопасное в пределах процесса.
 
@@ -22,16 +17,18 @@ class RateWindow:
     """
 
     def __init__(self, limit: int = 30, window: timedelta = timedelta(minutes=1),
-                 clock: Callable[[], datetime] = monotonic_now, *, capacity: int = 4096) -> None:
+                 clock: Callable[[], datetime] | None = None, *, capacity: int = 4096) -> None:
         if limit < 1 or capacity < 1 or window <= timedelta(0):
             raise ValueError("invalid_limit")
         self._limit = limit
         self._capacity = capacity
-        self._sweep_at = clock() + window
-        self._window = window
-        self._clock = clock
+        # На свежем runner начало окна может быть отрицательным. У монотонных
+        # секунд нет календарной эпохи, поэтому не переводим их в datetime.
+        self._clock = time.monotonic if clock is None else lambda: clock().timestamp()
+        self._window = window.total_seconds()
+        self._sweep_at = self._clock() + self._window
         self._lock = threading.Lock()
-        self._hits: dict[str, list[datetime]] = {}
+        self._hits: dict[str, list[float]] = {}
 
     def hit(self, key: str) -> None:
         """Учитывает обращение в скользящем окне и останавливает запрос при превышении лимита."""

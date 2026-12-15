@@ -189,3 +189,17 @@ def test_login_capacity_and_exact_expiry():
     limiter.fail("second")
     with pytest.raises(RateLimited):
         limiter.check("first")
+
+
+@pytest.mark.parametrize("factory, seconds", [(LoginLimiter, 300), (RateWindow, 60)])
+def test_rate_window_on_fresh_runner(monkeypatch, factory, seconds):
+    now = 0.0
+    monkeypatch.setattr("src.filter.services.ratelimit.time.monotonic", lambda: now)
+    limiter = factory(limit=1)
+    limiter.check("user")
+    limiter.hit("user")
+    now = seconds - 0.01
+    with pytest.raises(RateLimited):
+        limiter.check("user")
+    now = seconds
+    limiter.hit("user")

@@ -15,7 +15,7 @@ from src.common.clock import utcnow
 from src.common.crypto import equal, new_token, token_hash
 from src.common.errors import Unauthorized
 from src.filter.repositories.accounts import AccountRepository, Session
-from src.filter.services.ratelimit import RateWindow, monotonic_now
+from src.filter.services.ratelimit import RateWindow
 
 SESSION_TTL = timedelta(hours=8)
 LOGIN_LIMIT = 5
@@ -45,7 +45,7 @@ class LoginLimiter(RateWindow):
     """В окне входа учитываем только неуспешные попытки."""
 
     def __init__(self, limit: int = LOGIN_LIMIT, window: timedelta = LOGIN_WINDOW,
-                 clock: Callable[[], datetime] = monotonic_now, *, capacity: int = 4096) -> None:
+                 clock: Callable[[], datetime] | None = None, *, capacity: int = 4096) -> None:
         super().__init__(limit, window, clock, capacity=capacity)
 
     def fail(self, key: str) -> None:
@@ -65,7 +65,7 @@ class AuthService:
     def __init__(self, accounts: AccountRepository, limiter: LoginLimiter | None = None,
                  clock: Callable[[], datetime] | None = None) -> None:
         self._accounts = accounts
-        self._limiter = limiter or LoginLimiter(clock=clock or monotonic_now)
+        self._limiter = limiter or LoginLimiter(clock=clock)
         self._clock = clock or utcnow
 
     def login(self, login: str, password: str, client_key: str = "-") -> SessionBundle:

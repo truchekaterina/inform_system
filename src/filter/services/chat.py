@@ -26,7 +26,7 @@ from src.filter.repositories.turns import (
     RefusalRecord,
     StoredMessage,
 )
-from src.filter.services.ratelimit import RateWindow, monotonic_now
+from src.filter.services.ratelimit import RateWindow
 
 log = get_logger(__name__)
 STALE_GENERATING_SECONDS = 300
@@ -56,7 +56,7 @@ class ChatService:
     """Управляет обработкой обращения от проверки повтора до сохранения ответа или отказа."""
     def __init__(self, repo: ChatRepository, model: Model | None = None,
                  limiter: RateWindow | None = None,
-                 clock: Callable[[], datetime] = monotonic_now) -> None:
+                 clock: Callable[[], datetime] | None = None) -> None:
         self._repo = repo
         self._model = model or TemplateModel()
         self._limiter = limiter or RateWindow(clock=clock)
