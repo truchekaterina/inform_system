@@ -70,3 +70,8 @@ def audit_document(conn: Connection, version: UUID, action: str, details: dict,
         "INSERT INTO audit_events (audit_id,created_at,actor_id,actor_type,action,target_id,outcome,details) "
         "VALUES (%s,COALESCE(%s,now()),%s,%s,%s,%s,'success',%s)",
         (uuid4(), now, actor, "user" if actor else "operator", action, str(version), Jsonb(details)))
+
+
+def set_draft_claims(conn: Connection, actor: UUID, version: UUID, claims: list) -> bool:
+    return conn.execute("SELECT set_draft_claims(%s,%s,%s)",
+                        (actor, version, Jsonb(claims))).fetchone()[0]

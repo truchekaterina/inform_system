@@ -62,12 +62,38 @@ function setupRuleEditor(status) {
   const toggle = document.getElementById("rule-mode");
   const template = document.getElementById("rule-template");
 
+  const labels = JSON.parse(rules.dataset.labels);
+  const count = () => document.getElementById("rule-count").textContent = rules.childElementCount;
+
   function build(name, spec) {
     const row = template.content.firstElementChild.cloneNode(true);
     const field = key => row.querySelector('[data-key="' + key + '"]');
     field("name").value = name;
     field("functional").checked = spec.functional;
-    field("required_for_topics").value = spec.required_for_topics.join("\n");
+    const heading = row.querySelector("summary");
+    const title = () => {
+      const key = field("name").value;
+      heading.textContent = Object.hasOwn(labels, key) ? labels[key] : key || "Новое правило";
+    };
+    title();
+    field("name").oninput = title;
+    row.open = row.querySelector(".code").open = !name;
+    const topics = field("required_for_topics");
+    const options = new Map([...topics.querySelectorAll("input")].map(input => [input.value, input]));
+    // Сохраняем также прежние темы, которых уже нет в справочнике.
+    for (const id of spec.required_for_topics) {
+      let input = options.get(id);
+      if (!input) {
+        const label = document.createElement("label");
+        input = document.createElement("input");
+        input.type = "checkbox";
+        input.value = id;
+        label.append(input, " " + id + " (вне справочника)");
+        topics.append(label);
+      }
+      input.checked = true;
+      topics.append(input.parentElement);
+    }
     for (const key of ["datatype", "unit", "min_value", "max_value"]) {
       field(key).value = spec[key] ?? "";
     }
@@ -75,11 +101,15 @@ function setupRuleEditor(status) {
       const type = field("datatype").value;
       field("unit").disabled = type === "boolean";
       field("min_value").disabled = field("max_value").disabled = type !== "integer";
+      for (const key of ["unit", "min_value", "max_value"]) {
+        field(key).parentElement.hidden = field(key).disabled;
+      }
     }
     field("datatype").onchange = syncType;
     syncType();
     row.querySelector("button").onclick = () => {
       row.remove();
+      count();
       add.focus();
     };
     return row;
@@ -89,14 +119,14 @@ function setupRuleEditor(status) {
     const result = Object.create(null);
     for (const row of rules.children) {
       const field = key => row.querySelector('[data-key="' + key + '"]');
-      const name = field("name").value.trim();
-      if (!name || Object.hasOwn(result, name)) throw new Error("Укажите уникальные имена предикатов.");
+      const name = field("name").value;
+      if (!name.trim() || Object.hasOwn(result, name)) throw new Error("Укажите уникальные имена предикатов.");
       const spec = {
         datatype: field("datatype").value,
         functional: field("functional").checked,
-        required_for_topics: field("required_for_topics").value.split("\n").map(t => t.trim()).filter(Boolean)
+        required_for_topics: [...field("required_for_topics").querySelectorAll("input:checked")].map(t => t.value)
       };
-      if (!field("unit").disabled && field("unit").value.trim()) spec.unit = field("unit").value.trim();
+      if (!field("unit").disabled && field("unit").value.trim()) spec.unit = field("unit").value;
       for (const key of ["min_value", "max_value"]) {
         if (!field(key).disabled && field(key).value) spec[key] = field(key).valueAsNumber;
       }
@@ -141,11 +171,13 @@ function setupRuleEditor(status) {
 
   function render(specs) {
     rules.replaceChildren(...Object.entries(specs).map(([name, spec]) => build(name, spec)));
+    count();
   }
 
   add.onclick = () => {
     const row = build("", {datatype: "integer", functional: true, required_for_topics: []});
     rules.append(row);
+    count();
     row.querySelector("input").focus();
   };
   toggle.onclick = () => {
@@ -161,7 +193,8 @@ function setupRuleEditor(status) {
     showError(status, "");
     source.disabled = document.getElementById("advanced").hidden = !advanced;
     rules.hidden = add.hidden = advanced;
-    for (const row of rules.children) row.disabled = advanced;
+    for (const row of rules.children) row.querySelector("fieldset").disabled = advanced;
+    if (!advanced) rules.closest("details").open = true;
     toggle.textContent = advanced ? "Вернуться к полям" : "Изменить JSON";
     toggle.setAttribute("aria-expanded", String(advanced));
   };
@@ -170,7 +203,29 @@ function setupRuleEditor(status) {
 }
 
 
-// Интерфейс не назначает доверие. Отпечаток выдаёт сервер после проверки версии.
+const policyEditor = document.getElementById("policy-form");
+if (policyEditor) {
+  function summarize() {
+    for (const id of ["phrases", "markers"]) {
+      document.getElementById(id + "-count").textContent =
+        document.getElementById(id).value.split("\n").filter(line => line.trim()).length;
+    }
+    const n = document.getElementById("n").value;
+    const seconds = document.getElementById("t_seconds").value;
+    const ending = new Intl.PluralRules("ru").select(Number(seconds));
+    const unit = {one: "секунду", few: "секунды", many: "секунд"}[ending] || "с";
+    document.getElementById("series").textContent =
+      `L4 при ${n} учитываемых отказах за ${seconds} ${unit} по одному пользователю и одной теме.`;
+  }
+  policyEditor.oninput = summarize;
+  summarize();
+}
+document.addEventListener("invalid", event => {
+  for (let parent = event.target.parentElement; parent; parent = parent.parentElement) {
+    if (parent.matches("details")) parent.open = true;
+  }
+}, true);
+
 const upload = document.getElementById("upload-document");
 const actions = document.getElementById("document-actions");
 async function documentRequest(panel, path, body) {
@@ -189,6 +244,17 @@ async function documentRequest(panel, path, body) {
   }
 }
 
+if (upload) {
+  const source = upload.elements.source;
+  source.onchange = () => {
+    for (const option of upload.querySelectorAll("option[data-source]")) {
+      option.disabled = option.dataset.source !== source.value;
+    }
+    upload.elements.document.value = "";
+  };
+  source.onchange();
+}
+
 if (upload) upload.onsubmit = async event => {
   event.preventDefault();
   const data = new FormData(upload);
@@ -199,7 +265,7 @@ if (upload) upload.onsubmit = async event => {
   reader.onerror = () => showError(status, "Не удалось прочитать файл.");
   reader.onload = async () => {
     data.delete("file");
-    const result = await documentRequest(upload, "", {...Object.fromEntries(data), facts: data.getAll("facts"),
+    const result = await documentRequest(upload, "", {...Object.fromEntries(data),
       name: file.name, content: reader.result.split(",")[1]});
     if (result) location.assign("/admin/documents/" + result.id);
   };
@@ -207,19 +273,24 @@ if (upload) upload.onsubmit = async event => {
 };
 
 if (actions) {
-  let fingerprint;
+  const search = document.getElementById("fact-search");
+  if (search) {
+    const choices = [...actions.querySelectorAll("#facts label")];
+    search.oninput = () => {
+      const term = search.value.trim().toLocaleLowerCase("ru");
+      for (const choice of choices) {
+        choice.hidden = !choice.textContent.toLocaleLowerCase("ru").includes(term);
+      }
+      document.getElementById("no-facts").hidden = choices.some(choice => !choice.hidden);
+    };
+    search.oninput();
+  }
   actions.onclick = async event => {
     const action = event.target.dataset.action;
     if (!action) return;
-    const approve = actions.querySelector('[data-action="approve"]');
-    if (approve) approve.hidden = true;
+    const facts = [...actions.querySelectorAll("#facts input:checked")].map(input => input.value);
     const result = await documentRequest(actions, "/" + actions.dataset.version + "/" + action,
-      action === "approve" ? {fingerprint} : undefined);
-    if (!result) return;
-    if (action !== "check") return location.reload();
-    fingerprint = result.fingerprint;
-    approve.hidden = false;
-    showError(actions.querySelector("[role=status]"),
-      "Проверка пройдена. Хеш, источник, факты графа и политика проверены. Подтвердите публикацию.");
+      action === "approve" ? {fingerprint: actions.dataset.fingerprint, facts} : undefined);
+    if (result) location.reload();
   };
 }

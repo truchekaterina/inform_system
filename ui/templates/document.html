@@ -1,13 +1,25 @@
 <a href="/admin?section=knowledge">← База знаний</a>
 <h1>{{ doc.title }}</h1>
 {% if doc.trusted or doc.trust == 'Ожидает утверждения' %}
-<section class="card" id="document-actions" data-version="{{ doc.document_version_id }}">
+<section class="card" id="document-actions" data-fingerprint="{{ fingerprint }}" data-version="{{ doc.document_version_id }}">
   {% if doc.trusted %}
     <button data-action="index">{{ 'Обновить индекс' if doc.indexed else 'Индексировать' }}</button>
   {% else %}
-    <p>Сверьте исходный файл и утверждения ниже. Проверка не публикует документ.</p>
-    <button data-action="check">Проверить версию</button>
-    <button data-action="approve" hidden>Утвердить версию</button>
+    <h2>Черновик · {{ doc.topic_name }}</h2>
+    {% if review_error %}<p role="alert">{{ review_error }}</p>{% else %}
+    <p>Сверьте каждое значение с исходным файлом этой версии. Отметьте только то, что есть в тексте. Само наличие факта в графе этого не подтверждает.</p>
+    <p><strong>Обязательно</strong> · {% for key in required %}{{ labels.get(key,key) }}{{ ", " if not loop.last }}{% else %}Хотя бы один факт{% endfor %}</p>
+    <label>Поиск фактов<input type="search" id="fact-search" placeholder="Название, предмет или значение"></label>
+    <div id="facts">
+      {% for f in facts %}
+      <label><input type="checkbox" value="{{ f.fact_id }}">
+        <span><strong>{{ labels.get(f.predicate,f.predicate) }} · {{ ('Да' if f.value else 'Нет') if f.value is boolean else f.value }} {{ {'day':'дн.', 'piece':'шт.'}.get(f.unit,f.unit or '') }}</strong>
+        {{ subjects.get(f.subject,f.subject) }} · {{ 'Сотрудник' if f.scope == 'employee' else f.scope }}</span></label>
+      {% endfor %}
+    </div>
+    <p id="no-facts" hidden>Подходящих фактов нет.</p>
+    <button data-action="approve">Утвердить</button>
+    {% endif %}
   {% endif %}
   <p role="status" hidden></p>
 </section>
@@ -34,14 +46,15 @@
   </dl>
   <p class="hint">Роль администратора даёт доступ к метаданным. Тексты документа и фрагментов не отображаются.</p>
 </section>
+{% if doc.claims %}
 {# Утверждения относятся к этой версии документа. #}<section class="card scroll">
   <h2>Структурированные утверждения</h2>
-  {% set labels = {'deadline_days':'Срок исполнения','notice_days':'Срок уведомления','condition':'Обязательное условие','department':'Ответственное подразделение','permission':'Разрешение','device_limit':'Лимит устройств'} %}
   <table><thead><tr><th>Предмет</th><th>Свойство</th><th>Значение</th><th>Область</th></tr></thead>
   <tbody>{% for c in doc.claims %}
     <tr><td>{{ c.subject }}</td><td>{{ labels.get(c.predicate,c.predicate) }}</td><td>{{ c.value }} {{ {'day':'дн.', 'piece':'шт.'}.get(c.unit,c.unit or '') }}</td><td>{{ 'Сотрудник' if c.scope == 'employee' else c.scope }}</td></tr>
   {% else %}<tr><td colspan="4">Утверждения пока не заданы.</td></tr>{% endfor %}</tbody></table>
 </section>
+{% endif %}
 {# История объединяет версии только в пределах одного источника. #}<section class="card scroll">
   <h2>История версий</h2>
   <table><thead><tr><th>Версия</th><th>Добавлена</th><th>Срок действия</th><th>Доверие</th><th>Индекс</th></tr></thead>

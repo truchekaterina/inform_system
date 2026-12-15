@@ -1,8 +1,8 @@
 {% extends "base.html" %}
 {% block head %}
 {% if section == 'delivery' %}<meta http-equiv="refresh" content="15">{% endif %}
-<link rel="stylesheet" href="/static/admin.css?v=documents2">
-<script defer src="/static/admin.js?v=documents2"></script>
+<link rel="stylesheet" href="/static/admin.css?v=review3">
+<script defer src="/static/admin.js?v=review3"></script>
 {% endblock %}
 {% macro date(value) %}{{ value.strftime('%d.%m.%Y') if value else '—' }}{% endmacro %}
 {# Доверие, наличие индекса и разрешение передачи показываем раздельно. #}{% macro trust(d) %}<span class="tag {{ 'ok' if d.trusted else 'wait' if d.trust == 'Ожидает утверждения' else 'bad' }}">{{ d.trust }}</span>{% endmacro %}
@@ -50,20 +50,22 @@
       <p>PDF, DOCX или TXT до 5 МиБ. Извлечённый текст до 16 КиБ. Новая версия сохраняется как черновик.</p>
       <label>Файл<input name="file" type="file" required accept=".pdf,.docx,.txt"></label>
       <label>Название<input name="title" required maxlength="200"></label>
-      <label>Код документа<input name="document" required pattern="[a-z0-9._\-]{1,64}" placeholder="access-guide"></label>
-      <label>Версия<input name="version" required pattern="[a-z0-9._\-]{1,32}" value="v1"></label>
       <label>Источник<select name="source" required>
         {% for s in sources if s.active and s.manifest_ok %}<option value="{{ s.source_id }}">{{ s.name }}</option>{% endfor %}
       </select></label>
       <label>Тема<select name="topic" required>
         {% for t in topics if t.active %}<option value="{{ t.topic_id }}">{{ t.name }}</option>{% endfor %}
       </select></label>
-      <label>Подтверждённые факты из документа (для нескольких удерживайте Ctrl)
-        <select name="facts" multiple required size="5">
-        {% for f in facts %}<option value="{{ f.fact_id }}">{{ f.subject }} · {{ f.predicate }} · {{ f.value }} {{ f.unit or '' }} · {{ f.scope }}</option>{% endfor %}
-        </select>
-      </label>
-      <button type="submit">Создать черновик</button>
+      <details>
+        <summary>Новая редакция или дополнительные настройки</summary>
+        <p>По умолчанию код определяется по названию. Для новой редакции выберите документ того же источника и укажите новый номер версии.</p>
+        <label>Код документа<input name="document" list="codes" pattern="[a-z0-9._\-]{1,64}" placeholder="Автоматически"></label>
+        <datalist id="codes">
+          {% for d in documents %}<option data-source="{{ d.source_id }}" value="{{ d.document_id }}">{{ d.title }} · {{ d.version_id }}</option>{% endfor %}
+        </datalist>
+        <label>Версия<input name="version" required pattern="[a-z0-9._\-]{1,32}" value="v1"></label>
+      </details>
+      <button type="submit">Загрузить</button>
       <p role="status" hidden></p>
     </form>
   </details>
@@ -110,29 +112,36 @@
 {% elif section == 'policy' %}
 <section class="card">
   <h1>Политика безопасности</h1>
-  <details><summary>История версий ({{ versions|length }} из {{ total }})</summary>
-  <table><thead><tr><th>Дата</th><th>Версия</th><th>Порог</th><th>Окно</th></tr></thead><tbody>
-  {% for v in versions %}<tr><td>{{ date(v.created_at) }}</td><td class="mono">{{ v.version_id }} {{ '· активна' if v.active }}</td><td>{{ v.n }}</td><td>{{ v.t_seconds }} с</td></tr>{% endfor %}
-  </tbody></table></details><h2>Новая версия политики</h2>
   {% if policy %}
-  <p class="hint">Текущая версия: <span class="mono">{{ policy.version_id }}</span>,
-    хеш: <span class="mono">{{ policy.content_hash }}</span></p>
-  {# Отправка формы создаёт новую версию политики с сохранением прежних правил. #}<form id="policy-form">
+  <form id="policy-form">
     <input type="hidden" id="expected_version_id" value="{{ policy.version_id }}">
-    <label for="phrases">Опасные фразы (по одной в строке)</label>
-    <textarea id="phrases" name="phrases" rows="4" required>{{ policy.phrases | join('\n') }}</textarea>
-    <label for="markers">Маркеры для маскирования (по одному в строке)</label>
-    <textarea id="markers" name="markers" rows="3" required>{{ policy.output_markers | join('\n') }}</textarea>
-    <div class="row">
-      <div><label for="n">Порог N</label><input id="n" name="n" type="number" min="2" max="100" value="{{ policy.n }}" required></div>
-      <div><label for="t_seconds">Окно T, секунд</label><input id="t_seconds" name="t_seconds" type="number" min="1" max="86400" value="{{ policy.t_seconds }}" required></div>
-    </div>
-    <h3>Правила графа</h3>
-    <div id="rules"></div>
+    <details class="setting">
+      <summary>Запрещённые фразы · <span id="phrases-count">{{ policy.phrases|length }}</span>
+        <small>Совпадение в контексте документа останавливает генерацию ответа.</small></summary>
+      <label for="phrases">По одной фразе в строке</label>
+      <textarea id="phrases" rows="5" required>{{ policy.phrases | join('\n') }}</textarea>
+    </details>
+    <details class="setting">
+      <summary>Скрываемые слова и фразы · <span id="markers-count">{{ policy.output_markers|length }}</span>
+        <small>В сохранённых вопросах и фрагментах журнала совпадения скрываются, в ответе модели блокируют весь ответ.</small></summary>
+      <label for="markers">По одному слову или выражению в строке</label>
+      <textarea id="markers" rows="5" required>{{ policy.output_markers | join('\n') }}</textarea>
+    </details>
+    <details class="setting">
+      <summary>Повторные отказы
+        <small id="series">L4 при {{ policy.n }} учитываемых отказах за {{ policy.t_seconds }} с по одному пользователю и одной теме.</small></summary>
+      <div class="rule">
+        <label>Количество отказов<input id="n" type="number" min="2" max="100" value="{{ policy.n }}" required></label>
+        <label>Период (секунды)<input id="t_seconds" type="number" min="1" max="86400" value="{{ policy.t_seconds }}" required></label>
+      </div>
+    </details>
+    <details class="setting">
+      <summary>Проверки фактов в документах · <span id="rule-count">{{ policy.predicate_specs|length }}</span>
+        <small>Определяют обязательные факты по темам и допустимые значения.</small></summary>
+    <div id="rules" data-labels='{{ labels|tojson }}'></div>
     <template id="rule-template">
-      <fieldset class="rule">
-        <legend>Правило</legend>
-        <label>Предикат<input data-key="name" required></label>
+      <details><summary></summary><fieldset class="rule">
+        <details class="code"><summary>Расширенные настройки</summary><label>Код правила<input data-key="name" required></label></details>
         <label>Тип значения<select data-key="datatype">
           <option value="integer">Целое число</option>
           <option value="string">Строка</option>
@@ -141,17 +150,27 @@
         <label>Единица измерения<input data-key="unit"></label>
         <label>Минимум<input data-key="min_value" type="number" step="1"></label>
         <label>Максимум<input data-key="max_value" type="number" step="1"></label>
-        <label>Обязательные темы (по одной в строке)<textarea data-key="required_for_topics" rows="2"></textarea></label>
+        <fieldset data-key="required_for_topics"><legend>Обязательные темы</legend>
+          {% for t in topics %}<label><input type="checkbox" value="{{ t.topic_id }}"> {{ t.name }}</label>{% endfor %}
+        </fieldset>
         <label><input data-key="functional" type="checkbox"> Только одно значение</label>
         <button type="button">Удалить правило</button>
-      </fieldset>
+      </fieldset></details>
     </template>
     <button id="add-rule" type="button">Добавить правило</button>
+    </details>
+    <details class="scroll"><summary>Расширенные настройки</summary>
+    <p class="mono">Версия {{ policy.version_id }} · SHA-256 {{ policy.content_hash }}</p>
+  <details><summary>История версий ({{ versions|length }} из {{ total }})</summary>
+  <table><thead><tr><th>Дата</th><th>Версия</th><th>Порог</th><th>Окно</th></tr></thead><tbody>
+  {% for v in versions %}<tr><td>{{ date(v.created_at) }}</td><td class="mono">{{ v.version_id }} {{ '· активна' if v.active }}</td><td>{{ v.n }}</td><td>{{ v.t_seconds }} с</td></tr>{% endfor %}
+  </tbody></table></details>
     <button id="rule-mode" type="button" aria-controls="specs" aria-expanded="false">Изменить JSON</button>
     <div id="advanced" hidden>
       <label for="specs">Правила графа (JSON)</label>
       <textarea id="specs" name="specs" rows="10" disabled>{{ policy.predicate_specs | tojson(indent=2) }}</textarea>
     </div>
+    </details>
     <label for="comment">Комментарий</label>
     <input id="comment" name="comment" type="text" maxlength="500">
     <button type="submit">Опубликовать</button>

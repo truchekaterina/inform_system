@@ -283,7 +283,9 @@ def test_admin_policy_update_controls_version(client):
     payload = {"expected_version_id": current["version_id"], "phrases": current["phrases"],
                "markers": current["markers"], "n": current["n"],
                "t_seconds": current["t_seconds"],
-               "predicate_specs": current["predicate_specs"]}
+               "predicate_specs": dict(current["predicate_specs"])}
+    payload["predicate_specs"]["custom_flag"] = {
+        "datatype": "boolean", "functional": False, "required_for_topics": ["legacy_topic"], "unit": None}
     without_origin = client.put("/api/v1/rules", headers={"X-CSRF-Token": csrf}, json=payload)
     assert without_origin.status_code == 403
     created = client.put("/api/v1/rules", headers={**ORIGIN, "X-CSRF-Token": csrf},
@@ -294,7 +296,10 @@ def test_admin_policy_update_controls_version(client):
     stale = client.put("/api/v1/rules", headers={**ORIGIN, "X-CSRF-Token": csrf},
                        json=payload)
     assert stale.status_code == 409
+    assert client.get("/api/v1/rules").json()["predicate_specs"] == payload["predicate_specs"]
     assert "обновите страницу" in stale.json()["error"]["message"].lower()
+    payload.update(expected_version_id=created.json()["version_id"], predicate_specs=current["predicate_specs"])
+    assert client.put("/api/v1/rules", headers={**ORIGIN, "X-CSRF-Token": csrf}, json=payload).status_code == 201
 
 
 def test_admin_sources_are_read_only(client):
@@ -788,6 +793,57 @@ def test_admin_document_flow(client, owner, embeddings, monkeypatch, unsafe):
         owner.execute("DELETE FROM document_chunks WHERE document_version_id<>%s", (version,))
         answer = ask(client, "Какой срок оформления пропуска?", login(client, "employee"))
         assert "Новая справка" in answer.json()["visible_text"]
+    finally:
+        owner.execute("UPDATE sources SET manifest=%s,manifest_hash=%s,manifest_version=%s,updated_at=%s "
+                      "WHERE source_id='hr'", (Jsonb(original[0]), *original[1:]))
+
+
+def test_draft_fact_review(client, owner, embeddings, monkeypatch):
+    import re
+    from base64 import b64encode
+
+    from psycopg.types.json import Jsonb
+
+    monkeypatch.setattr("src.filter.api.routes_admin.local_model", lambda: embeddings)
+    headers = {**ORIGIN, "X-CSRF-Token": login(client, "admin")}
+    base = "/api/v1/documents"
+    data = dict(source="hr", topic="access", title="Допуск", name="info.txt",
+                content=b64encode("Пропуск оформляют 3 дня.".encode()).decode())
+    draft = client.post(base, json=data, headers=headers)
+    assert draft.status_code == 201
+    assert client.post(base, json=data, headers=headers).status_code == 422
+    version = draft.json()["id"]
+    page = client.get(f"/admin/documents/{version}").text
+    assert "Черновик" in page and "Проверить версию" not in page
+    payload = {"fingerprint": re.search(r'data-fingerprint="([a-f0-9]+)"', page)[1], "facts": []}
+    url = f"{base}/{version}/"
+    denied = client.post(url + "approve", headers=headers, json=payload)
+    assert denied.status_code == 422 and "срок исполнения" in denied.text
+    fact = owner.execute("SELECT fact_id FROM knowledge_facts WHERE subject='access' "
+                         "AND predicate='deadline_days'").fetchone()[0]
+    payload["facts"] = [str(fact)]
+    original = owner.execute("SELECT manifest,manifest_hash,manifest_version,updated_at "
+                             "FROM sources WHERE source_id='hr'").fetchone()
+    body = owner.execute("SELECT body FROM documents WHERE document_version_id=%s", (version,)).fetchone()[0]
+    try:
+        owner.execute("UPDATE documents SET body='changed' WHERE document_version_id=%s", (version,))
+        denied = client.post(url + "approve", headers=headers, json=payload)
+        assert denied.status_code == 422 and "хеш" in denied.text
+        assert owner.execute("SELECT claims FROM documents WHERE document_version_id=%s", (version,)).fetchone() == ([],)
+        owner.execute("UPDATE documents SET body=%s WHERE document_version_id=%s", (body, version))
+        # Отказ между записью фактов и публикацией должен откатить обе операции.
+        def fail_publication(*args):
+            raise ValueError("publication")
+
+        with monkeypatch.context() as patch:
+            patch.setattr("src.filter.repositories.documents.update_manifest", fail_publication)
+            assert client.post(url + "approve", headers=headers, json=payload).status_code == 422
+        assert owner.execute("SELECT claims FROM documents WHERE document_version_id=%s", (version,)).fetchone() == ([],)
+        assert client.post(url + "approve", headers=headers, json=payload).status_code == 200
+        assert not owner.execute("SELECT set_draft_claims(user_id,%s,'[{}]') FROM users WHERE login='admin'",
+                                 (version,)).fetchone()[0]
+        assert client.post(url + "index", headers=headers).json()["chunks"] == 1
+        assert "Обновить индекс" in client.get(f"/admin/documents/{version}").text
     finally:
         owner.execute("UPDATE sources SET manifest=%s,manifest_hash=%s,manifest_version=%s,updated_at=%s "
                       "WHERE source_id='hr'", (Jsonb(original[0]), *original[1:]))

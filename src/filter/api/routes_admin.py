@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from src.common.canonical import sha256_hex
 from src.common.errors import DomainDenial, NotFound, ValidationFailed
 from src.filter.adapters.document_text import ImportFailure
 from src.filter.adapters.e5 import local_model
@@ -31,7 +32,14 @@ from src.filter.domain.manifest import ChunkKey, SnapshotError
 from src.filter.repositories.accounts import Session
 from src.filter.repositories.snapshot import load_facts, load_graph_version, load_topics
 from src.filter.services.document_import import import_draft
-from src.filter.services.document_review import approve_document, check_document, index_document
+from src.filter.services.document_review import (
+    FACT_NAMES,
+    approve_document,
+    check_document,
+    index_document,
+    review_form,
+    selected_claims,
+)
 from src.filter.services.monitoring import filter_ready, registry_ready
 
 router = APIRouter()
@@ -60,10 +68,10 @@ def admin_page(request: Request, section: Literal["overview", "knowledge", "sour
     context = {"title": "Администрирование", "account": session.account, "section": section}
     if section in ("overview", "knowledge", "sources"):
         context.update(core.admin.catalog())
-    if section == "knowledge":
+    if section in ("knowledge", "policy"):
         with core.filter_db.transaction(readonly=True) as conn:
             context["topics"] = load_topics(conn)
-            context["facts"] = load_facts(conn, load_graph_version(conn), datetime.now(UTC))
+            context["labels"] = FACT_NAMES
     if section in ("overview", "delivery"):
         context["ready"] = filter_ready(core.settings, core.filter_db)
         context["registry"] = registry_ready(core.settings)
@@ -86,12 +94,21 @@ def document_page(version: UUID, request: Request, session: Session = Depends(ad
     doc = next((r for r in rows if r["document_version_id"] == version), None)
     if not doc:
         raise NotFound("Версия документа не найдена")
+    form = {}
+    if doc["trust"] == "Ожидает утверждения":
+        try:
+            form = review_form(core.filter_db, version)
+        except ImportFailure as exc:
+            form = {"review_error": str(exc)}
+        except (SnapshotError, ValueError):
+            form = {"review_error": "Не удалось проверить граф или политику."}
     history = [r for r in rows if r["source_id"] == doc["source_id"]
                and r["document_id"] == doc["document_id"]]
     return request.app.state.templates.TemplateResponse(
         request=request, name="admin.html",
         context={"title": doc["title"], "account": session.account, "section": "knowledge",
-                 "doc": doc, "history": sorted(history, key=lambda r: r["registered_at"], reverse=True)})
+                 "doc": doc, "labels": FACT_NAMES, **form,
+                 "history": sorted(history, key=lambda r: r["registered_at"], reverse=True)})
 
 
 @router.get("/api/v1/rules")
@@ -178,15 +195,16 @@ class Upload(BaseModel):
     name: str = Field(max_length=255)
     content: str
     source: str
-    document: str
-    version: str
+    document: str = ""
+    version: str = "v1"
     title: str
     topic: str
-    facts: list[str] = Field(min_length=1, max_length=64)
+    facts: list[str] = Field(default_factory=list, max_length=64)
 
 
 class Approval(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    facts: list[str] | None = Field(default=None, max_length=64)
     fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
@@ -204,24 +222,29 @@ def document_errors():
     except ImportFailure as exc:
         raise ValidationFailed(str(exc)) from None
     except DomainDenial as exc:
-        message = ("Обнаружена запрещённая фраза." if exc.reason_code == "danger_phrase"
-                   else "Проверка происхождения или фактов графа не пройдена.")
+        message = {
+            "danger_phrase": "В тексте обнаружена запрещённая фраза.",
+            "knowledge_conflict": "Выбранное значение противоречит действующим фактам графа.",
+            "knowledge_unverifiable": "Граф или политика не подтверждает выбранные факты. Проверьте значения и единицы.",
+            "source_invalid_version": "Источник не подтверждает эту версию документа.",
+            "technical_error": "Не удалось проверить действующий граф и политику.",
+        }.get(exc.reason_code, "Проверка происхождения документа не пройдена.")
         raise ValidationFailed(message) from None
-    except (SnapshotError, ValueError):
+    except SnapshotError:
+        raise ValidationFailed("Не удалось проверить данные источника, графа или политики.") from None
+    except ValueError:
         raise ValidationFailed("Проверьте файл, источник и выбранные факты.") from None
 
 
 @router.post("/api/v1/documents", status_code=201)
 def upload_document(payload: Upload, actor: UUID = Depends(document_actor), core: Core = Depends(get_core)):
-    # Значения утверждений берём только из текущего графа, не из формы.
-    with document_errors(), core.filter_db.transaction(readonly=True, isolation="REPEATABLE READ") as conn:
-        facts = load_facts(conn, load_graph_version(conn), datetime.now(UTC))
-        claims = [dict(subject=f.subject, predicate=f.predicate, value=f.value, unit=f.unit, scope=f.scope)
-                  for f in facts if f.fact_id in payload.facts]
-        if len(claims) != len(payload.facts):
-            raise ValidationFailed("Выберите действующие факты без повторов.")
+    claims = []
+    if payload.facts:
+        with document_errors(), core.filter_db.transaction(readonly=True, isolation="REPEATABLE READ") as conn:
+            claims = selected_claims(load_facts(conn, load_graph_version(conn), datetime.now(UTC)), payload.facts)
     with document_errors():
-        key = ChunkKey(payload.source, payload.document, payload.version)
+        code = payload.document or "doc-" + sha256_hex(payload.title.strip().casefold().encode())[:20]
+        key = ChunkKey(payload.source, code, payload.version)
         return import_draft(core.filter_db, key, payload.topic, payload.title, payload.name,
                             b64decode(payload.content, validate=True), claims=claims, actor=actor)
 
@@ -236,7 +259,8 @@ def check_version(version: UUID, actor: UUID = Depends(document_actor), core: Co
 def approve_version(version: UUID, payload: Approval, actor: UUID = Depends(document_actor),
                     core: Core = Depends(get_core)):
     with document_errors():
-        return {"manifest": approve_document(core.filter_db, version, payload.fingerprint, actor=actor)}
+        return {"manifest": approve_document(core.filter_db, version, payload.fingerprint, actor=actor,
+                                             facts=payload.facts)}
 
 
 @router.post("/api/v1/documents/{version}/index")

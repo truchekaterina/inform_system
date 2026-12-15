@@ -9,6 +9,7 @@ from src.common.canonical import canonical_hash, sha256_hex
 from src.common.db import Database
 from src.filter.adapters.document_text import ImportFailure
 from src.filter.domain.admission import TurnSnapshot, admit
+from src.filter.domain.knowledge import Fact, required_predicates
 from src.filter.domain.manifest import Chunk, ChunkKey, parse_claims
 from src.filter.repositories import documents
 from src.filter.repositories.catalog import catalog
@@ -51,26 +52,60 @@ def index_document(db: Database, version: UUID, model, *, actor: UUID | None = N
     return index_versions(db, model, [(version, doc["body"])], actor=actor)
 
 
+FACT_NAMES = {
+    "deadline_days": "Срок исполнения", "notice_days": "Срок уведомления",
+    "condition": "Обязательное условие", "department": "Ответственное подразделение",
+    "permission": "Разрешение", "device_limit": "Лимит устройств",
+}
+
+
+def _claim(fact: Fact) -> dict:
+    return dict(subject=fact.subject, predicate=fact.predicate, value=fact.value,
+                unit=fact.unit, scope=fact.scope)
+
+
+def selected_claims(facts: tuple[Fact, ...], ids: list[str]) -> list[dict]:
+    claims = [_claim(f) for f in facts if f.fact_id in ids]
+    if len(claims) != len(ids):
+        raise ImportFailure("Выберите действующие факты без повторов.")
+    return claims
+
+
+def _fingerprint(doc: dict, facts: tuple[Fact, ...]) -> str:
+    # Не подменяем просмотренные значения при смене графа.
+    return canonical_hash([doc, [[f.fact_id, str(f.graph_version), _claim(f)] for f in facts]])
+
+
+def review_form(db: Database, version: UUID) -> dict:
+    with db.transaction(readonly=True, isolation="REPEATABLE READ") as conn:
+        doc = _document(conn, version)
+        facts = load_facts(conn, load_graph_version(conn), datetime.now(UTC))
+        required = required_predicates(load_policy(conn).predicates, doc["topic_id"])
+        return dict(facts=sorted(facts, key=lambda f: (f.predicate not in required, f.subject, f.predicate)),
+                    subjects={t.topic_id: t.name for t in load_topics(conn)},
+                    required=sorted(required), fingerprint=_fingerprint(doc, facts))
+
+
 def check_document(db: Database, version: UUID) -> str:
     """Та же проверка, что при публикации. Предпросмотр не меняет источник."""
     return _review(db, version, None, None)
 
 
-def approve_document(db: Database, version: UUID, fingerprint: str, *, actor: UUID | None = None) -> str:
+def approve_document(db: Database, version: UUID, fingerprint: str, *, actor: UUID | None = None,
+                     facts: list[str] | None = None) -> str:
     if not fingerprint:
         raise ImportFailure("Нужен отпечаток проверенной версии.")
-    return _review(db, version, fingerprint, actor)
+    return _review(db, version, fingerprint, actor, facts)
 
 
-def _review(db: Database, version: UUID, fingerprint: str | None, actor: UUID | None) -> str:
+def _review(db: Database, version: UUID, fingerprint: str | None, actor: UUID | None,
+            ids: list[str] | None = None) -> str:
     """Утверждает именно ту запись, отпечаток которой подтвердил оператор.
     Проверяет кандидат manifest по текущей политике и графу. При ошибке
     действующая версия источника и аудит остаются без изменений.
     """
     with db.transaction(isolation="SERIALIZABLE") as conn:
         doc = _document(conn, version)
-        if not doc["claims"] or (fingerprint is not None and canonical_hash(doc) != fingerprint):
-            raise ImportFailure("Нет утверждений или не совпадает отпечаток проверенной версии.")
         source = doc["source_id"]
         key = ChunkKey(source, doc["document_id"], doc["version_id"])
         # Блокируем источник до завершения записи, чтобы параллельное утверждение
@@ -87,6 +122,21 @@ def _review(db: Database, version: UUID, fingerprint: str | None, actor: UUID | 
         topics = load_topics(conn)
         if not any(t.active and t.topic_id == topic for t in topics):
             raise ImportFailure("Тема отключена.")
+        graph = load_graph_version(conn)
+        facts = load_facts(conn, graph, now)
+        policy = load_policy(conn)
+        expected = canonical_hash(doc) if ids is None else _fingerprint(doc, facts)
+        if fingerprint is not None and expected != fingerprint:
+            raise ImportFailure("Версия или факты изменились. Обновите карточку и повторите сверку.")
+        if ids is not None:
+            doc["claims"] = selected_claims(facts, ids)
+        missing = required_predicates(policy.predicates, topic) - {c["predicate"] for c in doc["claims"]}
+        if missing:
+            name = next(t.name for t in topics if t.topic_id == topic)
+            fields = ", ".join(FACT_NAMES.get(k, k).lower() for k in sorted(missing))
+            raise ImportFailure(f"Для темы «{name}» нужно указать {fields}.")
+        if not doc["claims"]:
+            raise ImportFailure("Сверьте и выберите хотя бы один факт.")
         claims = parse_claims(doc["claims"])
         if len({c.scope for c in claims}) != 1:
             raise ImportFailure("Требуется единая область утверждений.")
@@ -99,16 +149,17 @@ def _review(db: Database, version: UUID, fingerprint: str | None, actor: UUID | 
         # Проверяем предполагаемое состояние до публикации. Для проверки берём
         # весь текст, поэтому решение не зависит от позиции документа в поиске.
         checked = parse_manifest(source, updated, new, checksum, True)
-        graph = load_graph_version(conn)
         chunk = Chunk(key, doc["body"], doc["claimed_hash"], claims, topic_id=topic)
-        snapshot = TurnSnapshot(load_policy(conn), topic, {source: checked}, (chunk,),
-                                load_facts(conn, graph, now), graph, {source: new}, now,
+        snapshot = TurnSnapshot(policy, topic, {source: checked}, (chunk,),
+                                facts, graph, {source: new}, now,
                                 frozenset(t.topic_id for t in topics))
         # Применяем те же доменные проверки, что в чате, без вызова генератора.
         # Разрешение внешней передачи этим действием не выдаётся.
         admit(uuid4(), snapshot)
         if fingerprint is None:
             return canonical_hash(doc)
+        if ids is not None and (not actor or not documents.set_draft_claims(conn, actor, version, doc["claims"])):
+            raise ImportFailure("Изменить факты можно только у черновика.")
         documents.update_manifest(conn, source, updated, new, checksum, now)
         documents.audit_document(conn, version, "document.approve", {
             "previous": raw, "version": str(old), "hash": digest,

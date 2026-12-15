@@ -102,3 +102,26 @@ summary { cursor: pointer; color: var(--accent); font-weight: 600; }
 #upload-document :is(label, input, select) { min-width: 0; width: 100%; }
 #upload-document button { justify-self: start; }
 #document-actions [hidden] { display: none; }
+
+.setting, #facts {
+  border: 1px solid #d5deea;
+  border-radius: .65rem;
+  padding: .8rem 1rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+details[open] > summary { margin-bottom: .75rem; }
+.setting small, #facts strong { display: block; }
+.setting small { color: var(--muted); font-weight: 400; margin-top: .25rem; }
+.setting textarea, #fact-search { width: 100%; margin-top: .4rem; }
+#rules > details { padding: .65rem 0; border-top: 1px solid #d5deea; }
+.rule fieldset { min-width: 0; border: 0; padding: 0; }
+.rule fieldset label, #facts label:not([hidden]) {
+  display: flex; align-items: baseline; gap: .6rem; padding: .45rem; cursor: pointer;
+}
+#facts { max-height: 22rem; overflow: auto; margin: .8rem 0; }
+#facts strong { color: var(--ink); }
+#facts label:hover, #facts label:has(:checked) { background: #edf5ff; }
+#facts input, .rule input[type=checkbox] { width: 1rem; height: 1rem; flex: none; }
+#policy-form [hidden] { display: none; }
+#policy-form > *, #document-actions, #upload-document > * { min-width: 0; }
