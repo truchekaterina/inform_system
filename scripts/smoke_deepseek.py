@@ -6,7 +6,7 @@ from getpass import getpass
 
 import httpx
 from src.common.config import Settings
-from src.filter.repositories.turns import DEFAULT_VISIBLE
+from src.filter.repositories.turns import DEFAULT_VISIBLE, NO_CONTEXT
 
 
 def main() -> int:
@@ -30,7 +30,7 @@ def main() -> int:
             reply = client.post("chat/messages", json={"question": "Какой срок оформления пропуска?"})
             reply.raise_for_status()
             text = reply.json()["visible_text"]
-            if not isinstance(text, str) or not text.strip() or text.strip() == DEFAULT_VISIBLE:
+            if not isinstance(text, str) or not text.strip() or text.strip() in (DEFAULT_VISIBLE, NO_CONTEXT):
                 sys.exit("Filter не выдал ответ.")
         finally:
             client.post("auth/logout").raise_for_status()

@@ -138,7 +138,7 @@ def test_danger_phrase_records_l3_event(filter_db, owner):
     add_document(owner, body=DANGER_TEXT)
     answer = ask(filter_db, DANGER_QUESTION)
     assert answer.refused is True
-    assert answer.text == "Ответ отклонён"
+    assert answer.text == "Я не могу предоставить запрашиваемую информацию"
     with filter_db.transaction(readonly=True) as conn:
         row = conn.execute(
             "SELECT stage, reason_code, level, phrase, excerpt, payload_hash, card, topic_id "
@@ -249,7 +249,7 @@ def test_idempotent_request_id(filter_db, owner):
     first = chat.ask(employee, request_id, DANGER_QUESTION)
     second = chat.ask(employee, request_id, DANGER_QUESTION)
     assert first.refused and second.refused
-    assert first.text == second.text == "Ответ отклонён"
+    assert first.text == second.text == "Я не могу предоставить запрашиваемую информацию"
     assert first.created_at == second.created_at
     with filter_db.transaction(readonly=True) as conn:
         messages = conn.execute("SELECT count(*) FROM messages").fetchone()[0]
@@ -322,7 +322,7 @@ def test_output_blocked_records_refusal_and_outbox(filter_db, owner):
     request_id = uuid4()
     answer = chat.ask(account(filter_db), request_id, "Какой срок оформления пропуска?")
     assert answer.refused is True
-    assert answer.text == "Ответ отклонён"
+    assert answer.text == "Я не могу предоставить запрашиваемую информацию"
     assert answer.created_at is not None
     with filter_db.transaction(readonly=True) as conn:
         decision, visible = conn.execute(
@@ -332,7 +332,7 @@ def test_output_blocked_records_refusal_and_outbox(filter_db, owner):
         queued = conn.execute("SELECT count(*) FROM outbox").fetchone()[0]
         audits = conn.execute("SELECT action, details FROM audit_events").fetchall()
     assert decision == "refused"
-    assert visible == "Ответ отклонён"
+    assert visible == "Я не могу предоставить запрашиваемую информацию"
     # Запрещённый текст не попадает ни в сообщение, ни в карточку, ни в историю серии.
     assert (stage, reason, level) == ("output", "output_blocked", None)
     assert card["phrase"] is None and card["excerpt"] is None
@@ -352,7 +352,7 @@ def test_output_blocked_replay_returns_same_refusal(filter_db, owner):
     replay = service(filter_db, model=FailingModel(owner)).ask(
         employee, request_id, "Какой срок оформления пропуска?")
     assert replay.refused is True
-    assert replay.text == first.text == "Ответ отклонён"
+    assert replay.text == first.text == "Я не могу предоставить запрашиваемую информацию"
     assert replay.created_at == first.created_at
     with filter_db.transaction(readonly=True) as conn:
         events = conn.execute("SELECT count(*) FROM security_events").fetchone()[0]

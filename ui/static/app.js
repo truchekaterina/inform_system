@@ -1,6 +1,8 @@
 "use strict";
 
-const REFUSAL_TEXT = "Ответ отклонён";
+const REFUSAL_TEXT = "Я не могу предоставить запрашиваемую информацию";
+const NO_CONTEXT = "В доступной базе знаний недостаточно информации для ответа";
+const TECHNICAL = "Сервис временно недоступен. Попробуйте повторить запрос позднее";
 
 function csrfToken() {
   const match = document.cookie.match(/(?:^|;\s*)csrf=([^;]+)/);
@@ -74,8 +76,19 @@ function setupChat() {
   const url = "/api/v1/chat/messages";
   let refresh;
   let busy = false;
+  // Только память этой страницы. Сверяем по серверному ID, а не по позиции в истории.
+  const sent = new Map();
   let retry;
   let notice;
+  window.addEventListener("pagehide", () => {
+    sent.clear();
+    retry = undefined;
+    field.value = "";
+    log.replaceChildren();
+  });
+  window.addEventListener("pageshow", event => {
+    if (event.persisted) location.reload();
+  });
 
   function bubble(author, text, time, type) {
     const article = document.createElement("article");
@@ -102,13 +115,14 @@ function setupChat() {
     }
     if (error.status === 429) return "Слишком много запросов. Попробуйте позже.";
     if ([413, 422].includes(error.status)) return "Проверьте длину и содержание вопроса.";
-    return "Не удалось получить ответ. Проверьте историю перед повторной отправкой.";
+    return TECHNICAL;
   }
 
   function render(item) {
-    bubble("Вы", item.question, item.created_at, "mine");
+    const safe = item.question.replaceAll("[СКРЫТО]", "Сообщение скрыто для защиты данных");
+    bubble("Вы", sent.get(item.request_id) ?? safe, item.created_at, "mine");
     const waiting = item.decision === "generating";
-    const result = waiting ? "Готовлю ответ…" : "Не удалось обработать вопрос. Попробуйте позже.";
+    const result = waiting ? "Готовлю ответ…" : TECHNICAL;
     bubble("Помощник", item.visible_text || result, item.created_at,
       waiting ? "pending" : item.decision === "pass" ? "reply" : "denied");
   }
@@ -128,6 +142,9 @@ function setupChat() {
     log.replaceChildren();
     if (!data.items.length) log.textContent = "Задайте первый вопрос о внутренних правилах.";
     if (data.total > data.items.length) log.textContent = "Последние 100 обращений";
+    for (const id of sent.keys()) {
+      if (!data.items.some(item => item.request_id === id)) sent.delete(id);
+    }
     data.items.reverse().forEach(render);
     if (data.items.some(item => item.decision === "generating")) {
       refresh = setTimeout(() => update(), 3000);
@@ -151,19 +168,23 @@ function setupChat() {
       answer = await apiRequest("/api/v1/chat/operation", {headers}).catch(() => null);
       if (!answer?.request_id) throw error;
       if (!["pass", "refused"].includes(answer.decision) || !answer.visible_text) {
-        if (answer.decision === "technical_error") retry = undefined;
+        sent.set(answer.request_id, question);
+        if (answer.decision === "technical_error") {
+          retry = undefined;
+          field.value = "";
+        }
         const items = await history();
         if (!items.some(item => item.request_id === answer.request_id)) throw error;
         return;
       }
     }
+    sent.set(answer.request_id, question);
     field.value = "";
     retry = undefined;
     const items = await history().catch(() => []);
     if (!items.some(item => item.request_id === answer.request_id)) {
-      // Только сервер знает маскированный вариант вопроса.
-      render({...answer, question: answer.question || "Вопрос отправлен. Обновите историю для просмотра.",
-        decision: answer.visible_text === REFUSAL_TEXT ? "refused" : "pass"});
+      render({...answer, question,
+        decision: [REFUSAL_TEXT, NO_CONTEXT].includes(answer.visible_text) ? "refused" : "pass"});
     }
   }
 

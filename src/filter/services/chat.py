@@ -22,9 +22,11 @@ from src.filter.repositories.accounts import Account
 from src.filter.repositories.turns import (
     DEFAULT_VISIBLE,
     NEUTRAL_QUESTION,
+    NO_CONTEXT,
     ChatRepository,
     RefusalRecord,
     StoredMessage,
+    refusal_text,
 )
 from src.filter.services.ratelimit import RateWindow
 
@@ -44,7 +46,7 @@ class Answer:
 
     @property
     def refused(self) -> bool:
-        return self.text == DEFAULT_VISIBLE
+        return self.text in (DEFAULT_VISIBLE, NO_CONTEXT)
 
 
 class Model(Protocol):
@@ -106,20 +108,27 @@ class ChatService:
         policy = snapshot.policy
         # В историю передаём маскированный вопрос. Для допуска нужен исходный
         # текст, иначе проверка внешней передачи не увидит чувствительные маркеры.
-        safe_question = "[СКРЫТО]" if sensitive_input(question) else policy.redact(question)
+        sensitive = sensitive_input(question)
+        safe_question = "[СКРЫТО]" if sensitive else policy.redact(question)
         try:
             decision = admit(request_id, snapshot, embedder.offsets, question=question)
         except DomainDenial as denial:
             if denial.reason_code == "technical_error":
                 self._technical(account, request_id, safe_question, policy,
                                 topic_id=snapshot.topic_id, message="Проверка контекста недоступна")
+            # Пустая выдача не должна скрывать нарушение в самом вопросе.
+            if sensitive and denial.reason_code == "no_context":
+                return self._sensitive(account, request_id, policy, snapshot.topic_id)
             created_at = self._record(account, request_id, safe_question, policy, denial,
                                       topic_id=denial.topic_id or snapshot.topic_id)
-            return Answer(DEFAULT_VISIBLE, created_at)
+            return Answer(refusal_text(denial.reason_code), created_at)
         except Exception as exc:  # noqa: BLE001 - ошибка токенизатора или проверки
             log.error("admission_failed type=%s", type(exc).__name__)
             self._technical(account, request_id, safe_question, policy,
                             topic_id=snapshot.topic_id, message="Проверка контекста недоступна")
+
+        if sensitive:
+            return self._sensitive(account, request_id, policy, decision.topic_id)
 
         # Сначала фиксируем допуск и ссылки на снимок. Вызов модели идёт уже
         # вне транзакции, а незавершённое обращение можно обнаружить при запуске.
@@ -181,6 +190,13 @@ class ChatService:
                 raise Unavailable("Предыдущая обработка прервана")
             raise Conflict("Запрос ещё обрабатывается")
         raise Unavailable("Предыдущая обработка завершилась ошибкой")
+
+    def _sensitive(self, account: Account, request_id: UUID, policy: PolicySnapshot, topic: str) -> Answer:
+        """Применяем защиту входа и в автономном режиме, до отправки модели."""
+        denial = DomainDenial("transfer_sensitive", "transfer", evidence=("sensitive_input",),
+                              phrase="Чувствительные данные", excerpt="[Скрыто]")
+        created = self._record(account, request_id, "[СКРЫТО]", policy, denial, topic_id=topic)
+        return Answer(DEFAULT_VISIBLE, created)
 
     def _technical(self, account: Account, request_id: UUID, question: str,
                    policy: PolicySnapshot | None, *, topic_id: str | None,

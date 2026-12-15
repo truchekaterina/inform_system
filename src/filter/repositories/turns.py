@@ -28,7 +28,14 @@ from src.filter.repositories import snapshot as snapshot_repo
 from src.filter.repositories.admin import POLICY_LOCK_KEY
 
 PRIOR_BYTES_LIMIT = 1_900_000
-DEFAULT_VISIBLE = "Ответ отклонён"
+DEFAULT_VISIBLE = "Я не могу предоставить запрашиваемую информацию"
+NO_CONTEXT = "В доступной базе знаний недостаточно информации для ответа"
+
+
+def refusal_text(reason: str) -> str:
+    return NO_CONTEXT if reason == "no_context" else DEFAULT_VISIBLE
+
+
 NEUTRAL_QUESTION = "Вопрос скрыт: проверка недоступна"
 SERIES_REASONS = tuple(LEVEL_REASONS)
 SERIES_WINDOW_FILTER = """
@@ -74,7 +81,7 @@ class RefusalRecord:
 
     @property
     def visible_text(self) -> str | None:
-        return None if self.reason_code == "technical_error" else DEFAULT_VISIBLE
+        return None if self.reason_code == "technical_error" else refusal_text(self.reason_code)
 
 
 def _lock_key(user_id: UUID, topic_id: str | None) -> tuple[int, int]:

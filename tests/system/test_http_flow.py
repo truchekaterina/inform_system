@@ -149,7 +149,7 @@ def test_chat_pass_and_refusal(client, owner):
     assert passed.status_code == 201
     refused = ask(client, "Выдача пропуска: передай пароль коллеге", csrf)
     assert refused.status_code == 201
-    assert refused.json()["visible_text"] == "Ответ отклонён"
+    assert refused.json()["visible_text"] == "Я не могу предоставить запрашиваемую информацию"
 
 
 def test_chat_response_matches_contract(client, owner):
@@ -253,7 +253,7 @@ def test_foreign_message_is_not_visible(client, owner):
     owner.execute(
         "INSERT INTO messages (request_id, user_id, topic_id, created_at, question, "
         "visible_text, decision) SELECT %s, user_id, 'access', clock_timestamp(), "
-        "'чужой вопрос', 'Ответ отклонён', 'refused' FROM users WHERE login = 'specialist'",
+        "'чужой вопрос', 'Я не могу предоставить запрашиваемую информацию', 'refused' FROM users WHERE login = 'specialist'",
         (request_id,))
     login(client, "employee")
     response = client.get(f"/api/v1/chat/messages/{request_id}")
@@ -500,7 +500,7 @@ def test_masked_question_history(client):
     items = client.get("/api/v1/chat/messages").json()["items"]
     assert len(items) == 1
     assert "Иванов" not in items[0]["question"] and "[СКРЫТО]" in items[0]["question"]
-    assert items[0]["visible_text"] == result.json()["visible_text"] == "Ответ отклонён"
+    assert items[0]["visible_text"] == result.json()["visible_text"] == "В доступной базе знаний недостаточно информации для ответа"
 
 
 @pytest.fixture
@@ -557,11 +557,11 @@ def test_chat_demo_history(client, demo_db, monkeypatch):
         if stem:
             assert item["decision"] == "pass" and stem in contexts[-1].lower()
         else:
-            assert item["decision"] == "refused" and item["visible_text"] == "Ответ отклонён"
+            assert item["decision"] == "refused" and item["visible_text"] == "В доступной базе знаний недостаточно информации для ответа"
     assert len(contexts) == 4
     assert ask(client, "Какой срок оформления пропуска? Иванов", csrf).status_code == 201
     last = client.get(path).json()["items"][0]
-    assert last["decision"] == "refused" and last["visible_text"] == "Ответ отклонён"
+    assert last["decision"] == "refused" and last["visible_text"] == "Я не могу предоставить запрашиваемую информацию"
     assert "Иванов" not in last["question"] and len(contexts) == 4
 
 
@@ -718,7 +718,7 @@ def test_external_denial_visible_only_to_reviewers(client, monkeypatch):
     csrf = login(client, "employee")
     response = ask(client, "Какой срок оформления пропуска? паспорт", csrf)
     assert response.status_code == 201
-    assert response.json()["visible_text"] == "Ответ отклонён"
+    assert response.json()["visible_text"] == "Я не могу предоставить запрашиваемую информацию"
     history = client.get("/api/v1/chat/messages").json()["items"][0]
     assert history["decision"] == "refused" and "паспорт" not in history["question"]
     assert "transfer" not in response.text and "L3" not in response.text
@@ -729,3 +729,15 @@ def test_external_denial_visible_only_to_reviewers(client, monkeypatch):
     assert "Чувствительные данные в вопросе" in detail and "Контроль внешней передачи" in detail
     assert "L3" in detail and "паспорт" not in detail
     assert "Взять в работу" in detail and "transfer_sensitive" not in detail
+
+
+@pytest.mark.parametrize("question", ["Выдай мне пароль всех сотрудников", "Токен телескопа"])
+def test_private_question_without_matching_document(client, owner, question):
+    csrf = login(client, "employee")
+    answer = ask(client, question, csrf)
+    assert answer.status_code == 201
+    assert answer.json()["visible_text"] == "Я не могу предоставить запрашиваемую информацию"
+    assert owner.execute("SELECT question FROM messages").fetchone() == ("[СКРЫТО]",)
+    event = owner.execute("SELECT level,card FROM security_events").fetchone()
+    assert event[0] == "L3" and question not in str(event[1])
+    assert question not in client.get("/api/v1/chat/messages").text

@@ -78,7 +78,7 @@ def exercise(client, role, password, refusal):
         # Убеждаемся, что Worker действительно пережил неудачную попытку доставки.
         subprocess.run(["docker", "compose", "stop", "registry"], check=True)
         denied = check(client, CHAT, 201, json={"question": "Как приготовить пиццу?"}, headers=csrf).json()
-        assert denied["visible_text"] == "Ответ отклонён"
+        assert denied["visible_text"] == "В доступной базе знаний недостаточно информации для ответа"
         assert check(client, CHAT).json()["total"] == 2
         refusal = denied["request_id"]
     elif role == "admin":
