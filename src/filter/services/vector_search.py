@@ -2,9 +2,12 @@
 Связывает токенизатор и E5 с репозиторием pgvector. В чате результаты
 извлекаются внутри согласованного снимка через repositories.snapshot.
 """
+from uuid import UUID
+
 from src.common.db import Database
 from src.filter.adapters.e5 import E5
 from src.filter.domain.chunking import spans
+from src.filter.repositories import documents as records
 from src.filter.repositories import vectors
 from src.filter.repositories.vectors import THRESHOLD
 
@@ -16,7 +19,7 @@ def reindex(db: Database, model: E5) -> int:
     return index_versions(db, model, documents)
 
 
-def index_versions(db: Database, model: E5, documents) -> int:
+def index_versions(db: Database, model: E5, documents, *, actor: UUID | None = None) -> int:
     """Готовит фрагменты и векторы до транзакции записи, возвращает число фрагментов.
     При ошибке подготовки предыдущий индекс остаётся доступен.
     """
@@ -25,7 +28,11 @@ def index_versions(db: Database, model: E5, documents) -> int:
     prepared.sort(key=lambda item: item[0])
     with db.transaction() as conn:
         for item in prepared:
-            vectors.replace(conn, *item)
+            if actor is None:
+                vectors.replace(conn, *item)
+            else:
+                vectors.replace(conn, *item, actor=actor)
+                records.audit_document(conn, item[0], "document.index", {"chunks": len(item[2])}, actor=actor)
     return sum(len(bounds) for _, _, bounds, _ in prepared)
 
 

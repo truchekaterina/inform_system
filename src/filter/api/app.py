@@ -17,6 +17,7 @@ from src.common.db import Database
 from src.common.errors import AppError, error_body
 from src.common.logging import configure, get_logger
 from src.common.middleware import BodyLimitMiddleware, trace_id
+from src.filter.adapters.document_text import MAX_UPLOAD
 from src.filter.api.deps import build_core
 from src.filter.api.routes_admin import router as admin_router
 from src.filter.api.routes_auth import router as auth_router
@@ -56,7 +57,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                   docs_url=None, redoc_url=None, openapi_url=None)
     app.state.templates = Jinja2Templates(directory=str(BASE_DIR / "ui" / "templates"))
     app.state.settings = settings
-    app.add_middleware(BodyLimitMiddleware, limit=MAX_API_BODY_BYTES)
+    app.add_middleware(BodyLimitMiddleware, limit=MAX_API_BODY_BYTES,
+                       post_limits={"/api/v1/documents": 4 * ((MAX_UPLOAD + 2) // 3) + 16384})
     # Заголовки безопасности должны попасть и на ответ 413 от ограничителя тела.
     app.add_middleware(SecurityHeadersMiddleware)
     app.mount("/static", StaticFiles(directory=str(BASE_DIR / "ui" / "static")), name="static")

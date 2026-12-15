@@ -64,9 +64,9 @@ def update_manifest(conn: Connection, source: str, payload: dict, version: UUID,
 
 
 def audit_document(conn: Connection, version: UUID, action: str, details: dict,
-                   now: datetime | None = None) -> None:
+                   now: datetime | None = None, *, actor: UUID | None = None) -> None:
     """Записывает операторское действие в той же транзакции, что и изменение данных."""
     conn.execute(
-        "INSERT INTO audit_events (audit_id,created_at,actor_type,action,target_id,outcome,details) "
-        "VALUES (%s,COALESCE(%s,now()),'operator',%s,%s,'success',%s)",
-        (uuid4(), now, action, str(version), Jsonb(details)))
+        "INSERT INTO audit_events (audit_id,created_at,actor_id,actor_type,action,target_id,outcome,details) "
+        "VALUES (%s,COALESCE(%s,now()),%s,%s,%s,%s,'success',%s)",
+        (uuid4(), now, actor, "user" if actor else "operator", action, str(version), Jsonb(details)))

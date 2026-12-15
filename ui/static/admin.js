@@ -168,3 +168,58 @@ function setupRuleEditor(status) {
   render(JSON.parse(source.value));
   return parse;
 }
+
+
+// Интерфейс не назначает доверие. Отпечаток выдаёт сервер после проверки версии.
+const upload = document.getElementById("upload-document");
+const actions = document.getElementById("document-actions");
+async function documentRequest(panel, path, body) {
+  const status = panel.querySelector("[role=status]");
+  const buttons = panel.querySelectorAll("button");
+  buttons.forEach(button => button.disabled = true);
+  showError(status, "Обработка документа…");
+  try {
+    return await apiRequest("/api/v1/documents" + path, {method: "POST", body, timeout: 120000});
+  } catch (error) {
+    showError(status, error.validation || (error.status === 413 ? "Файл слишком большой." :
+      "Действие не подтверждено. Обновите страницу и проверьте состояние версии."));
+    return null;
+  } finally {
+    buttons.forEach(button => button.disabled = false);
+  }
+}
+
+if (upload) upload.onsubmit = async event => {
+  event.preventDefault();
+  const data = new FormData(upload);
+  const file = data.get("file");
+  const status = upload.querySelector("[role=status]");
+  if (!file.size || file.size > 5 * 1024 * 1024) return showError(status, "Выберите непустой файл до 5 МиБ.");
+  const reader = new FileReader();
+  reader.onerror = () => showError(status, "Не удалось прочитать файл.");
+  reader.onload = async () => {
+    data.delete("file");
+    const result = await documentRequest(upload, "", {...Object.fromEntries(data), facts: data.getAll("facts"),
+      name: file.name, content: reader.result.split(",")[1]});
+    if (result) location.assign("/admin/documents/" + result.id);
+  };
+  reader.readAsDataURL(file);
+};
+
+if (actions) {
+  let fingerprint;
+  actions.onclick = async event => {
+    const action = event.target.dataset.action;
+    if (!action) return;
+    const approve = actions.querySelector('[data-action="approve"]');
+    if (approve) approve.hidden = true;
+    const result = await documentRequest(actions, "/" + actions.dataset.version + "/" + action,
+      action === "approve" ? {fingerprint} : undefined);
+    if (!result) return;
+    if (action !== "check") return location.reload();
+    fingerprint = result.fingerprint;
+    approve.hidden = false;
+    showError(actions.querySelector("[role=status]"),
+      "Проверка пройдена. Хеш, источник, факты графа и политика проверены. Подтвердите публикацию.");
+  };
+}

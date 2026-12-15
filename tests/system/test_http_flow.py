@@ -741,3 +741,53 @@ def test_private_question_without_matching_document(client, owner, question):
     event = owner.execute("SELECT level,card FROM security_events").fetchone()
     assert event[0] == "L3" and question not in str(event[1])
     assert question not in client.get("/api/v1/chat/messages").text
+
+
+@pytest.mark.parametrize("role", ["specialist", "employee"])
+def test_document_actions_require_admin(client, role):
+    headers = {**ORIGIN, "X-CSRF-Token": login(client, role)}
+    base = "/api/v1/documents"
+    for suffix in ["", *(f"/{uuid4()}/{op}" for op in ("check", "approve", "index"))]:
+        assert client.post(base + suffix, json={}, headers=headers).status_code == 403
+
+
+@pytest.mark.parametrize("unsafe", [False, True])
+def test_admin_document_flow(client, owner, embeddings, monkeypatch, unsafe):
+    from base64 import b64encode
+
+    monkeypatch.setattr("src.filter.api.routes_admin.local_model", lambda: embeddings)
+    headers = {**ORIGIN, "X-CSRF-Token": login(client, "admin")}
+    base = "/api/v1/documents"
+    fact = owner.execute("SELECT fact_id FROM knowledge_facts WHERE subject='access' "
+                         "AND predicate='deadline_days'").fetchone()[0]
+    body = DANGER_TEXT if unsafe else "Новая справка. Пропуск оформляют 3 дня."
+    data = dict(source="hr", document="web-test", version="v1", topic="access", title="Справка",
+                facts=[str(fact)], name="test.txt", content=b64encode(body.encode()).decode())
+    assert client.post(base, json=data, headers=ORIGIN).status_code == 403
+    assert client.post(base, json=dict(data, name="test.exe"), headers=headers).status_code == 422
+    draft = client.post(base, json=data, headers=headers)
+    assert draft.status_code == 201
+    version = draft.json()["id"]
+    url = f"{base}/{version}/"
+    assert client.post(url + "index", headers=headers).status_code == 422
+    checked = client.post(url + "check", headers=headers)
+    assert client.post(url + "approve", headers=headers, json={"fingerprint": "0"*64}).status_code == 422
+    if unsafe:
+        assert checked.status_code == 422
+        assert client.post(url + "index", headers=headers).status_code == 422
+        return
+    assert checked.status_code == 200
+    from psycopg.types.json import Jsonb
+    original = owner.execute("SELECT manifest,manifest_hash,manifest_version,updated_at "
+                             "FROM sources WHERE source_id='hr'").fetchone()
+    try:
+        assert client.post(url + "approve", headers=headers, json=checked.json()).status_code == 200
+        assert client.post(url + "index", headers=headers).json()["chunks"] == 1
+        assert owner.execute("SELECT count(*) FROM audit_events a JOIN users u ON a.actor_id=u.user_id "
+                             "WHERE a.target_id=%s AND u.login='admin'", (version,)).fetchone() == (3,)
+        owner.execute("DELETE FROM document_chunks WHERE document_version_id<>%s", (version,))
+        answer = ask(client, "Какой срок оформления пропуска?", login(client, "employee"))
+        assert "Новая справка" in answer.json()["visible_text"]
+    finally:
+        owner.execute("UPDATE sources SET manifest=%s,manifest_hash=%s,manifest_version=%s,updated_at=%s "
+                      "WHERE source_id='hr'", (Jsonb(original[0]), *original[1:]))

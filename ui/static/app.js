@@ -32,6 +32,7 @@ async function apiRequest(url, options = {}) {
     if (!response.ok || !data) {
       // Не выводим в интерфейс произвольные сообщения прокси и сервера.
       const error = new Error(data?.error?.message === REFUSAL_TEXT ? REFUSAL_TEXT : "");
+      if (response.status === 422) error.validation = data?.error?.message;
       error.status = response.ok ? undefined : response.status;
       throw error;
     }

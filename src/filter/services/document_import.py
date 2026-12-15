@@ -2,7 +2,7 @@
 новой версии и аудитом. По запросу запускает индексацию после фиксации черновика.
 """
 import re
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from src.common.canonical import sha256_hex
 from src.common.db import Database
@@ -13,7 +13,8 @@ from src.filter.repositories.snapshot import load_manifests
 
 
 def import_draft(db: Database, key: ChunkKey, topic: str, title: str, name: str,
-                 data: bytes, *, index: bool = False, claims: list | None = None) -> dict:
+                 data: bytes, *, index: bool = False, claims: list | None = None,
+                 actor: UUID | None = None) -> dict:
     """Создаёт отдельную версию без записи в доверенный manifest.
     При --index версия, фрагменты и аудит фиксируются в одной транзакции.
     """
@@ -60,7 +61,7 @@ def import_draft(db: Database, key: ChunkKey, topic: str, title: str, name: str,
         documents.audit_document(conn, version, "document.import", {
             "format": name.rsplit(".", 1)[1].lower(), "bytes": len(data),
             "file_sha256": sha256_hex(data), "text_sha256": digest,
-        })
+        }, actor=actor)
     result = {"id": str(version), "Документ": key.document, "Версия": key.version, "SHA-256 текста": digest,
               "Статус": "Ожидает утверждения", "Фрагменты": len(prepared[2]) if prepared else 0}
     return result

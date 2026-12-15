@@ -28,11 +28,12 @@ class BodyLimitMiddleware:
     лимита буферизуется и воспроизводится обработчику через `receive`.
     """
 
-    def __init__(self, app: ASGIApp, limit: int) -> None:
+    def __init__(self, app: ASGIApp, limit: int, post_limits: dict[str, int] | None = None) -> None:
         if limit < 1:
             raise ValueError("invalid_limit")
         self.app = app
         self.limit = limit
+        self.post_limits = post_limits or {}
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Ограничивает размер входящего тела, в том числе когда клиент не указал длину."""
@@ -42,6 +43,7 @@ class BodyLimitMiddleware:
         trace_id = uuid4().hex
         scope.setdefault("state", {})["trace_id"] = trace_id
 
+        limit = self.post_limits.get(scope["path"], self.limit) if scope.get("method") == "POST" else self.limit
         declared = dict(scope.get("headers") or []).get(b"content-length")
         if declared is not None:
             try:
@@ -52,7 +54,7 @@ class BodyLimitMiddleware:
                 await self._reject(scope, receive, send, 400, "invalid_content_length",
                                    "Некорректный размер запроса", trace_id)
                 return
-            if length > self.limit:
+            if length > limit:
                 await self._reject(scope, receive, send, 413, "payload_too_large",
                                    "Размер запроса превышен", trace_id)
                 return
@@ -65,7 +67,7 @@ class BodyLimitMiddleware:
             if message["type"] != "http.request":
                 continue
             body.extend(message.get("body", b""))
-            if len(body) > self.limit:
+            if len(body) > limit:
                 await self._reject(scope, receive, send, 413, "payload_too_large",
                                    "Размер запроса превышен", trace_id)
                 return

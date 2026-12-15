@@ -11,6 +11,7 @@ from src.filter.adapters.document_text import ImportFailure
 from src.filter.domain.admission import TurnSnapshot, admit
 from src.filter.domain.manifest import Chunk, ChunkKey, parse_claims
 from src.filter.repositories import documents
+from src.filter.repositories.catalog import catalog
 from src.filter.repositories.snapshot import (
     load_facts,
     load_graph_version,
@@ -38,23 +39,37 @@ def inspect_document(db: Database, version: UUID) -> dict:
                 **{k: v for k, v in doc.items() if k != "body"}}
 
 
-def index_document(db: Database, version: UUID, model) -> int:
+def index_document(db: Database, version: UUID, model, *, actor: UUID | None = None) -> int:
     """Передаёт сверенный текст в индексатор после закрытия транзакции чтения."""
     from src.filter.services.vector_search import index_versions
 
     with db.transaction(readonly=True) as conn:
         doc = _document(conn, version)
-    return index_versions(db, model, [(version, doc["body"])])
+        if actor and not any(row["document_version_id"] == version and row["trusted"]
+                             for row in catalog(conn)["documents"]):
+            raise ImportFailure("Сначала утвердите версию.")
+    return index_versions(db, model, [(version, doc["body"])], actor=actor)
 
 
-def approve_document(db: Database, version: UUID, fingerprint: str) -> str:
+def check_document(db: Database, version: UUID) -> str:
+    """Та же проверка, что при публикации. Предпросмотр не меняет источник."""
+    return _review(db, version, None, None)
+
+
+def approve_document(db: Database, version: UUID, fingerprint: str, *, actor: UUID | None = None) -> str:
+    if not fingerprint:
+        raise ImportFailure("Нужен отпечаток проверенной версии.")
+    return _review(db, version, fingerprint, actor)
+
+
+def _review(db: Database, version: UUID, fingerprint: str | None, actor: UUID | None) -> str:
     """Утверждает именно ту запись, отпечаток которой подтвердил оператор.
     Проверяет кандидат manifest по текущей политике и графу. При ошибке
     действующая версия источника и аудит остаются без изменений.
     """
     with db.transaction(isolation="SERIALIZABLE") as conn:
         doc = _document(conn, version)
-        if not doc["claims"] or canonical_hash(doc) != fingerprint:
+        if not doc["claims"] or (fingerprint is not None and canonical_hash(doc) != fingerprint):
             raise ImportFailure("Нет утверждений или не совпадает отпечаток проверенной версии.")
         source = doc["source_id"]
         key = ChunkKey(source, doc["document_id"], doc["version_id"])
@@ -92,9 +107,11 @@ def approve_document(db: Database, version: UUID, fingerprint: str) -> str:
         # Применяем те же доменные проверки, что в чате, без вызова генератора.
         # Разрешение внешней передачи этим действием не выдаётся.
         admit(uuid4(), snapshot)
+        if fingerprint is None:
+            return canonical_hash(doc)
         documents.update_manifest(conn, source, updated, new, checksum, now)
         documents.audit_document(conn, version, "document.approve", {
             "previous": raw, "version": str(old), "hash": digest,
             "approved": str(new), "graph": str(graph),
-        }, now)
+        }, now, actor=actor)
     return str(new)

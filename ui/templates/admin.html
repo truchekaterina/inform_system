@@ -1,8 +1,8 @@
 {% extends "base.html" %}
 {% block head %}
 {% if section == 'delivery' %}<meta http-equiv="refresh" content="15">{% endif %}
-<link rel="stylesheet" href="/static/admin.css?v=rules1">
-<script defer src="/static/admin.js?v=rules1"></script>
+<link rel="stylesheet" href="/static/admin.css?v=documents2">
+<script defer src="/static/admin.js?v=documents2"></script>
 {% endblock %}
 {% macro date(value) %}{{ value.strftime('%d.%m.%Y') if value else '—' }}{% endmacro %}
 {# Доверие, наличие индекса и разрешение передачи показываем раздельно. #}{% macro trust(d) %}<span class="tag {{ 'ok' if d.trusted else 'wait' if d.trust == 'Ожидает утверждения' else 'bad' }}">{{ d.trust }}</span>{% endmacro %}
@@ -44,6 +44,29 @@
   <p>Порог серии — {{ policy.n }} за {{ policy.t_seconds }} с · Опасных фраз — {{ policy.phrases|length }}</p>
   {% else %}<p>Нет действующей политики.</p>{% endif %}<a href="/admin?section=policy">Открыть настройки →</a></section>
   {% else %}
+  <details class="card">
+    <summary>Загрузить документ</summary>
+    <form id="upload-document">
+      <p>PDF, DOCX или TXT до 5 МиБ. Извлечённый текст до 16 КиБ. Новая версия сохраняется как черновик.</p>
+      <label>Файл<input name="file" type="file" required accept=".pdf,.docx,.txt"></label>
+      <label>Название<input name="title" required maxlength="200"></label>
+      <label>Код документа<input name="document" required pattern="[a-z0-9._\-]{1,64}" placeholder="access-guide"></label>
+      <label>Версия<input name="version" required pattern="[a-z0-9._\-]{1,32}" value="v1"></label>
+      <label>Источник<select name="source" required>
+        {% for s in sources if s.active and s.manifest_ok %}<option value="{{ s.source_id }}">{{ s.name }}</option>{% endfor %}
+      </select></label>
+      <label>Тема<select name="topic" required>
+        {% for t in topics if t.active %}<option value="{{ t.topic_id }}">{{ t.name }}</option>{% endfor %}
+      </select></label>
+      <label>Подтверждённые факты из документа (для нескольких удерживайте Ctrl)
+        <select name="facts" multiple required size="5">
+        {% for f in facts %}<option value="{{ f.fact_id }}">{{ f.subject }} · {{ f.predicate }} · {{ f.value }} {{ f.unit or '' }} · {{ f.scope }}</option>{% endfor %}
+        </select>
+      </label>
+      <button type="submit">Создать черновик</button>
+      <p role="status" hidden></p>
+    </form>
+  </details>
   {# Список версий уже загружен. Фильтры и страницы обрабатывает admin.js. #}<section class="card">
     <div class="heading"><h2>Версии документов</h2><span id="matches" role="status">{{ documents|length }} из {{ documents|length }}</span></div>
     <div id="filters">
@@ -71,10 +94,6 @@
     <div class="pager" hidden><button id="prev">Назад</button><span id="page"></span><button id="next">Далее</button></div>
     <p id="empty" {% if documents %}hidden{% endif %}>{{ 'Совпадений нет. Измените условия поиска.' if documents else 'В базе знаний пока нет документов.' }}</p>
   </section>
-  <details class="card"><summary>Как добавить документ</summary>
-    <p>Передайте оператору файл PDF, DOCX или TXT в UTF-8 до 5 МиБ. Объём извлечённого текста — до 16 КиБ. Для PDF нужен текстовый слой.</p>
-    <p>Оператор загружает черновик через команду import-document. После индексации требуется отдельная проверка доверия. Передача нового документа во внешний сервис запрещена по умолчанию.</p>
-  </details>
   {% endif %}
 {% elif section == 'sources' %}
   <h1>Источники</h1>
@@ -87,7 +106,7 @@
     <td><small class="mono">{{ s.manifest_version }}</small>{{ 'Хеш совпадает' if s.manifest_ok else 'Ошибка проверки' }}</td>
     <td>{{ date(s.updated_at) }}</td></tr>
   {% else %}<tr><td colspan="6">Источников пока нет.</td></tr>{% endfor %}</tbody></table></section>
-  <p class="hint">Изменения источников и утверждение версий выполняет оператор.</p>
+  <p class="hint">Проверка и утверждение версий доступны в базе знаний. Передача новых версий во внешний сервис по умолчанию запрещена.</p>
 {% elif section == 'policy' %}
 <section class="card">
   <h1>Политика безопасности</h1>

@@ -97,3 +97,8 @@ summary { cursor: pointer; color: var(--accent); font-weight: 600; }
 }
 .rule input[type=checkbox] { width: auto; }
 .rule button, #add-rule, #rule-mode { justify-self: start; align-self: end; }
+
+#upload-document { grid-template-columns: minmax(0,1fr); margin-top: 1rem; }
+#upload-document :is(label, input, select) { min-width: 0; width: 100%; }
+#upload-document button { justify-self: start; }
+#document-actions [hidden] { display: none; }

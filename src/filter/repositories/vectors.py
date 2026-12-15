@@ -6,6 +6,7 @@ from hashlib import sha256
 from uuid import UUID
 
 from psycopg import Connection
+from psycopg.types.json import Jsonb
 
 from src.filter.adapters.e5 import MODEL, REVISION, validate
 from src.filter.domain.chunking import Candidate, fragment_id
@@ -21,7 +22,7 @@ def documents(conn: Connection) -> list[tuple[UUID, str]]:
 
 
 def replace(conn: Connection, version: UUID, body: str, bounds: list[tuple[int, int]],
-            vectors: list[list[float]]) -> None:
+            vectors: list[list[float]], *, actor: UUID | None = None) -> None:
     """Заменяет индекс одной версии в текущей транзакции.
     Пустая разбивка, неверный вектор или изменение оригинала прерывают замену.
     """
@@ -40,6 +41,11 @@ def replace(conn: Connection, version: UUID, body: str, bounds: list[tuple[int, 
                            (version,)).fetchone()
     if current != (body,):
         raise ValueError("Версия изменилась во время индексации")
+    if actor is not None:
+        # Не передаём тело или идентификатор другой версии в отдельных строках.
+        parts = [(str(row[0]), *row[2:5], *row[6:]) for row in rows]
+        conn.execute("SELECT replace_approved_chunks(%s,%s,%s)", (actor, version, Jsonb(parts)))
+        return
     conn.execute("DELETE FROM document_chunks WHERE document_version_id = %s", (version,))
     with conn.cursor() as cur:
         cur.executemany(

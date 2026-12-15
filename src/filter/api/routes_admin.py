@@ -1,9 +1,12 @@
 """HTML и API администратора для каталога, политик и состояния доставки.
 Данные поступают из административного репозитория и сервиса мониторинга.
-Операторское утверждение документов остаётся отдельной командой CLI.
+Загрузка, утверждение и индексация выполняются независимо.
 """
 from __future__ import annotations
 
+from base64 import b64decode
+from contextlib import contextmanager
+from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import UUID
 
@@ -11,7 +14,9 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from src.common.errors import NotFound
+from src.common.errors import DomainDenial, NotFound, ValidationFailed
+from src.filter.adapters.document_text import ImportFailure
+from src.filter.adapters.e5 import local_model
 from src.filter.api.deps import Core, admin_session, get_core, require_page_csrf
 from src.filter.api.security import require_csrf, require_origin
 from src.filter.domain.limits import (
@@ -22,7 +27,11 @@ from src.filter.domain.limits import (
     MIN_SERIES_N,
     MIN_SERIES_T,
 )
+from src.filter.domain.manifest import ChunkKey, SnapshotError
 from src.filter.repositories.accounts import Session
+from src.filter.repositories.snapshot import load_facts, load_graph_version, load_topics
+from src.filter.services.document_import import import_draft
+from src.filter.services.document_review import approve_document, check_document, index_document
 from src.filter.services.monitoring import filter_ready, registry_ready
 
 router = APIRouter()
@@ -51,6 +60,10 @@ def admin_page(request: Request, section: Literal["overview", "knowledge", "sour
     context = {"title": "Администрирование", "account": session.account, "section": section}
     if section in ("overview", "knowledge", "sources"):
         context.update(core.admin.catalog())
+    if section == "knowledge":
+        with core.filter_db.transaction(readonly=True) as conn:
+            context["topics"] = load_topics(conn)
+            context["facts"] = load_facts(conn, load_graph_version(conn), datetime.now(UTC))
     if section in ("overview", "delivery"):
         context["ready"] = filter_ready(core.settings, core.filter_db)
         context["registry"] = registry_ready(core.settings)
@@ -158,3 +171,75 @@ def _policy_view(policy: dict[str, Any]) -> dict[str, Any]:
             "predicate_specs": policy["predicate_specs"],
             "content_hash": policy["content_hash"],
             "active": policy.get("active", True)}
+
+
+class Upload(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    name: str = Field(max_length=255)
+    content: str
+    source: str
+    document: str
+    version: str
+    title: str
+    topic: str
+    facts: list[str] = Field(min_length=1, max_length=64)
+
+
+class Approval(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+def document_actor(request: Request, session: Session = Depends(admin_session),
+                   core: Core = Depends(get_core)) -> UUID:
+    require_origin(request, core.settings.app_origin)
+    require_csrf(request, session, core.auth)
+    return session.account.user_id
+
+
+@contextmanager
+def document_errors():
+    try:
+        yield
+    except ImportFailure as exc:
+        raise ValidationFailed(str(exc)) from None
+    except DomainDenial as exc:
+        message = ("Обнаружена запрещённая фраза." if exc.reason_code == "danger_phrase"
+                   else "Проверка происхождения или фактов графа не пройдена.")
+        raise ValidationFailed(message) from None
+    except (SnapshotError, ValueError):
+        raise ValidationFailed("Проверьте файл, источник и выбранные факты.") from None
+
+
+@router.post("/api/v1/documents", status_code=201)
+def upload_document(payload: Upload, actor: UUID = Depends(document_actor), core: Core = Depends(get_core)):
+    # Значения утверждений берём только из текущего графа, не из формы.
+    with document_errors(), core.filter_db.transaction(readonly=True, isolation="REPEATABLE READ") as conn:
+        facts = load_facts(conn, load_graph_version(conn), datetime.now(UTC))
+        claims = [dict(subject=f.subject, predicate=f.predicate, value=f.value, unit=f.unit, scope=f.scope)
+                  for f in facts if f.fact_id in payload.facts]
+        if len(claims) != len(payload.facts):
+            raise ValidationFailed("Выберите действующие факты без повторов.")
+    with document_errors():
+        key = ChunkKey(payload.source, payload.document, payload.version)
+        return import_draft(core.filter_db, key, payload.topic, payload.title, payload.name,
+                            b64decode(payload.content, validate=True), claims=claims, actor=actor)
+
+
+@router.post("/api/v1/documents/{version}/check")
+def check_version(version: UUID, actor: UUID = Depends(document_actor), core: Core = Depends(get_core)):
+    with document_errors():
+        return {"fingerprint": check_document(core.filter_db, version)}
+
+
+@router.post("/api/v1/documents/{version}/approve")
+def approve_version(version: UUID, payload: Approval, actor: UUID = Depends(document_actor),
+                    core: Core = Depends(get_core)):
+    with document_errors():
+        return {"manifest": approve_document(core.filter_db, version, payload.fingerprint, actor=actor)}
+
+
+@router.post("/api/v1/documents/{version}/index")
+def index_version(version: UUID, actor: UUID = Depends(document_actor), core: Core = Depends(get_core)):
+    with document_errors():
+        return {"chunks": index_document(core.filter_db, version, local_model(), actor=actor)}
