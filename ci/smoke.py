@@ -88,17 +88,16 @@ def exercise(client, role, password, refusal):
     else:
         event = next(e for e in check(client, JOURNAL).json()["items"] if e["request_id"] == refusal)
         path = "/" + event["event_id"]
-        if role == "specialist":
-            try:
-                for _ in range(20):
-                    state = check(client, JOURNAL + path + "/delivery").json()
-                    if state["state"] == "pending" and state["attempt_count"] >= 1:
-                        break
-                    time.sleep(0.5)
-                else:
-                    raise RuntimeError("Не подтверждена отложенная доставка")
-            finally:
-                subprocess.run(["docker", "compose", "start", "registry"], check=True)
+        try:
+            for _ in range(20):
+                state = check(client, JOURNAL + path + "/delivery").json()
+                if state["state"] == "pending" and state["attempt_count"] >= 1:
+                    break
+                time.sleep(0.5)
+            else:
+                raise RuntimeError("Не подтверждена отложенная доставка")
+        finally:
+            subprocess.run(["docker", "compose", "start", "registry"], check=True)
         check(client, "/journal" + path)
         for _ in range(30):
             state = check(client, JOURNAL + path + "/delivery").json()

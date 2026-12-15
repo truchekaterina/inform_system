@@ -23,7 +23,7 @@
 Рабочая среда — Windows, Docker Desktop и WSL. Filter использует локальную E5 на CPU
 (ONNX Runtime), точный поиск pgvector и граф RDFLib. Для генерации доступны
 TemplateModel и DeepSeek. [Карта проекта и 13 сценариев](docs/PROJECT_MAP.md) · [Базы данных и миграции](docs/DATABASE.md). Схема и алгоритмы в [путеводителе](docs/CODE_GUIDE.md).
-[Инструкция для пяти ролей](docs/USER_GUIDE.md) · [Защита](docs/DEMO_GUIDE.md) ·
+[Инструкция для трёх ролей](docs/USER_GUIDE.md) · [Защита](docs/DEMO_GUIDE.md) ·
 [Журнал испытаний](docs/TEST_LOG.md) · [Трассировка](docs/traceability.md).
 
 [CI/CD и безопасность выпуска](docs/CI_CD.md) — автоматические тесты с реальной E5, проверка секретов,
@@ -62,7 +62,7 @@ docker compose config --quiet
 .\scripts\backup.ps1
 docker compose build filter
 docker compose run --rm --no-deps migrate
-docker compose up -d --no-deps --force-recreate --wait worker filter
+docker compose up -d --no-deps --force-recreate --wait registry worker filter
 docker compose ps
 ```
 
@@ -73,8 +73,8 @@ docker compose ps
 
 [Вход](https://localhost:8443/login) · [Чат](https://localhost:8443/chat) ·
 [Журнал](https://localhost:8443/journal) · [Управление](https://localhost:8443/admin).
-Импорт PDF/DOCX/TXT выполняет оператор через `cli import-document` с отдельным утверждением.
-Сотрудник задаёт вопрос, специалист проверяет доставку отказа, аудитор сверяет историю,
+Администратор загружает PDF/DOCX/TXT в «Базе знаний», проверяет, утверждает и индексирует версию.
+Сотрудник задаёт вопрос, специалист проверяет доставку отказа, хеш и историю,
 администратор просматривает каталог и меняет политику.
 
 Интерфейс — https://localhost:8443. Демонстрационные учётные записи создаёт
@@ -119,11 +119,11 @@ python -m pytest tests/unit tests/integration tests/system -q
   подтверждения, замены вопроса или перезагрузки. Перед новой отправкой проверьте историю.
 - Вопрос маскируется от чувствительных маркеров до записи в сообщение и карточку; при
   недоступной политике сохраняется нейтральный текст вместо вопроса.
-- Тему определяет сервер по первому результату E5. При пустой выдаче — other и no_context.
+- Тему определяет сервер по первому результату E5. При пустой выдаче тема other. Чувствительный вопрос блокируется даже без результатов поиска.
 - Сообщения, оставшиеся в `generating` после остановки процесса, закрываются при старте
   Filter событием `technical_error` и задачей очереди.
 - Изменение политики требует `expected_version_id`: устаревшая форма получает 409.
-  Доверенные источники меняет только операторский CLI (новая версия manifest и аудит).
+  При утверждении документа создаётся новая версия manifest и запись аудита.
 - Сессионная cookie — `HttpOnly`, `Secure`, `SameSite=Strict`; изменяющие запросы
   требуют точного `Origin`, отсутствие заголовка и `Origin: null` отклоняются.
 - Размер тела запроса ограничивается и по `Content-Length`, и по фактически полученным
@@ -144,11 +144,11 @@ python -m pytest tests/unit tests/integration tests/system -q
 | `GET /api/v1/chat/operation` | сотрудник | Состояние по своему `Idempotency-Key`, для неизвестного ключа 404 |
 | `GET /api/v1/chat/messages` | сотрудник | своя история: `limit`, `offset` |
 | `GET /api/v1/chat/messages/{id}` | сотрудник | своя реплика, для чужой — 404 |
-| `GET /api/v1/journal`, `/{id}`, `/{id}/phrases`, `/{id}/delivery` | проверяющий | события, карточка, история L4, доставка |
+| `GET /api/v1/journal`, `/{id}`, `/{id}/phrases`, `/{id}/delivery` | специалист ИБ | события, карточка, история L4, доставка |
 | `POST /api/v1/journal/{id}/review` | специалист ИБ | взять в работу или закрыть своё событие |
-| `GET /api/v1/journal/summary` | специалист и аудитор | сводка |
+| `GET /api/v1/journal/summary` | специалист | сводка |
 | `POST /api/v1/journal/{id}/inspect` | специалист | проверка попыток с записью аудита |
-| `GET /api/v1/monitoring/status` | специалист, аудитор, админ | сводка |
+| `GET /api/v1/monitoring/status` | специалист, админ | сводка |
 | `GET/PUT /api/v1/rules`, `GET /api/v1/rules/versions[/{id}]` | админ | активная политика и версии |
 | `GET /api/v1/sources`, `/documents`, `/knowledge/facts` | админ | доверенные данные без текстов |
 | `GET /healthz`, `/readyz` | локально | проверки живости и готовности |

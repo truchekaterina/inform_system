@@ -134,6 +134,26 @@ async function admin(page) {
   await doc.first().click();
   await page.waitForURL("**/admin/documents/*");
   await layout(page);
+  stage = "document-upload";
+  await page.goto("/admin?section=knowledge");
+  await page.locator("summary").filter({hasText: "Загрузить документ"}).click();
+  const upload = page.locator("#upload-document");
+  await upload.locator("[name=file]").setInputFiles({name: "guide.txt", mimeType: "text/plain",
+    buffer: Buffer.from("Срок оформления пропуска — 3 дня после подачи заявления в кадровый отдел.")});
+  await upload.locator("[name=title]").fill("Справка о пропуске");
+  await upload.locator("[name=document]").fill("web-guide");
+  await upload.locator("[name=topic]").selectOption("access");
+  const fact = upload.locator("[name=facts] option").filter({hasText: "access · deadline_days"}).first();
+  await upload.locator("[name=facts]").selectOption(await fact.getAttribute("value"));
+  await layout(page);
+  await upload.locator("button").click();
+  await page.waitForURL("**/admin/documents/*");
+  stage = "document-check";
+  await page.click('[data-action="check"]');
+  await page.click('[data-action="approve"]');
+  stage = "document-index";
+  await page.click('[data-action="index"]');
+  await page.getByRole("button", {name: "Обновить индекс"}).waitFor();
   stage = "policy";
   await page.goto("/admin?section=policy");
   await page.click("#add-rule");

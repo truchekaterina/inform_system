@@ -47,7 +47,7 @@ def junit():
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
         print(text, file=summary)
     print(text)
-    if passed < 494 or any(counts.values()) or not {"system", "integration", "unit"} <= groups:
+    if passed < 497 or any(counts.values()) or not {"system", "integration", "unit"} <= groups:
         sys.exit(1)
 
 

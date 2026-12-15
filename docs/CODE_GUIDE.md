@@ -131,7 +131,7 @@ L4 и `topic_burst`. История L4 ограничена числом и ра
 при корректно пересчитанном хеше вызывает конфликт HTTP 409.
 
 В `api/deps.py` права разделены между `employee_session` (чат), `journal_session`
-(специалист и аудитор), `admin_session` и `monitoring_session`. Вход через
+(специалист), `admin_session` и `monitoring_session`. Вход через
 `/api/v1/auth/login` и HTML использует один сервис.
 
 `repositories/snapshot.py` проверяет SHA-256 всего manifest. Для исторического
