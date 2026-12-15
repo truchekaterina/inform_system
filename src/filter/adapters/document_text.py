@@ -12,9 +12,8 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 from defusedxml.ElementTree import fromstring
 
-from src.filter.domain.limits import MAX_DOCUMENT_BYTES
+from src.filter.domain.limits import MAX_DOCUMENT_BYTES, MAX_UPLOAD, format_bytes
 
-MAX_UPLOAD = 5 * 1024 * 1024
 MAX_UNPACKED = 16 * 1024 * 1024
 MAX_PAGES = 60
 PARSE_TIMEOUT = 15
@@ -28,7 +27,7 @@ class ImportFailure(ValueError):
 
 def _check_size(text: str) -> None:
     if len(text.encode("utf-8")) > MAX_DOCUMENT_BYTES:
-        raise ImportFailure("Извлечённый текст превышает 16 КиБ.")
+        raise ImportFailure(f"Извлечённый текст превышает {format_bytes(MAX_DOCUMENT_BYTES)}.")
 
 
 def _docx(data: bytes) -> str:
@@ -109,7 +108,7 @@ def extract(name: str, data: bytes) -> str:
     Недопустимый ввод преобразуется в ошибку импорта.
     """
     if not data or len(data) > MAX_UPLOAD:
-        raise ImportFailure("Файл пуст или превышает 5 МиБ.")
+        raise ImportFailure(f"Файл пуст или превышает {format_bytes(MAX_UPLOAD)}.")
     if not re.fullmatch(r"[\w ()-][\w ().-]{0,150}\.(pdf|docx|txt)", name, re.I):
         raise ImportFailure("Укажите имя без пути с расширением PDF, DOCX или TXT.")
     ext = name.rsplit(".", 1)[1].lower()
@@ -136,7 +135,7 @@ def extract(name: str, data: bytes) -> str:
 def read_upload(name: str, data: bytes) -> str:
     """Парсер работает отдельно от CLI, с ограничением времени и без параметров подключения."""
     if len(data) > MAX_UPLOAD:
-        raise ImportFailure("Размер файла превышает 5 МиБ.")
+        raise ImportFailure(f"Размер файла превышает {format_bytes(MAX_UPLOAD)}.")
     try:
         # run убивает и дожидается дочернего процесса по тайм-ауту. Запускаем
         # текущий Python без оболочки, передаём имя отдельным аргументом.

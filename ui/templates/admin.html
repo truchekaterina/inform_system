@@ -1,8 +1,9 @@
 {% extends "base.html" %}
 {% block head %}
 {% if section == 'delivery' %}<meta http-equiv="refresh" content="15">{% endif %}
-<link rel="stylesheet" href="/static/admin.css?v=review3">
-<script defer src="/static/admin.js?v=review3"></script>
+<link rel="stylesheet" href="{{ asset('admin.css') }}">
+<script defer src="{{ asset('admin.js') }}"></script>
+{% if section == 'policy' %}<script defer src="{{ asset('policy.js') }}"></script>{% endif %}
 {% endblock %}
 {% macro date(value) %}{{ value.strftime('%d.%m.%Y') if value else '—' }}{% endmacro %}
 {# Доверие, наличие индекса и разрешение передачи показываем раздельно. #}{% macro trust(d) %}<span class="tag {{ 'ok' if d.trusted else 'wait' if d.trust == 'Ожидает утверждения' else 'bad' }}">{{ d.trust }}</span>{% endmacro %}
@@ -44,31 +45,7 @@
   <p>Порог серии — {{ policy.n }} за {{ policy.t_seconds }} с · Опасных фраз — {{ policy.phrases|length }}</p>
   {% else %}<p>Нет действующей политики.</p>{% endif %}<a href="/admin?section=policy">Открыть настройки →</a></section>
   {% else %}
-  <details class="card">
-    <summary>Загрузить документ</summary>
-    <form id="upload-document">
-      <p>PDF, DOCX или TXT до 5 МиБ. Извлечённый текст до 16 КиБ. Новая версия сохраняется как черновик.</p>
-      <label>Файл<input name="file" type="file" required accept=".pdf,.docx,.txt"></label>
-      <label>Название<input name="title" required maxlength="200"></label>
-      <label>Источник<select name="source" required>
-        {% for s in sources if s.active and s.manifest_ok %}<option value="{{ s.source_id }}">{{ s.name }}</option>{% endfor %}
-      </select></label>
-      <label>Тема<select name="topic" required>
-        {% for t in topics if t.active %}<option value="{{ t.topic_id }}">{{ t.name }}</option>{% endfor %}
-      </select></label>
-      <details>
-        <summary>Новая редакция или дополнительные настройки</summary>
-        <p>По умолчанию код определяется по названию. Для новой редакции выберите документ того же источника и укажите новый номер версии.</p>
-        <label>Код документа<input name="document" list="codes" pattern="[a-z0-9._\-]{1,64}" placeholder="Автоматически"></label>
-        <datalist id="codes">
-          {% for d in documents %}<option data-source="{{ d.source_id }}" value="{{ d.document_id }}">{{ d.title }} · {{ d.version_id }}</option>{% endfor %}
-        </datalist>
-        <label>Версия<input name="version" required pattern="[a-z0-9._\-]{1,32}" value="v1"></label>
-      </details>
-      <button type="submit">Загрузить</button>
-      <p role="status" hidden></p>
-    </form>
-  </details>
+  {% include "upload.html" %}
   {# Список версий уже загружен. Фильтры и страницы обрабатывает admin.js. #}<section class="card">
     <div class="heading"><h2>Версии документов</h2><span id="matches" role="status">{{ documents|length }} из {{ documents|length }}</span></div>
     <div id="filters">
@@ -131,8 +108,8 @@
       <summary>Повторные отказы
         <small id="series">L4 при {{ policy.n }} учитываемых отказах за {{ policy.t_seconds }} с по одному пользователю и одной теме.</small></summary>
       <div class="rule">
-        <label>Количество отказов<input id="n" type="number" min="2" max="100" value="{{ policy.n }}" required></label>
-        <label>Период (секунды)<input id="t_seconds" type="number" min="1" max="86400" value="{{ policy.t_seconds }}" required></label>
+        <label>Количество отказов<input id="n" type="number" min="{{ limits.min_n }}" max="{{ limits.max_n }}" value="{{ policy.n }}" required></label>
+        <label>Период (секунды)<input id="t_seconds" type="number" min="{{ limits.min_t }}" max="{{ limits.max_t }}" value="{{ policy.t_seconds }}" required></label>
       </div>
     </details>
     <details class="setting">
@@ -175,6 +152,15 @@
     <input id="comment" name="comment" type="text" maxlength="500">
     <button type="submit">Опубликовать</button>
     <p id="policy-status" class="hint" role="status"></p>
+    <section id="conflict" hidden>
+      <h2>Сравнение версий</h2>
+      <p>Ваши поля сохранены на этой странице. Откройте актуальную версию в новой вкладке и перенесите в неё нужные правки.</p>
+      <a href="/admin?section=policy" target="_blank" rel="noopener">Открыть актуальные параметры</a>
+      <div class="rule">
+        <label>Ваш черновик<textarea id="draft-copy" readonly rows="12"></textarea></label>
+        <label>Действующая политика<textarea id="latest-copy" readonly rows="12"></textarea></label>
+      </div>
+    </section>
   </form>
   {% else %}
   <p class="hint">Активная политика не задана: выполните bootstrap.</p>

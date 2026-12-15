@@ -6,7 +6,7 @@ from getpass import getpass
 
 import httpx
 from src.common.config import Settings
-from src.filter.repositories.turns import DEFAULT_VISIBLE, NO_CONTEXT
+from src.filter.domain.replies import DEFAULT_VISIBLE, NO_CONTEXT
 
 
 def main() -> int:

@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
 from pathlib import Path
 
 import psycopg
-from psycopg import pq
 
 ROOT = Path(__file__).resolve().parents[1]
 SQL_DIR = ROOT / "sql"
@@ -24,24 +24,33 @@ class MigrationError(RuntimeError):
     pass
 
 
+def _body(sql: str) -> str:
+    """Снимаем только внешнюю пару старых файлов. BEGIN внутри PL/pgSQL остаётся."""
+    start = re.match(r"\s*(?:--[^\n]*\n\s*)*BEGIN\s*;", sql, re.I)
+    end = re.search(r"\bCOMMIT\s*;\s*\Z", sql, re.I | re.M)
+    if start and end:
+        sql = sql[start.end():end.start()]
+    if re.search(r"(?:^|;)\s*(?:BEGIN|COMMIT|ROLLBACK|START TRANSACTION)\s*;", sql, re.I | re.M):
+        raise MigrationError("Внутреннее управление транзакцией в миграции запрещено")
+    return sql
+
+
 def apply(conninfo: str, folder: Path, label: str) -> list[str]:
-    """Применяет файлы по порядку, пропуская имена из schema_migrations.
-    Журнал хранит имена и время, поэтому изменение уже применённого SQL
-    не обновит существующую базу. Для изменений нужен новый файл.
-    """
-    applied: list[str] = []
+    """Блокировка соединения действует между файлами и снимается при разрыве связи."""
+    applied = []
     with psycopg.connect(conninfo, autocommit=True) as conn:
+        conn.execute("SELECT pg_advisory_lock(7401006)")
         conn.execute(LEDGER)
         done = {row[0] for row in conn.execute("SELECT name FROM schema_migrations")}
         for path in sorted(folder.glob("*.sql")):
             if path.name in done:
                 continue
-            sql = path.read_text(encoding="utf-8")
-            result = conn.pgconn.exec_(sql.encode("utf-8"))
-            if result.status != pq.ExecStatus.COMMAND_OK:
-                message = result.error_message.decode("utf-8", "replace")
-                raise MigrationError(f"{label}/{path.name}: {message}")
-            conn.execute("INSERT INTO schema_migrations (name) VALUES (%s)", (path.name,))
+            try:
+                with conn.transaction():
+                    conn.execute(_body(path.read_text(encoding="utf-8")))
+                    conn.execute("INSERT INTO schema_migrations (name) VALUES (%s)", (path.name,))
+            except psycopg.Error as exc:
+                raise MigrationError(f"{label}/{path.name}: {exc.__class__.__name__}") from exc
             applied.append(f"{label}/{path.name}")
     return applied
 

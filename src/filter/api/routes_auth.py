@@ -15,9 +15,9 @@ from src.filter.api.security import (
     accepts_html,
     clear_session_cookies,
     optional_session,
-    require_csrf,
     require_origin,
     set_session_cookies,
+    verify_mutation,
 )
 from src.filter.repositories.accounts import Session
 
@@ -110,8 +110,7 @@ def me_api(request: Request, session: Session = Depends(current_session),
 def logout_api(request: Request, session: Session = Depends(current_session),
                core: Core = Depends(get_core)):
     """После проверок запроса отзывает сессию на сервере и удаляет cookie."""
-    require_origin(request, core.settings.app_origin)
-    require_csrf(request, session, core.auth)
+    verify_mutation(request, session, core.auth, core.settings.app_origin)
     core.auth.logout(request.cookies.get(SESSION_COOKIE))
     response = Response(status_code=204)
     clear_session_cookies(response)

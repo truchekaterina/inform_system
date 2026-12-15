@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ title }} — Вывод → Реестр</title>
-  <link rel="stylesheet" href="/static/app.css?v=review1">
+  <link rel="stylesheet" href="{{ asset('app.css') }}">
   {% block head %}{% endblock %}
 </head>
-<body>
+<body data-refusal="{{ reply_texts.refusal }}" data-no-context="{{ reply_texts.no_context }}" data-technical="{{ reply_texts.technical }}">
 <header class="top">
   <span class="brand">ИС «Вывод → Реестр»</span>
   {# Ссылки зависят от роли. Сервер повторно проверяет права при каждом переходе. #}{% if account %}
@@ -26,6 +26,6 @@
   {% block content %}{% endblock %}
 </main>
 <footer>Демонстрационный контур. Все обращения проходят предгенерационную проверку.</footer>
-<script src="/static/app.js?v=roles2"></script>
+<script src="{{ asset('app.js') }}"></script>
 </body>
 </html>

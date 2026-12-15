@@ -125,3 +125,7 @@ details[open] > summary { margin-bottom: .75rem; }
 #facts input, .rule input[type=checkbox] { width: 1rem; height: 1rem; flex: none; }
 #policy-form [hidden] { display: none; }
 #policy-form > *, #document-actions, #upload-document > * { min-width: 0; }
+.replacement { display: flex; align-items: baseline; gap: .6rem; margin-bottom: 1rem; }
+.replacement input { flex: none; width: auto; }
+#conflict { border-left: 3px solid var(--accent); padding-left: 1rem; }
+#conflict .rule { margin-top: 1rem; border: 0; }

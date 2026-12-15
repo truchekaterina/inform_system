@@ -21,7 +21,7 @@ from src.filter.api.deps import (
     monitoring_session,
     require_page_csrf,
 )
-from src.filter.api.security import require_csrf, require_origin
+from src.filter.api.security import verify_mutation
 from src.filter.repositories.accounts import Session
 from src.filter.repositories.journal import EventFilters
 from src.filter.services.monitoring import registry_ready
@@ -78,8 +78,7 @@ def event_page(event_id: UUID, request: Request,
 def inspect_delivery(event_id: UUID, request: Request,
                      session: Session = Depends(journal_session), core: Core = Depends(get_core)):
     """Фиксирует осмотр только от имени специалиста. Обычное чтение карточки аудит не создаёт."""
-    require_origin(request, core.settings.app_origin)
-    require_csrf(request, session, core.auth)
+    verify_mutation(request, session, core.auth, core.settings.app_origin)
     _detail(core, event_id)
     attempts = core.journal.calls(event_id, 100, 0)
     core.journal.record_inspection(event_id, session.account.user_id)
@@ -101,8 +100,7 @@ class CloseReview(BaseModel):
 @router.post("/api/v1/journal/{event_id}/review")
 def review_event(event_id: UUID, request: Request, payload: StartReview | CloseReview,
                  session: Session = Depends(journal_session), core: Core = Depends(get_core)):
-    require_origin(request, core.settings.app_origin)
-    require_csrf(request, session, core.auth)
+    verify_mutation(request, session, core.auth, core.settings.app_origin)
     if isinstance(payload, CloseReview):
         core.journal.review(event_id, session.account.user_id, result=payload.result,
                             comment=payload.comment)

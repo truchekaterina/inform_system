@@ -5,11 +5,10 @@
 """
 from __future__ import annotations
 
-from datetime import UTC, datetime
-
 from fastapi import Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware
 
+from src.common.clock import utcnow
 from src.common.errors import Forbidden, Unauthorized
 from src.filter.repositories.accounts import Session
 from src.filter.services.auth import AuthService, SessionBundle
@@ -23,7 +22,7 @@ SESSION_SAMESITE = "strict"
 
 def set_session_cookies(response: Response, bundle: SessionBundle) -> None:
     """Разделяет закрытый от JavaScript токен сессии и доступный клиенту CSRF-токен."""
-    remaining = int((bundle.session.expires_at - datetime.now(UTC)).total_seconds())
+    remaining = int((bundle.session.expires_at - utcnow()).total_seconds())
     response.set_cookie(SESSION_COOKIE, bundle.token, max_age=max(remaining, 1),
                         httponly=True, secure=True, samesite=SESSION_SAMESITE,
                         path=SESSION_COOKIE_PATH)
@@ -80,6 +79,13 @@ def require_origin(request: Request, allowed: str) -> None:
     origin = request.headers.get("origin")
     if origin is None or origin == "null" or origin != allowed:
         raise Forbidden("Недопустимый источник запроса")
+
+
+def verify_mutation(request: Request, session: Session, auth: AuthService,
+                    allowed_origin: str) -> None:
+    """Единая проверка изменяющего запроса из браузера: сначала Origin, затем CSRF."""
+    require_origin(request, allowed_origin)
+    require_csrf(request, session, auth)
 
 
 def accepts_html(request: Request) -> bool:

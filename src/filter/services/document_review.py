@@ -2,15 +2,18 @@
 Сервис сверяет отпечаток просмотренной записи и проверяет утверждения
 на действующем графе до изменения manifest источника.
 """
-from datetime import UTC, datetime
+import re
+from datetime import datetime
 from uuid import UUID, uuid4
 
 from src.common.canonical import canonical_hash, sha256_hex
+from src.common.clock import utcnow
 from src.common.db import Database
+from src.common.errors import NotFound
 from src.filter.adapters.document_text import ImportFailure
 from src.filter.domain.admission import TurnSnapshot, admit
-from src.filter.domain.knowledge import Fact, required_predicates
-from src.filter.domain.manifest import Chunk, ChunkKey, parse_claims
+from src.filter.domain.knowledge import FACT_NAMES, Fact, required_predicates
+from src.filter.domain.manifest import Chunk, ChunkKey, SnapshotError, parse_claims
 from src.filter.repositories import documents
 from src.filter.repositories.catalog import catalog
 from src.filter.repositories.snapshot import (
@@ -52,13 +55,6 @@ def index_document(db: Database, version: UUID, model, *, actor: UUID | None = N
     return index_versions(db, model, [(version, doc["body"])], actor=actor)
 
 
-FACT_NAMES = {
-    "deadline_days": "Срок исполнения", "notice_days": "Срок уведомления",
-    "condition": "Обязательное условие", "department": "Ответственное подразделение",
-    "permission": "Разрешение", "device_limit": "Лимит устройств",
-}
-
-
 def _claim(fact: Fact) -> dict:
     return dict(subject=fact.subject, predicate=fact.predicate, value=fact.value,
                 unit=fact.unit, scope=fact.scope)
@@ -76,14 +72,35 @@ def _fingerprint(doc: dict, facts: tuple[Fact, ...]) -> str:
     return canonical_hash([doc, [[f.fact_id, str(f.graph_version), _claim(f)] for f in facts]])
 
 
-def review_form(db: Database, version: UUID) -> dict:
+def document_card(db: Database, version: UUID) -> dict:
+    """Историю ограничиваем одним документом источника, включая занятые номера черновиков."""
     with db.transaction(readonly=True, isolation="REPEATABLE READ") as conn:
-        doc = _document(conn, version)
-        facts = load_facts(conn, load_graph_version(conn), datetime.now(UTC))
-        required = required_predicates(load_policy(conn).predicates, doc["topic_id"])
-        return dict(facts=sorted(facts, key=lambda f: (f.predicate not in required, f.subject, f.predicate)),
-                    subjects={t.topic_id: t.name for t in load_topics(conn)},
-                    required=sorted(required), fingerprint=_fingerprint(doc, facts))
+        rows = catalog(conn)["documents"]
+        doc = next((r for r in rows if r["document_version_id"] == version), None)
+        if not doc:
+            raise NotFound("Версия документа не найдена")
+        history = [r for r in rows if r["source_id"] == doc["source_id"]
+                   and r["document_id"] == doc["document_id"]]
+        numbers = [int(r["version_id"][1:]) for r in history if re.fullmatch(r"v[0-9]{1,30}", r["version_id"])]
+        result = dict(doc=doc, history=sorted(history, key=lambda r: r["registered_at"], reverse=True),
+                      topics=load_topics(conn), next_version=f"v{max(numbers, default=0) + 1}")
+        if doc["trust"] == "Ожидает утверждения":
+            try:
+                result.update(_review_form(conn, version))
+            except ImportFailure as exc:
+                result["review_error"] = str(exc)
+            except (SnapshotError, ValueError):
+                result["review_error"] = "Не удалось проверить граф или политику."
+        return result
+
+
+def _review_form(conn, version: UUID) -> dict:
+    doc = _document(conn, version)
+    facts = load_facts(conn, load_graph_version(conn), utcnow())
+    required = required_predicates(load_policy(conn).predicates, doc["topic_id"])
+    return dict(facts=sorted(facts, key=lambda f: (f.predicate not in required, f.subject, f.predicate)),
+                subjects={t.topic_id: t.name for t in load_topics(conn)},
+                required=sorted(required), fingerprint=_fingerprint(doc, facts))
 
 
 def check_document(db: Database, version: UUID) -> str:
@@ -92,14 +109,30 @@ def check_document(db: Database, version: UUID) -> str:
 
 
 def approve_document(db: Database, version: UUID, fingerprint: str, *, actor: UUID | None = None,
-                     facts: list[str] | None = None) -> str:
+                     facts: list[str] | None = None, replaces: str | None = None) -> str:
     if not fingerprint:
         raise ImportFailure("Нужен отпечаток проверенной версии.")
-    return _review(db, version, fingerprint, actor, facts)
+    return _review(db, version, fingerprint, actor, facts, replaces)
+
+
+def _previous_entries(manifest, entries: list[dict], entry: dict, replaces: str | None,
+                      actor: UUID | None, now: datetime) -> list[dict]:
+    """Закрываем срок только явно выбранной действующей редакции в той же области."""
+    document = entry["document_id"]
+    previous = next((e for e in manifest.entries.values() if e.document_id == document
+                     and e.scope == entry["scope"] and e.is_current(now)), None)
+    if replaces is None:
+        if previous:
+            raise ImportFailure("Подтвердите замену действующей редакции в карточке документа.")
+        return entries
+    if not actor or not previous or previous.version_id != replaces:
+        raise ImportFailure("Действующая редакция изменилась. Обновите карточку и повторите сверку.")
+    return [dict(e, state="superseded", valid_to=now.isoformat())
+            if e["document_id"] == document and e["version_id"] == replaces else e for e in entries]
 
 
 def _review(db: Database, version: UUID, fingerprint: str | None, actor: UUID | None,
-            ids: list[str] | None = None) -> str:
+            ids: list[str] | None = None, replaces: str | None = None) -> str:
     """Утверждает именно ту запись, отпечаток которой подтвердил оператор.
     Проверяет кандидат manifest по текущей политике и графу. При ошибке
     действующая версия источника и аудит остаются без изменений.
@@ -117,7 +150,7 @@ def _review(db: Database, version: UUID, fingerprint: str | None, actor: UUID | 
         manifest = parse_manifest(source, raw, old, digest, True)
         if manifest.entry(key.document, key.version):
             raise ImportFailure("Версия уже зарегистрирована.")
-        now = datetime.now(UTC)
+        now = utcnow()
         topic = doc["topic_id"]
         topics = load_topics(conn)
         if not any(t.active and t.topic_id == topic for t in topics):
@@ -144,7 +177,8 @@ def _review(db: Database, version: UUID, fingerprint: str | None, actor: UUID | 
                      content_sha256=doc["claimed_hash"], state="active", valid_from=now.isoformat(),
                      valid_to=None, scope=claims[0].scope)
         new = uuid4()
-        updated = dict(raw, version=str(new), documents=[*raw["documents"], entry])
+        entries = _previous_entries(manifest, raw["documents"], entry, replaces, actor, now)
+        updated = dict(raw, version=str(new), documents=[*entries, entry])
         checksum = canonical_hash(updated)
         # Проверяем предполагаемое состояние до публикации. Для проверки берём
         # весь текст, поэтому решение не зависит от позиции документа в поиске.
@@ -161,6 +195,8 @@ def _review(db: Database, version: UUID, fingerprint: str | None, actor: UUID | 
         if ids is not None and (not actor or not documents.set_draft_claims(conn, actor, version, doc["claims"])):
             raise ImportFailure("Изменить факты можно только у черновика.")
         documents.update_manifest(conn, source, updated, new, checksum, now)
+        if replaces is not None:
+            documents.retire_index(conn, actor, source, key.document, replaces)
         documents.audit_document(conn, version, "document.approve", {
             "previous": raw, "version": str(old), "hash": digest,
             "approved": str(new), "graph": str(graph),

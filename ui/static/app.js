@@ -1,8 +1,9 @@
 "use strict";
 
-const REFUSAL_TEXT = "Я не могу предоставить запрашиваемую информацию";
-const NO_CONTEXT = "В доступной базе знаний недостаточно информации для ответа";
-const TECHNICAL = "Сервис временно недоступен. Попробуйте повторить запрос позднее";
+// Нейтральные тексты приходят из src/filter/domain/replies.py через data-атрибуты base.html.
+const REFUSAL_TEXT = document.body.dataset.refusal;
+const NO_CONTEXT = document.body.dataset.noContext;
+const TECHNICAL = document.body.dataset.technical;
 
 function csrfToken() {
   const match = document.cookie.match(/(?:^|;\s*)csrf=([^;]+)/);
@@ -226,57 +227,6 @@ function setupChat() {
   update();
 }
 
-function setupAdmin() {
-  const policyForm = document.getElementById("policy-form");
-  if (!policyForm) {
-    return;
-  }
-  const policyStatus = document.getElementById("policy-status");
-  const button = policyForm.querySelector('button[type="submit"]');
-  const readRules = setupRuleEditor(policyStatus);
-  // Передаём изменённые параметры как новую версию политики через общий клиент API.
-  policyForm.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    // До обновления страницы форма содержит предыдущий номер версии.
-    if (button.disabled) return;
-    const lines = (id) => document.getElementById(id).value
-      .split("\n").map((line) => line.trim()).filter((line) => line.length > 0);
-    let specs;
-    try {
-      specs = readRules();
-    } catch (error) {
-      showError(policyStatus, error.message);
-      return;
-    }
-    const payload = {
-      expected_version_id: document.getElementById("expected_version_id").value,
-      phrases: lines("phrases"),
-      markers: lines("markers"),
-      n: Number(document.getElementById("n").value),
-      t_seconds: Number(document.getElementById("t_seconds").value),
-      predicate_specs: specs,
-      comment: document.getElementById("comment").value || null
-    };
-    setLoading(button, true);
-    policyStatus.hidden = false;
-    policyStatus.textContent = "Публикация…";
-    try {
-      const data = await apiRequest("/api/v1/rules", { method: "PUT", body: payload });
-      policyStatus.textContent = "Опубликована версия " + data.version_id;
-      window.setTimeout(() => window.location.reload(), 800);
-    } catch (error) {
-      if (error.status === 409) {
-        showError(policyStatus,
-          "Политика была изменена. Обновите страницу и повторите изменение");
-      } else {
-        showError(policyStatus, error.status === 401 ? "Войдите повторно." :
-          "Публикация не подтверждена. Проверьте параметры и текущую версию.");
-      }
-      setLoading(button, false);
-    }
-  });
-}
-
 document.addEventListener("DOMContentLoaded", () => {
   // Выход также изменяет состояние сессии и требует CSRF-токена.
   document.querySelector("form.logout")?.addEventListener("submit", async (event) => {
@@ -311,7 +261,6 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   };
   setupChat();
-  setupAdmin();
 });
 
 

@@ -141,33 +141,35 @@ async function admin(page) {
   await upload.locator("[name=file]").setInputFiles({name: "guide.txt", mimeType: "text/plain",
     buffer: Buffer.from("Срок оформления пропуска — 3 дня после подачи заявления в кадровый отдел.")});
   await upload.locator("[name=title]").fill("Справка о пропуске");
-  await upload.locator("[name=document]").fill("web-guide");
+  await upload.locator("[name=source]").selectOption("hr");
   await upload.locator("[name=topic]").selectOption("access");
-  const fact = upload.locator("[name=facts] option").filter({hasText: "access · deadline_days"}).first();
-  await upload.locator("[name=facts]").selectOption(await fact.getAttribute("value"));
   await layout(page);
   await upload.locator("button").click();
   await page.waitForURL("**/admin/documents/*");
   stage = "document-check";
-  await page.click('[data-action="check"]');
+  await page.fill("#fact-search", "Срок исполнения");
+  await page.locator("#facts label:visible").filter({hasText: "3 дн."}).first().locator("input").check();
   await page.click('[data-action="approve"]');
   stage = "document-index";
   await page.click('[data-action="index"]');
   await page.getByRole("button", {name: "Обновить индекс"}).waitFor();
   stage = "policy";
   await page.goto("/admin?section=policy");
+  await page.locator(".setting > summary").last().click();
   await page.click("#add-rule");
-  const added = page.locator(".rule").last();
+  const added = page.locator("#rules .rule").last();
   await added.locator('[data-key=name]').fill("e2e");
   await added.locator('[data-key=min_value]').fill("5");
   await added.locator('[data-key=max_value]').fill("1");
   await page.click('#policy-form button[type=submit]');
-  await page.getByText(/Проверьте границы/).waitFor();
+  await page.getByText(/Недопустимые границы/).waitFor();
   await added.locator("select").selectOption("boolean");
   assert(await added.locator('[data-key=unit]').isDisabled());
-  await added.locator("button").click();
+  await page.click("#policy-form > details.scroll > summary");
   await page.click("#rule-mode");
+  await page.waitForSelector("#specs:enabled");
   const original = await page.inputValue("#specs");
+  assert.equal(JSON.parse(original).e2e.datatype, "boolean");
   const version = await page.inputValue("#expected_version_id");
   await page.fill("#specs", "{");
   await page.click("#policy-form button[type=submit]");
@@ -175,6 +177,12 @@ async function admin(page) {
   assert.equal(await page.inputValue("#specs"), "{");
   await page.fill("#specs", original);
   await page.click("#rule-mode");
+  await page.waitForSelector("#rules:visible");
+  const custom = page.locator("#rules > details").filter({hasText: "e2e"});
+  await custom.locator("summary").first().click();
+  assert.equal(await custom.locator("select").inputValue(), "boolean");
+  await custom.locator("button").click();
+  await page.locator(".setting > summary").first().click();
   // Доверенный тестовый документ содержит эту фразу. После публикации
   // штатный фильтр создаст реальные события для сценария специалиста.
   await page.fill("#phrases", (await page.inputValue("#phrases")) + "\nСрок оформления пропуска");

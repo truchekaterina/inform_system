@@ -843,7 +843,58 @@ def test_draft_fact_review(client, owner, embeddings, monkeypatch):
         assert not owner.execute("SELECT set_draft_claims(user_id,%s,'[{}]') FROM users WHERE login='admin'",
                                  (version,)).fetchone()[0]
         assert client.post(url + "index", headers=headers).json()["chunks"] == 1
-        assert "Обновить индекс" in client.get(f"/admin/documents/{version}").text
+        card = client.get(f"/admin/documents/{version}").text
+        assert "Обновить индекс" in card and "Загрузить новую редакцию" in card and 'value="v2"' in card
+        revision = dict(data, document=draft.json()["Документ"], version="v2", title="Новое название")
+        second = client.post(base, json=revision, headers=headers).json()["id"]
+        assert client.post(base, json=revision, headers=headers).status_code == 422
+        card = client.get(f"/admin/documents/{second}").text
+        payload["fingerprint"] = re.search(r'data-fingerprint="([a-f0-9]+)"', card)[1]
+        url = f"{base}/{second}/"
+        for previous in [None, "v9"]:
+            payload["replaces"] = previous
+            assert client.post(url + "approve", headers=headers, json=payload).status_code == 422
+        payload["replaces"] = "v1"
+        assert client.post(url + "approve", headers=headers, json=payload).status_code == 200
+        assert "Заменена" in client.get(f"/admin/documents/{version}").text
+        assert not owner.execute("SELECT 1 FROM document_chunks WHERE document_version_id=%s", (version,)).fetchone()
+        assert client.post(url + "index", headers=headers).json()["chunks"] == 1
     finally:
         owner.execute("UPDATE sources SET manifest=%s,manifest_hash=%s,manifest_version=%s,updated_at=%s "
                       "WHERE source_id='hr'", (Jsonb(original[0]), *original[1:]))
+
+
+def test_policy_graph_and_editor(client):
+    headers = {**ORIGIN, "X-CSRF-Token": login(client, "admin")}
+    base = "/api/v1/rules"
+    current = client.get(base).json()
+    payload = {k: current[k] for k in ("phrases", "markers", "n", "t_seconds", "predicate_specs")}
+    payload["expected_version_id"] = current["version_id"]
+    specs = payload["predicate_specs"]
+    specs["legacy"] = dict(datatype="string", functional=False, required_for_topics=["old"], unit=None)
+    assert client.post(base + "/validate", json=specs, headers=ORIGIN).status_code == 403
+    assert client.post(base + "/validate", json=specs, headers=headers).json() == specs
+    for invalid in [dict(max_value=2), dict(unit="hour"), None]:
+        if invalid:
+            specs["deadline_days"].update(invalid)
+        else:
+            del specs["deadline_days"]
+        response = client.put(base, json=payload, headers=headers)
+        assert response.status_code == 422 and "Срок исполнения" in response.text
+        assert client.get(base).json()["version_id"] == current["version_id"]
+
+
+def test_search_readiness(client, owner, monkeypatch):
+    def missing():
+        raise FileNotFoundError
+
+    with monkeypatch.context() as patch:
+        patch.setattr("src.filter.services.monitoring.local_model", missing)
+        assert client.get("/healthz").status_code == 200
+        assert client.get("/readyz").status_code == 503
+    assert client.get("/readyz").status_code == 200
+    owner.execute("UPDATE document_chunks SET model_revision=repeat('0',40)")
+    assert client.get("/readyz").status_code == 503
+    owner.execute("DELETE FROM document_chunks")
+    assert client.get("/readyz").status_code == 503
+    assert client.get("/healthz").status_code == 200

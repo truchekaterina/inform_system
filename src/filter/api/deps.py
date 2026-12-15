@@ -10,6 +10,7 @@ from src.common.db import Database
 from src.common.errors import Forbidden
 from src.filter.adapters.deepseek import DeepSeekModel
 from src.filter.adapters.model import TemplateModel
+from src.filter.api.security import CSRF_COOKIE, require_session
 from src.filter.repositories.accounts import AccountRepository, Session
 from src.filter.repositories.admin import AdminRepository
 from src.filter.repositories.journal import JournalRepository
@@ -47,15 +48,12 @@ def get_core(request: Request) -> Core:
 
 def current_session(request: Request, core: Core = Depends(get_core)) -> Session:
     """Требует действующую сессию до проверки прикладной роли."""
-    from src.filter.api.security import require_session
     return require_session(request, core.auth)
 
 
 def require_page_csrf(request: Request, session: Session = Depends(current_session),
                       core: Core = Depends(get_core)) -> None:
     """Если браузер сохранил только sid, предлагаем заново войти до работы с формами."""
-    from src.filter.api.security import CSRF_COOKIE
-
     # Здесь нет заголовка формы. На изменяющих запросах require_csrf независимо
     # проверяет и заголовок, и cookie, и их привязку к сессии.
     if not core.auth.csrf_ok(session, request.cookies.get(CSRF_COOKIE)):

@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from src.common.errors import NotFound
 from src.filter.api.deps import Core, employee_session, get_core, require_page_csrf
-from src.filter.api.security import require_csrf, require_origin
+from src.filter.api.security import verify_mutation
 from src.filter.domain.limits import MAX_QUESTION_LENGTH
 from src.filter.repositories.accounts import Session
 
@@ -57,8 +57,7 @@ def send_message(payload: ChatRequest, request: Request,
     """Проверяет источник и CSRF, создаёт номер обращения и передаёт вопрос в сервис чата.
     Данные пользователя берутся из сессии. В ответ не включаются причины отказа.
     """
-    require_origin(request, core.settings.app_origin)
-    require_csrf(request, session, core.auth)
+    verify_mutation(request, session, core.auth, core.settings.app_origin)
     request_id, answer = core.chat.submit(session.account, idempotency_key, payload.question)
     return ChatResponse(request_id=request_id, visible_text=answer.text,
                         created_at=answer.created_at)

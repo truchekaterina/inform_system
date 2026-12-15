@@ -9,7 +9,7 @@ from uuid import uuid4
 import psycopg
 import pytest
 from scripts.approve_demo import approve
-from scripts.bootstrap import FIXTURES, _read
+from scripts.bootstrap import FIXTURES, read_json
 from src.filter import cli
 from src.filter.adapters.e5 import local_model
 from src.filter.domain.admission import admit
@@ -51,7 +51,7 @@ def test_publish(sandbox):
     assert conn.execute("SELECT count(*) FROM sources").fetchone() == (9,)
     assert conn.execute("SELECT count(*) FROM documents GROUP BY topic_id").fetchall() == [(5,)] * 8
     docs = dict(conn.execute("SELECT document_id, claims FROM documents"))
-    questions = _read("questions41.json", FIXTURES)
+    questions = read_json("questions41.json", FIXTURES)
     assert len({q["id"] for q in questions}) == len(questions) >= 80
     assert len({q["text"] for q in questions}) == len(questions)
     samples = {"calibration": set(), "validation": set()}

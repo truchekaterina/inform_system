@@ -3,7 +3,6 @@
 """
 from __future__ import annotations
 
-from collections.abc import Mapping
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -11,11 +10,33 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from src.common.db import Database
-from src.common.errors import Conflict, NotFound
+from src.common.errors import NotFound
 from src.filter.domain.policy import PolicySnapshot
 from src.filter.repositories.catalog import catalog
 
 POLICY_LOCK_KEY = 7_401_005
+
+
+def store_policy(conn, candidate: PolicySnapshot, author_id: UUID | None, *,
+                 keep_existing: bool = False) -> None:
+    """Делает `candidate` единственной активной версией политики.
+
+    `keep_existing=True` сохраняет уже записанную строку с тем же номером
+    (повторный bootstrap), но восстанавливает её активность.
+    """
+    version_id = candidate.version_id
+    conn.execute("UPDATE policy_versions SET active = false WHERE active")
+    conn.execute(
+        "INSERT INTO policy_versions (version_id, created_by, created_at, phrases, "
+        "output_markers, n, t_seconds, predicate_specs, content_hash, active) "
+        "VALUES (%s, %s, clock_timestamp(), %s, %s, %s, %s, %s, %s, true)"
+        + (" ON CONFLICT (version_id) DO NOTHING" if keep_existing else ""),
+        (version_id, author_id, Jsonb(list(candidate.phrases)),
+         Jsonb(list(candidate.markers)), candidate.n, candidate.t_seconds,
+         Jsonb(candidate.specs()), candidate.content_hash()))
+    if keep_existing:
+        conn.execute("UPDATE policy_versions SET active = true WHERE version_id = %s",
+                     (version_id,))
 
 
 class AdminRepository:
@@ -25,32 +46,18 @@ class AdminRepository:
 
     # --- Политика ---------------------------------------------------------
 
-    def create_policy(self, *, phrases: list[str], markers: list[str], n: int, t_seconds: int,
-                      predicate_specs: Mapping[str, Any], expected_version_id: UUID | None,
-                      author_id: UUID | None, comment: str | None = None) -> UUID:
-        """Создаёт новую версию политики, сверяя ожидаемую активную версию."""
-        candidate = PolicySnapshot.create(
-            {"phrases": phrases, "markers": markers, "n": n, "t_seconds": t_seconds,
-             "predicate_specs": predicate_specs}, version_id=uuid4())
-        version_id = candidate.version_id
-        content_hash = candidate.content_hash()
-        with self._db.transaction() as conn:
-            conn.execute("SELECT pg_advisory_xact_lock(%s)", (POLICY_LOCK_KEY,))
-            row = conn.execute("SELECT version_id FROM policy_versions WHERE active").fetchone()
-            current = row[0] if row else None
-            if current != expected_version_id:
-                raise Conflict("Политика была изменена. Обновите страницу и повторите изменение")
-            conn.execute("UPDATE policy_versions SET active = false WHERE active")
-            conn.execute(
-                "INSERT INTO policy_versions (version_id, created_by, created_at, phrases, "
-                "output_markers, n, t_seconds, predicate_specs, content_hash, active) "
-                "VALUES (%s, %s, clock_timestamp(), %s, %s, %s, %s, %s, %s, true)",
-                (version_id, author_id, Jsonb(list(candidate.phrases)),
-                 Jsonb(list(candidate.markers)), candidate.n, candidate.t_seconds,
-                 Jsonb(candidate.specs()), content_hash))
-            self._audit(conn, author_id, "policy.create", version_id,
-                        {"comment": comment, "content_hash": content_hash})
-        return version_id
+    @staticmethod
+    def lock_policy(conn) -> UUID | None:
+        """После ожидания блокировки READ COMMITTED видит результат предыдущей публикации."""
+        conn.execute("SELECT pg_advisory_xact_lock(%s)", (POLICY_LOCK_KEY,))
+        row = conn.execute("SELECT version_id FROM policy_versions WHERE active").fetchone()
+        return row[0] if row else None
+
+    def activate(self, conn, candidate: PolicySnapshot, author_id: UUID | None, comment: str | None) -> None:
+        """Публикует новую версию политики и фиксирует автора в аудите."""
+        store_policy(conn, candidate, author_id)
+        self._audit(conn, author_id, "policy.create", candidate.version_id,
+                    {"comment": comment, "content_hash": candidate.content_hash()})
 
     def active_policy(self) -> dict[str, Any] | None:
         """Читает действующую версию для отображения в разделе управления."""

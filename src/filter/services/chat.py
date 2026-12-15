@@ -18,16 +18,14 @@ from src.filter.domain.admission import AdmissionDecision, admit
 from src.filter.domain.external_transfer import ExternalTransferDenied, sensitive_input
 from src.filter.domain.matcher import EmptyOutput, OutputBlocked, check_output, redact_markers
 from src.filter.domain.policy import PolicySnapshot
-from src.filter.repositories.accounts import Account
-from src.filter.repositories.turns import (
+from src.filter.domain.replies import (
     DEFAULT_VISIBLE,
     NEUTRAL_QUESTION,
     NO_CONTEXT,
-    ChatRepository,
-    RefusalRecord,
-    StoredMessage,
     refusal_text,
 )
+from src.filter.repositories.accounts import Account
+from src.filter.repositories.turns import ChatRepository, RefusalRecord, StoredMessage
 from src.filter.services.ratelimit import RateWindow
 
 log = get_logger(__name__)
@@ -70,6 +68,7 @@ class ChatService:
         if key is not None:
             reserved = self._repo.reserve(account.user_id, key, request_id, question)
             if reserved != request_id:
+                self._expire(reserved, account.user_id)
                 message = self._repo.existing(reserved, account.user_id)
                 if message is None:
                     raise Conflict("Результат пока не подтверждён")
@@ -77,7 +76,14 @@ class ChatService:
         return request_id, self._process(account, request_id, question)
 
     def operation(self, account: Account, key: UUID) -> UUID | None:
-        return self._repo.operation(account.user_id, key)
+        request_id = self._repo.operation(account.user_id, key)
+        if request_id:
+            self._expire(request_id, account.user_id)
+        return request_id
+
+    def _expire(self, request_id: UUID, user_id: UUID) -> None:
+        """Повтор и опрос статуса завершают зависшую операцию без запуска модели."""
+        self._repo.abandon_generating(request_id, user_id, stale_seconds=STALE_GENERATING_SECONDS)
 
     def ask(self, account: Account, request_id: UUID, question: str) -> Answer:
         """Обрабатывает вопрос с идентификатором повторной отправки.

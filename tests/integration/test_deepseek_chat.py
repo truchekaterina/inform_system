@@ -10,7 +10,9 @@ import pytest
 from src.common.config import Settings
 from src.common.errors import Unavailable
 from src.filter.adapters.deepseek import DeepSeekModel
-from src.filter.repositories.turns import DEFAULT_VISIBLE, ChatRepository
+from src.filter.domain.replies import DEFAULT_VISIBLE
+from src.filter.repositories.turns import ChatRepository
+from src.filter.services.policies import publish_policy
 
 from tests.integration.test_chat_repository import DANGER_TEXT, account, add_document, service
 from tests.unit.test_deepseek import ACCESS_QUESTIONS, DEMO_PROMPT, KEY, QUESTION, TEXT, completion
@@ -164,7 +166,7 @@ def test_publish_after_payload_before_transport(filter_db, operator_db, external
     def prepare(*args, **kwargs):
         payload = original(*args, **kwargs)
         current = admin.active_policy()
-        admin.create_policy(phrases=current["phrases"], markers=current["output_markers"],
+        publish_policy(operator_db, phrases=current["phrases"], markers=current["output_markers"],
                             n=current["n"], t_seconds=current["t_seconds"],
                             predicate_specs=current["predicate_specs"],
                             expected_version_id=current["version_id"],

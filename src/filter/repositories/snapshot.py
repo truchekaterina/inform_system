@@ -14,19 +14,23 @@ from psycopg.rows import dict_row
 
 from src.common.canonical import canonical_hash, parse_utc
 from src.common.errors import ValidationFailed
+from src.filter.adapters.e5 import DIMENSIONS, MODEL, REVISION
 from src.filter.domain.admission import TurnSnapshot
-from src.filter.domain.knowledge import Fact, VerificationError, validate_trusted_fact
+from src.filter.domain.knowledge import Fact, incompatible_predicate
 from src.filter.domain.limits import TOP_K
 from src.filter.domain.manifest import (
     Chunk,
     ChunkKey,
     ManifestEntry,
+    ProvenanceError,
     SnapshotError,
     SourceManifest,
     parse_claims,
+    verified_context,
 )
 from src.filter.domain.policy import PolicySnapshot
 from src.filter.domain.topics import FALLBACK_TOPIC, Topic
+from src.filter.repositories import documents
 from src.filter.repositories.vectors import retrieve
 
 HASH_PATTERN = re.compile(r"^[0-9a-f]{64}$")
@@ -192,6 +196,32 @@ def search_chunks(conn: Connection, topic_id: str, question: str,
                        claims=parse_claims(row["claims"])) for row in rows)
 
 
+def trusted_body(conn: Connection, version: UUID, now: datetime, *, lock: bool = False) -> str | None:
+    """Отсутствие доверия исключает версию из штатной индексации, но не из проверки выдачи."""
+    doc = documents.load_document(conn, version)
+    if not doc:
+        return None
+    source = doc["source_id"]
+    if lock:
+        # Оператор удерживает источник до замены или удаления старого индекса.
+        conn.execute("SELECT source_id FROM sources WHERE source_id=%s FOR SHARE", (source,))
+        doc = documents.load_document(conn, version)
+        if not doc or doc["source_id"] != source:
+            raise SnapshotError("document_changed")
+    if not documents.active_topic(conn, doc["topic_id"]):
+        return None
+    manifests = load_manifests(conn, (source,))
+    chunk = Chunk(ChunkKey(source, doc["document_id"], doc["version_id"]), doc["body"],
+                  doc["claimed_hash"], parse_claims(doc["claims"]), topic_id=doc["topic_id"])
+    try:
+        verified_context((chunk,), manifests, now)
+    except ProvenanceError as exc:
+        if exc.reason in ("source_disabled", "source_invalid_version"):
+            return None
+        raise SnapshotError("document_integrity") from exc
+    return doc["body"]
+
+
 def trusted_data_ready(conn: Connection, now: datetime) -> bool:
     """Проверяет доступность обязательных данных для готовности Filter без вызова модели."""
     policy = load_policy(conn)
@@ -199,26 +229,13 @@ def trusted_data_ready(conn: Connection, now: datetime) -> bool:
     if not version:
         return False
     facts = load_facts(conn, version, now)
-    if not facts:
+    if not facts or incompatible_predicate(facts, policy.predicates) is not None:
         return False
-    for fact in facts:
-        spec = policy.predicates.get(fact.predicate)
-        if spec is None:
-            return False
-        try:
-            validate_trusted_fact(fact, spec)
-        except VerificationError:
-            return False
-    rows = conn.execute(
-        "SELECT d.source_id, d.document_id, d.version_id FROM documents d "
-        "JOIN sources s USING (source_id) JOIN topics t USING (topic_id) "
-        "WHERE s.active AND t.active").fetchall()
-    manifests = load_manifests(conn, tuple({row[0] for row in rows}))
-    for source, document, revision in rows:
-        entry = manifests[source].entry(document, revision)
-        if entry and entry.is_current(now):
-            return True
-    return False
+    candidates = conn.execute(
+        "SELECT document_version_id FROM document_index_summary WHERE consistent "
+        "AND model_id=%s AND model_revision=%s AND dimensions=%s",
+        (MODEL, REVISION, DIMENSIONS))
+    return any(trusted_body(conn, row[0], now) is not None for row in candidates)
 
 
 def load_snapshot(conn: Connection, query: list[float], now: datetime) -> TurnSnapshot:

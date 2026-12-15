@@ -257,7 +257,7 @@ class JournalRepository:
         with self._db.transaction() as conn:
             conn.execute(
                 "INSERT INTO audit_events (audit_id,created_at,actor_id,actor_type,action,"
-                "target_id,outcome) SELECT %s,now(),user_id,'user','delivery.inspect',%s,'success' "
+                "target_id,outcome) SELECT %s,clock_timestamp(),user_id,'user','delivery.inspect',%s,'success' "
                 "FROM users WHERE user_id=%s AND role='specialist' AND active",
                 (uuid4(), str(event_id), actor))
 

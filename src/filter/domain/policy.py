@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from src.common.canonical import canonical_hash
 from src.common.errors import ValidationFailed
@@ -26,7 +26,7 @@ DUPLICATE_MARKERS = "Список содержит повторяющиеся м
 class PolicySnapshot:
     """Проверенная политика: списки, параметры правила C и правила графа."""
 
-    version_id: UUID | None
+    version_id: UUID
     phrases: tuple[str, ...]
     markers: tuple[str, ...]
     n: int
@@ -66,9 +66,9 @@ class PolicySnapshot:
             validate_window(n, t_seconds)
         except RuleError as exc:
             raise ValidationFailed(f"Недопустимые параметры правила серии: {exc}") from None
-        return cls(version_id=version_id, phrases=phrases, markers=markers, n=n,
+        return cls(version_id=version_id or uuid4(), phrases=phrases, markers=markers, n=n,
                    t_seconds=t_seconds,
-                   predicates=_predicates(payload.get("predicate_specs")))
+                   predicates=parse_predicates(payload.get("predicate_specs")))
 
 
 def _text_list(raw: Any, *, limit: int, duplicate: str) -> tuple[str, ...]:
@@ -85,7 +85,7 @@ def _text_list(raw: Any, *, limit: int, duplicate: str) -> tuple[str, ...]:
     return tuple(items)
 
 
-def _predicates(raw: Any) -> dict[str, PredicateSpec]:
+def parse_predicates(raw: Any) -> dict[str, PredicateSpec]:
     if not isinstance(raw, Mapping) or not raw:
         raise ValidationFailed("Недопустимые правила графа")
     result: dict[str, PredicateSpec] = {}

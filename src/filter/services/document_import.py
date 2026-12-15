@@ -1,15 +1,29 @@
 """Операторский импорт файла в filter_db. Связывает извлечение текста с записью
-новой версии и аудитом. По запросу запускает индексацию после фиксации черновика.
+новой версии и аудитом. Диагностический индекс записывается вместе с черновиком.
 """
 import re
 from uuid import UUID, uuid4
 
 from src.common.canonical import sha256_hex
+from src.common.clock import utcnow
 from src.common.db import Database
 from src.filter.adapters.document_text import ImportFailure, read_upload
 from src.filter.domain.manifest import ChunkKey, parse_claims
 from src.filter.repositories import documents, vectors
-from src.filter.repositories.snapshot import load_manifests
+from src.filter.repositories.snapshot import load_facts, load_graph_version, load_manifests
+from src.filter.services.document_review import selected_claims
+
+
+def upload_draft(db: Database, *, source: str, document: str, version: str, topic: str, title: str,
+                 name: str, data: bytes, fact_ids: list[str], actor: UUID) -> dict:
+    """Старые клиенты API могут передать факты. Новая форма выбирает их при утверждении."""
+    claims = []
+    if fact_ids:
+        with db.transaction(readonly=True, isolation="REPEATABLE READ") as conn:
+            facts = load_facts(conn, load_graph_version(conn), utcnow())
+            claims = selected_claims(facts, fact_ids)
+    code = document or "doc-" + sha256_hex(title.strip().casefold().encode())[:20]
+    return import_draft(db, ChunkKey(source, code, version), topic, title, name, data, claims=claims, actor=actor)
 
 
 def import_draft(db: Database, key: ChunkKey, topic: str, title: str, name: str,
@@ -46,7 +60,10 @@ def import_draft(db: Database, key: ChunkKey, topic: str, title: str, name: str,
             raise ImportFailure("Индексация не выполнена. Черновик не создан.") from None
     # Проверки источника, создание версии и аудит должны завершиться вместе.
     # Повторное имя версии не даёт права перезаписать оригинал.
-    with db.transaction(isolation="SERIALIZABLE") as conn:
+    # После ожидания автора с тем же номером ON CONFLICT возвращает понятный отказ.
+    with db.transaction() as conn:
+        if not documents.lock_manifest(conn, key.source):
+            raise ImportFailure("Выберите действующий источник.")
         manifest = load_manifests(conn, (key.source,)).get(key.source)
         if not manifest or not manifest.active:
             raise ImportFailure("Выберите действующий источник.")

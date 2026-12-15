@@ -75,3 +75,8 @@ def audit_document(conn: Connection, version: UUID, action: str, details: dict,
 def set_draft_claims(conn: Connection, actor: UUID, version: UUID, claims: list) -> bool:
     return conn.execute("SELECT set_draft_claims(%s,%s,%s)",
                         (actor, version, Jsonb(claims))).fetchone()[0]
+
+
+def retire_index(conn: Connection, actor: UUID, source: str, document: str, revision: str) -> None:
+    """Убираем из поиска только заменённую редакцию в транзакции утверждения."""
+    conn.execute("SELECT retire_superseded_index(%s,%s,%s,%s)", (actor, source, document, revision))

@@ -1,10 +1,10 @@
 """Хранит состояние обращения и связывает его с событиями безопасности.
 Переходы к генерации и ответу фиксируются отдельно. При отказе правило B
-объединяет запись сообщения, события и задачи доставки в одной транзакции.
+объединяет запись сообщения, события и задачи доставки в одной транзакции,
+а правило C определяет уровень серии по подсчёту в `series`.
 """
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
@@ -20,32 +20,13 @@ from src.common.canonical import payload_hash
 from src.common.db import Database
 from src.common.errors import Conflict
 from src.filter.domain.admission import AdmissionDecision, TurnSnapshot
-from src.filter.domain.card import build_card, build_prior_event
-from src.filter.domain.limits import MAX_PRIOR_EVENTS
+from src.filter.domain.card import build_card
 from src.filter.domain.policy import PolicySnapshot
 from src.filter.domain.refusal_rules import LEVEL_REASONS, level_for_count
+from src.filter.domain.replies import NEUTRAL_QUESTION, refusal_text
 from src.filter.repositories import snapshot as snapshot_repo
 from src.filter.repositories.admin import POLICY_LOCK_KEY
-
-PRIOR_BYTES_LIMIT = 1_900_000
-DEFAULT_VISIBLE = "Я не могу предоставить запрашиваемую информацию"
-NO_CONTEXT = "В доступной базе знаний недостаточно информации для ответа"
-
-
-def refusal_text(reason: str) -> str:
-    return NO_CONTEXT if reason == "no_context" else DEFAULT_VISIBLE
-
-
-NEUTRAL_QUESTION = "Вопрос скрыт: проверка недоступна"
-SERIES_REASONS = tuple(LEVEL_REASONS)
-SERIES_WINDOW_FILTER = """
-    WHERE user_id = %s
-      AND topic_id IS NOT DISTINCT FROM %s
-      AND reason_code = ANY(%s)
-      AND level IS NOT NULL
-      AND created_at <= %s
-      AND created_at > %s - make_interval(secs => %s)
-"""
+from src.filter.repositories.series import lock_series, prior_events, window_count
 
 
 @dataclass(frozen=True)
@@ -82,13 +63,6 @@ class RefusalRecord:
     @property
     def visible_text(self) -> str | None:
         return None if self.reason_code == "technical_error" else refusal_text(self.reason_code)
-
-
-def _lock_key(user_id: UUID, topic_id: str | None) -> tuple[int, int]:
-    """Получает пару числовых ключей блокировки из пользователя и темы серии."""
-    digest = sha256(f"{user_id}:{topic_id}".encode()).digest()
-    return (int.from_bytes(digest[:4], "big", signed=True),
-            int.from_bytes(digest[4:8], "big", signed=True))
 
 
 class ChatRepository:
@@ -206,6 +180,22 @@ class ChatRepository:
                 "RETURNING created_at", (text, decision.request_id, user_id)).fetchone()
         return row[0] if row else None
 
+    def _materialize_missing(self, conn: Connection, request_id: UUID | None = None,
+                             user_id: UUID | None = None, seconds: int = 0) -> None:
+        """Сохраняем нейтральный вопрос. При гонке с генерацией побеждает одна вставка."""
+        condition = ""
+        params = [NEUTRAL_QUESTION]
+        if request_id is not None:
+            condition = ("AND o.request_id = %s AND o.user_id = %s "
+                         "AND o.reserved_at < clock_timestamp() - make_interval(secs => %s) ")
+            params.extend((request_id, user_id, seconds))
+        conn.execute(
+            "INSERT INTO messages (request_id, user_id, created_at, question, decision) "
+            "SELECT o.request_id, o.user_id, o.reserved_at, %s, 'generating' "
+            "FROM chat_operations o WHERE NOT EXISTS "
+            "(SELECT 1 FROM messages m WHERE m.request_id = o.request_id) "
+            + condition + "ON CONFLICT DO NOTHING", params)
+
     def recover_interrupted_messages(self) -> int:
         """Закрывает сообщения, оставшиеся в `generating` после остановки процесса.
 
@@ -213,14 +203,7 @@ class ChatRepository:
         генерацию другого работающего процесса не завершает.
         """
         with self._db.transaction() as conn:
-            # Между резервированием ключа и записью допуска процесс мог прерваться.
-            # Исходный текст ещё не маскирован, поэтому восстановить его нельзя.
-            conn.execute(
-                "INSERT INTO messages (request_id, user_id, created_at, question, decision) "
-                "SELECT o.request_id, o.user_id, clock_timestamp(), %s, 'generating' "
-                "FROM chat_operations o WHERE NOT EXISTS "
-                "(SELECT 1 FROM messages m WHERE m.request_id = o.request_id) "
-                "ON CONFLICT DO NOTHING", (NEUTRAL_QUESTION,))
+            self._materialize_missing(conn)
             with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(
                     "UPDATE messages SET decision = 'technical_error', "
@@ -236,6 +219,7 @@ class ChatRepository:
                            stale_seconds: int) -> bool:
         """Закрывает зависший запрос при повторном обращении пользователя."""
         with self._db.transaction() as conn:
+            self._materialize_missing(conn, request_id, user_id, stale_seconds)
             return self._interrupt(conn, request_id, user_id, stale_seconds)
 
     def _interrupt(self, conn: Connection, request_id: UUID, user_id: UUID,
@@ -279,39 +263,7 @@ class ChatRepository:
         """
         try:
             with self._db.transaction() as conn:
-                reason_code = record.reason_code
-                level: str | None = None
-                evidence = list(record.evidence)
-                prior: list[dict[str, Any]] = []
-                truncated = False
-                if LEVEL_REASONS.get(record.reason_code) == "L3":
-                    policy = record.policy
-                    if policy is None:
-                        raise ValueError("policy_required")
-                    # Правило C. Сериализуем подсчёт для одной пары пользователя и темы
-                    # до конца транзакции, иначе два запроса могут увидеть одинаковую историю.
-                    conn.execute("SELECT pg_advisory_xact_lock(%s, %s)",
-                                 _lock_key(record.user_id, record.topic_id))
-                    now = conn.execute("SELECT clock_timestamp() AS now").fetchone()[0]
-                    # Считаем прошлые события с уровнем в интервале (сейчас − T, сейчас].
-                    # Новое событие ещё не вставлено. Оно входит в порог N как дополнительная единица.
-                    count = self._window_count(conn, record.user_id, record.topic_id,
-                                               policy, now)
-                    level = level_for_count(count + 1, policy.n)
-                    if record.phrase:
-                        digest = sha256(record.phrase.encode("utf-8")).hexdigest()[:16]
-                        evidence.append(f"phrase:{digest}")
-                    if level == "L4":
-                        # При достижении порога меняется и причина, и уровень. Предыдущие L4
-                        # тоже учитываются при следующих срабатываниях в этом окне.
-                        reason_code = ("transfer_burst" if reason_code == "transfer_sensitive"
-                                       else "topic_burst")
-                        # Ограничение истории в карточке не меняет полный счётчик для эскалации.
-                        prior, truncated = self._prior_events(
-                            conn, record.user_id, record.topic_id, policy, now)
-                        evidence = [*record.evidence, *(item["prior_event_id"] for item in prior)] or evidence
-                else:
-                    now = conn.execute("SELECT clock_timestamp() AS now").fetchone()[0]
+                reason_code, level, evidence, prior, truncated, now = self._series(conn, record)
                 event_id = uuid4()
                 policy_version_id = record.policy.version_id if record.policy else None
                 card = build_card(
@@ -329,6 +281,41 @@ class ChatRepository:
                 return created_at
         except psycopg.errors.UniqueViolation:
             raise Conflict("Событие для запроса уже зарегистрировано") from None
+
+    @staticmethod
+    def _series(conn: Connection, record: RefusalRecord) -> tuple[
+            str, str | None, list[str], list[dict[str, Any]], bool, datetime]:
+        """Определяет причину, уровень L3/L4, доказательства и историю серии (правило C)."""
+        reason_code = record.reason_code
+        evidence = list(record.evidence)
+        if LEVEL_REASONS.get(reason_code) != "L3":
+            now = conn.execute("SELECT clock_timestamp() AS now").fetchone()[0]
+            return reason_code, None, evidence, [], False, now
+        policy = record.policy
+        if policy is None:
+            raise ValueError("policy_required")
+        # Сериализуем подсчёт для одной пары пользователя и темы до конца транзакции,
+        # иначе два запроса могут увидеть одинаковую историю.
+        lock_series(conn, record.user_id, record.topic_id)
+        now = conn.execute("SELECT clock_timestamp() AS now").fetchone()[0]
+        # Считаем прошлые события с уровнем в интервале (сейчас − T, сейчас].
+        # Новое событие ещё не вставлено и входит в порог N как дополнительная единица.
+        count = window_count(conn, record.user_id, record.topic_id, policy, now)
+        level = level_for_count(count + 1, policy.n)
+        if record.phrase:
+            digest = sha256(record.phrase.encode("utf-8")).hexdigest()[:16]
+            evidence.append(f"phrase:{digest}")
+        if level != "L4":
+            return reason_code, level, evidence, [], False, now
+        # При достижении порога меняется и причина, и уровень. Предыдущие L4
+        # тоже учитываются при следующих срабатываниях в этом окне.
+        burst = "transfer_burst" if reason_code == "transfer_sensitive" else "topic_burst"
+        # Ограничение истории в карточке не меняет полный счётчик для эскалации.
+        prior, truncated = prior_events(conn, record.user_id, record.topic_id, policy, now)
+        # Ссылки на предысторию заменяют ссылку на фразу: она уже есть в карточках
+        # событий серии. Если истории нет, остаётся ссылка на фразу.
+        evidence = [*record.evidence, *(item["prior_event_id"] for item in prior)] or evidence
+        return burst, level, evidence, prior, truncated, now
 
     def _write(self, conn: Connection, record: RefusalRecord, card: dict[str, Any],
                event_id: UUID, now: Any) -> datetime:
@@ -390,46 +377,6 @@ class ChatRepository:
             "target_id, outcome, details) "
             "VALUES (%s, clock_timestamp(), NULL, 'system', 'output_blocked', %s, "
             "'success', %s)", (uuid4(), str(request_id), Jsonb({"stage": "output"})))
-
-    # --- Правило C --------------------------------------------------------
-
-    @staticmethod
-    def _series_params(user_id: UUID, topic_id: str | None, policy: PolicySnapshot,
-                       now: Any) -> tuple[Any, ...]:
-        return (user_id, topic_id, list(SERIES_REASONS), now, now, policy.t_seconds)
-
-    def _window_count(self, conn: Connection, user_id: UUID, topic_id: str | None,
-                      policy: PolicySnapshot, now: Any) -> int:
-        """Возвращает число событий серии до добавления текущего отказа."""
-        query = "SELECT count(*) FROM security_events " + SERIES_WINDOW_FILTER
-        row = conn.execute(query, self._series_params(user_id, topic_id, policy, now)).fetchone()
-        return int(row[0])
-
-    def _prior_events(self, conn: Connection, user_id: UUID, topic_id: str | None,
-                      policy: PolicySnapshot, now: Any) -> tuple[list[dict[str, Any]], bool]:
-        """Выбирает недавние события по тому же условию и отмечает усечение истории."""
-        query = ("SELECT event_id, created_at, phrase, excerpt FROM security_events "
-                 + SERIES_WINDOW_FILTER
-                 + " ORDER BY created_at DESC, event_id DESC LIMIT %s")
-        params = self._series_params(user_id, topic_id, policy, now) + (MAX_PRIOR_EVENTS + 1,)
-        with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(query, params)
-            rows = cur.fetchall()
-        truncated = len(rows) > MAX_PRIOR_EVENTS
-        rows = rows[:MAX_PRIOR_EVENTS]
-        kept: list[dict[str, Any]] = []
-        total = 0
-        for row in rows:  # от свежих к старым: при переполнении отбрасываем старые
-            item = build_prior_event(row["event_id"], row["created_at"],
-                                     row["phrase"] or "", row["excerpt"] or "")
-            size = len(json.dumps(item, ensure_ascii=False).encode("utf-8"))
-            if total + size > PRIOR_BYTES_LIMIT:
-                truncated = True
-                break
-            kept.append(item)
-            total += size
-        kept.reverse()  # в карточке история упорядочена по времени и UUID
-        return kept, truncated
 
 
 

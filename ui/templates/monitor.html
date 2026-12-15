@@ -1,7 +1,8 @@
 {# Сводка готовности компонентов без текста сообщений и карточек. #}<section class="card">
   <div class="heading"><h2>Состояние компонентов</h2></div>
   <dl>
-    <dt>Filter и база знаний</dt><dd>{{ 'Готовы' if ready else 'Готовность не подтверждена' }}</dd>
+    <dt>Процесс Filter</dt><dd>Отвечает</dd>
+    <dt>Семантический поиск</dt><dd>{{ 'Готов' if ready else 'Готовность не подтверждена' }}</dd>
     <dt>База Filter</dt><dd>Запрос выполнен</dd>
     <dt>Worker</dt><dd>{% if heartbeat_age is none %}Нет сигнала{% else %}{{ 'Сигнал устарел' if heartbeat_age > 45 else 'На связи' }} · {{ heartbeat_age }} с назад{% endif %}</dd>
     <dt>Старейшее ожидание</dt><dd>{{ pending_age ~ ' с' if pending_age is not none else 'Очередь свободна' }}</dd>

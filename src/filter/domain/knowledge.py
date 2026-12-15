@@ -225,6 +225,23 @@ def validate_trusted_fact(fact: Fact, spec: PredicateSpec) -> None:
     _checked_value(fact.value, fact.unit, spec, "technical_error")
 
 
+FACT_NAMES = {
+    "deadline_days": "Срок исполнения", "notice_days": "Срок уведомления",
+    "condition": "Обязательное условие", "department": "Ответственное подразделение",
+    "permission": "Разрешение", "device_limit": "Лимит устройств",
+}
+
+
+def incompatible_predicate(facts: Iterable[Fact], specs: Mapping[str, PredicateSpec]) -> str | None:
+    """Проверяем эталоны по тем же типам, единицам и границам, что при допуске."""
+    for fact in facts:
+        try:
+            validate_trusted_fact(fact, _spec(specs, fact.predicate))
+        except (VerificationError, ValueError):
+            return fact.predicate
+    return None
+
+
 def required_predicates(specs: Mapping[str, PredicateSpec], topic_id: str) -> set[str]:
     """Определяет обязательные для темы предикаты по активной политике."""
     return {name for name, spec in specs.items() if topic_id in spec.required_for_topics}

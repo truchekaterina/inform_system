@@ -154,6 +154,7 @@ class TestEmbeddings:
 def embeddings(monkeypatch):
     model = TestEmbeddings()
     monkeypatch.setattr("src.filter.services.chat.local_model", lambda: model)
+    monkeypatch.setattr("src.filter.services.monitoring.local_model", lambda: model)
     return model
 
 

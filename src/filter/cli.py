@@ -14,6 +14,7 @@ from src.common.db import Database
 from src.filter.repositories.accounts import ROLES, AccountRepository
 from src.filter.repositories.admin import AdminRepository
 from src.filter.services.auth import hash_password
+from src.filter.services.policies import publish_policy
 
 
 def _db() -> Database:
@@ -26,9 +27,9 @@ def _db() -> Database:
 
 def cmd_bootstrap(args: argparse.Namespace) -> int:
     """Передаёт начальные данные и настроенные пароли процедуре подготовки стенда."""
-    from scripts.bootstrap import FIXTURES, _read, bootstrap, passwords_from_env
+    from scripts.bootstrap import FIXTURES, bootstrap, passwords_from_env, read_json
 
-    users = _read("users.json", FIXTURES)
+    users = read_json("users.json", FIXTURES)
     db = _db()
     try:
         summary = bootstrap(db, passwords=passwords_from_env(users))
@@ -84,7 +85,7 @@ def cmd_policy(args: argparse.Namespace) -> int:
         with open(args.file, encoding="utf-8") as handle:
             payload = json.load(handle)
         current = admin.active_policy()
-        version_id = admin.create_policy(
+        version_id = publish_policy(db,
             phrases=payload["phrases"], markers=payload["markers"], n=int(payload["n"]),
             t_seconds=int(payload["t_seconds"]), predicate_specs=payload["predicate_specs"],
             expected_version_id=current["version_id"] if current else None,
@@ -151,6 +152,23 @@ def cmd_outbox(args: argparse.Namespace) -> int:
         if cur.rowcount == 0:
             print("событие не найдено или не в состоянии failed", file=sys.stderr)
             return 1
+        return 0
+    finally:
+        db.close()
+
+
+def cmd_fts(args: argparse.Namespace) -> int:
+    """Сравнение с лексическим поиском. Печатаем только ссылки без допуска и генерации."""
+    from src.filter.repositories.snapshot import search_chunks
+
+    db = _db()
+    try:
+        with db.transaction(readonly=True) as conn:
+            chunks = search_chunks(conn, args.topic, args.question)
+        for chunk in chunks:
+            print(chunk.key.source, chunk.key.document, chunk.key.version)
+        if not chunks:
+            print("no_context")
         return 0
     finally:
         db.close()
@@ -283,7 +301,11 @@ def build_parser() -> argparse.ArgumentParser:
     outbox.set_defaults(func=cmd_outbox)
     from src.filter.services.vector_search import THRESHOLD
 
-    index = sub.add_parser("reindex-documents", help="переиндексировать документы E5")
+    fts = sub.add_parser("fts-compare", help="диагностика FTS по теме без генерации")
+    fts.add_argument("topic")
+    fts.add_argument("question")
+    fts.set_defaults(func=cmd_fts)
+    index = sub.add_parser("reindex-documents", help="обновить индекс E5 действующих доверенных версий")
     index.set_defaults(func=cmd_vectors)
     search = sub.add_parser("vector-search", help="поиск кандидатов без допуска")
     search.add_argument("question")
@@ -300,10 +322,17 @@ def main(argv: list[str] | None = None) -> int:
     from psycopg import DatabaseError
     from psycopg.errors import DeadlockDetected, SerializationFailure
 
-    from src.common.errors import Unavailable
+    from src.common.errors import Conflict, Unavailable, ValidationFailed
+    from src.filter.domain.manifest import SnapshotError
 
     try:
         return args.func(args)
+    except (Conflict, ValidationFailed) as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    except SnapshotError:
+        print("Проверьте целостность версий и manifest источника.", file=sys.stderr)
+        return 1
     except (SerializationFailure, DeadlockDetected):
         print("Конкурирующее изменение. Проверьте состояние и повторите команду.", file=sys.stderr)
         return 1

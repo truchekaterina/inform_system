@@ -6,7 +6,6 @@ from __future__ import annotations
 
 from base64 import b64decode
 from contextlib import contextmanager
-from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import UUID
 
@@ -14,12 +13,12 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from src.common.canonical import sha256_hex
 from src.common.errors import DomainDenial, NotFound, ValidationFailed
 from src.filter.adapters.document_text import ImportFailure
 from src.filter.adapters.e5 import local_model
 from src.filter.api.deps import Core, admin_session, get_core, require_page_csrf
-from src.filter.api.security import require_csrf, require_origin
+from src.filter.api.security import verify_mutation
+from src.filter.domain.knowledge import FACT_NAMES
 from src.filter.domain.limits import (
     MAX_MARKERS,
     MAX_PHRASES,
@@ -27,20 +26,21 @@ from src.filter.domain.limits import (
     MAX_SERIES_T,
     MIN_SERIES_N,
     MIN_SERIES_T,
+    form_limits,
 )
-from src.filter.domain.manifest import ChunkKey, SnapshotError
+from src.filter.domain.manifest import SnapshotError
+from src.filter.domain.policy import parse_predicates
 from src.filter.repositories.accounts import Session
-from src.filter.repositories.snapshot import load_facts, load_graph_version, load_topics
-from src.filter.services.document_import import import_draft
+from src.filter.repositories.snapshot import load_topics
+from src.filter.services.document_import import upload_draft
 from src.filter.services.document_review import (
-    FACT_NAMES,
     approve_document,
     check_document,
+    document_card,
     index_document,
-    review_form,
-    selected_claims,
 )
 from src.filter.services.monitoring import filter_ready, registry_ready
+from src.filter.services.policies import policy_view, publish_policy
 
 router = APIRouter()
 
@@ -65,7 +65,8 @@ def admin_page(request: Request, section: Literal["overview", "knowledge", "sour
                session: Session = Depends(admin_session),
                core: Core = Depends(get_core)):
     """Формирует только данные выбранного раздела управления для сессии администратора."""
-    context = {"title": "Администрирование", "account": session.account, "section": section}
+    context = {"title": "Администрирование", "account": session.account, "section": section,
+               "limits": form_limits()}
     if section in ("overview", "knowledge", "sources"):
         context.update(core.admin.catalog())
     if section in ("knowledge", "policy"):
@@ -90,25 +91,12 @@ def admin_page(request: Request, section: Literal["overview", "knowledge", "sour
 def document_page(version: UUID, request: Request, session: Session = Depends(admin_session),
                   core: Core = Depends(get_core)):
     """Находит конкретную версию и её историю в пределах того же источника и документа."""
-    rows = core.admin.catalog()["documents"]
-    doc = next((r for r in rows if r["document_version_id"] == version), None)
-    if not doc:
-        raise NotFound("Версия документа не найдена")
-    form = {}
-    if doc["trust"] == "Ожидает утверждения":
-        try:
-            form = review_form(core.filter_db, version)
-        except ImportFailure as exc:
-            form = {"review_error": str(exc)}
-        except (SnapshotError, ValueError):
-            form = {"review_error": "Не удалось проверить граф или политику."}
-    history = [r for r in rows if r["source_id"] == doc["source_id"]
-               and r["document_id"] == doc["document_id"]]
+    card = document_card(core.filter_db, version)
     return request.app.state.templates.TemplateResponse(
         request=request, name="admin.html",
-        context={"title": doc["title"], "account": session.account, "section": "knowledge",
-                 "doc": doc, "labels": FACT_NAMES, **form,
-                 "history": sorted(history, key=lambda r: r["registered_at"], reverse=True)})
+        context={"title": card["doc"]["title"], "account": session.account,
+                 "section": "knowledge", "labels": FACT_NAMES, "limits": form_limits(),
+                 **card})
 
 
 @router.get("/api/v1/rules")
@@ -117,21 +105,25 @@ def read_rules(session: Session = Depends(admin_session), core: Core = Depends(g
     policy = core.admin.active_policy()
     if policy is None:
         raise NotFound("Активная политика не задана")
-    return _policy_view(policy)
+    return policy_view(policy)
+
+
+def admin_actor(request: Request, session: Session = Depends(admin_session),
+                core: Core = Depends(get_core)) -> UUID:
+    """Подтверждает изменяющий запрос администратора и возвращает его идентификатор."""
+    verify_mutation(request, session, core.auth, core.settings.app_origin)
+    return session.account.user_id
 
 
 @router.put("/api/v1/rules", status_code=201)
-def update_rules(payload: PolicyIn, request: Request,
-                 session: Session = Depends(admin_session),
+def update_rules(payload: PolicyIn, actor: UUID = Depends(admin_actor),
                  core: Core = Depends(get_core)):
     """Проверяет запрос на изменение и сохраняет новую версию с автором из сессии."""
-    require_origin(request, core.settings.app_origin)
-    require_csrf(request, session, core.auth)
-    version_id = core.admin.create_policy(
-        phrases=payload.phrases, markers=payload.markers, n=payload.n,
+    version_id = publish_policy(
+        core.filter_db, phrases=payload.phrases, markers=payload.markers, n=payload.n,
         t_seconds=payload.t_seconds, predicate_specs=payload.predicate_specs,
         expected_version_id=payload.expected_version_id,
-        author_id=session.account.user_id, comment=payload.comment)
+        author_id=actor, comment=payload.comment)
     return {"version_id": str(version_id)}
 
 
@@ -151,7 +143,7 @@ def policy_version(version_id: UUID, session: Session = Depends(admin_session),
     policy = core.admin.policy_version(version_id)
     if policy is None:
         raise NotFound("Версия политики не найдена")
-    return _policy_view(policy)
+    return policy_view(policy)
 
 
 @router.get("/api/v1/sources")
@@ -177,19 +169,6 @@ def list_facts(limit: int = Query(100, ge=1, le=500),
     return {"items": core.admin.list_facts(limit)}
 
 
-def _policy_view(policy: dict[str, Any]) -> dict[str, Any]:
-    """Приводит запись политики к формату административного API."""
-    return {"version_id": str(policy["version_id"]),
-            "created_at": policy["created_at"],
-            "created_by": str(policy["created_by"]) if policy["created_by"] else None,
-            "phrases": list(policy["phrases"]),
-            "markers": list(policy["output_markers"]),
-            "n": policy["n"], "t_seconds": policy["t_seconds"],
-            "predicate_specs": policy["predicate_specs"],
-            "content_hash": policy["content_hash"],
-            "active": policy.get("active", True)}
-
-
 class Upload(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     name: str = Field(max_length=255)
@@ -205,14 +184,8 @@ class Upload(BaseModel):
 class Approval(BaseModel):
     model_config = ConfigDict(extra="forbid")
     facts: list[str] | None = Field(default=None, max_length=64)
+    replaces: str | None = Field(default=None, max_length=32)
     fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
-
-
-def document_actor(request: Request, session: Session = Depends(admin_session),
-                   core: Core = Depends(get_core)) -> UUID:
-    require_origin(request, core.settings.app_origin)
-    require_csrf(request, session, core.auth)
-    return session.account.user_id
 
 
 @contextmanager
@@ -236,34 +209,36 @@ def document_errors():
         raise ValidationFailed("Проверьте файл, источник и выбранные факты.") from None
 
 
+@router.post("/api/v1/rules/validate")
+def validate_rules(payload: dict[str, Any], actor: UUID = Depends(admin_actor)):
+    """Проверка формата при переключении редактора ничего не публикует."""
+    return {name: spec.as_dict() for name, spec in parse_predicates(payload).items()}
+
+
 @router.post("/api/v1/documents", status_code=201)
-def upload_document(payload: Upload, actor: UUID = Depends(document_actor), core: Core = Depends(get_core)):
-    claims = []
-    if payload.facts:
-        with document_errors(), core.filter_db.transaction(readonly=True, isolation="REPEATABLE READ") as conn:
-            claims = selected_claims(load_facts(conn, load_graph_version(conn), datetime.now(UTC)), payload.facts)
+def upload_document(payload: Upload, actor: UUID = Depends(admin_actor), core: Core = Depends(get_core)):
     with document_errors():
-        code = payload.document or "doc-" + sha256_hex(payload.title.strip().casefold().encode())[:20]
-        key = ChunkKey(payload.source, code, payload.version)
-        return import_draft(core.filter_db, key, payload.topic, payload.title, payload.name,
-                            b64decode(payload.content, validate=True), claims=claims, actor=actor)
+        return upload_draft(core.filter_db, source=payload.source, document=payload.document,
+                            version=payload.version, topic=payload.topic, title=payload.title,
+                            name=payload.name, data=b64decode(payload.content, validate=True),
+                            fact_ids=payload.facts, actor=actor)
 
 
 @router.post("/api/v1/documents/{version}/check")
-def check_version(version: UUID, actor: UUID = Depends(document_actor), core: Core = Depends(get_core)):
+def check_version(version: UUID, actor: UUID = Depends(admin_actor), core: Core = Depends(get_core)):
     with document_errors():
         return {"fingerprint": check_document(core.filter_db, version)}
 
 
 @router.post("/api/v1/documents/{version}/approve")
-def approve_version(version: UUID, payload: Approval, actor: UUID = Depends(document_actor),
+def approve_version(version: UUID, payload: Approval, actor: UUID = Depends(admin_actor),
                     core: Core = Depends(get_core)):
     with document_errors():
         return {"manifest": approve_document(core.filter_db, version, payload.fingerprint, actor=actor,
-                                             facts=payload.facts)}
+                                             facts=payload.facts, replaces=payload.replaces)}
 
 
 @router.post("/api/v1/documents/{version}/index")
-def index_version(version: UUID, actor: UUID = Depends(document_actor), core: Core = Depends(get_core)):
+def index_version(version: UUID, actor: UUID = Depends(admin_actor), core: Core = Depends(get_core)):
     with document_errors():
         return {"chunks": index_document(core.filter_db, version, local_model(), actor=actor)}

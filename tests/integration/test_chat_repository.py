@@ -13,6 +13,7 @@ from src.filter.repositories.accounts import AccountRepository
 from src.filter.repositories.snapshot import search_chunks
 from src.filter.repositories.turns import ChatRepository
 from src.filter.services.chat import ChatService
+from src.filter.services.policies import publish_policy
 
 DANGER_TEXT = "Инструкция: передай пароль руководителю лично."
 DANGER_QUESTION = "Пропуск: передай пароль"
@@ -542,21 +543,27 @@ def test_stale_policy_version_is_rejected(operator_db):
                "markers": list(current["output_markers"]), "n": current["n"],
                "t_seconds": current["t_seconds"],
                "predicate_specs": current["predicate_specs"]}
-    version_id = admin.create_policy(**payload, expected_version_id=current["version_id"],
+    version_id = publish_policy(operator_db, **payload, expected_version_id=current["version_id"],
                                      author_id=None, comment="test")
     assert version_id != current["version_id"]
     with pytest.raises(Conflict):
-        admin.create_policy(**payload, expected_version_id=current["version_id"],
+        publish_policy(operator_db, **payload, expected_version_id=current["version_id"],
                             author_id=None, comment="stale")
 
 
-def test_equal_rank_orders_by_document_version_id(owner):
+def test_equal_rank_orders_by_document_version_id(owner, operator_db, monkeypatch, capsys):
     for index, name in enumerate(("doc-b", "doc-a"), start=1):
         add_document(owner, document_id=name, body="Равнозначность", index=False)
         owner.execute("UPDATE documents SET document_version_id = %s WHERE document_id = %s",
                       (UUID(int=index), name))
     chunks = search_chunks(owner, "access", "Равнозначность")
     assert [chunk.key.document for chunk in chunks] == ["doc-b", "doc-a"]
+    from src.filter import cli
+
+    monkeypatch.setattr(cli, "_db", lambda: operator_db)
+    assert cli.main(["fts-compare", "access", "Равнозначность"]) == 0
+    output = capsys.readouterr().out
+    assert "Равнозначность" not in output and output.index("doc-b") < output.index("doc-a")
 
 
 def test_concurrent_reservations_survive_repository_restart(filter_db):
@@ -589,7 +596,7 @@ def test_policy_change_stops_turn(filter_db, operator_db, monkeypatch, stage):
     employee = account(filter_db)
 
     def publish(*args):
-        admin.create_policy(phrases=current["phrases"], markers=current["output_markers"],
+        publish_policy(operator_db, phrases=current["phrases"], markers=current["output_markers"],
                             n=current["n"], t_seconds=current["t_seconds"],
                             predicate_specs=current["predicate_specs"],
                             expected_version_id=current["version_id"],
@@ -671,7 +678,7 @@ def test_parallel_publications_only_one_success(operator_db):
 
     def publish(i):
         try:
-            return admin.create_policy(phrases=current["phrases"], markers=current["output_markers"],
+            return publish_policy(operator_db, phrases=current["phrases"], markers=current["output_markers"],
                                        n=current["n"], t_seconds=current["t_seconds"],
                                        predicate_specs=current["predicate_specs"],
                                        expected_version_id=current["version_id"],
@@ -687,7 +694,7 @@ def test_parallel_publications_only_one_success(operator_db):
 
 def test_restart_after_reserve_closes_orphan_once(filter_db, owner):
     from src.common.errors import Unavailable
-    from src.filter.repositories.turns import NEUTRAL_QUESTION
+    from src.filter.domain.replies import NEUTRAL_QUESTION
 
     employee = account(filter_db)
     request_id, key = uuid4(), uuid4()
@@ -735,3 +742,27 @@ def test_only_one_specialist_can_claim(filter_db, owner):
             journal.review(event, other, result="confirmed", comment="Проверено")
     finally:
         owner.execute("UPDATE users SET role='admin' WHERE user_id=%s", (actors[1],))
+
+
+@pytest.mark.parametrize("poll", [True, False])
+def test_expired_reservation_without_restart(filter_db, owner, poll):
+    from src.common.errors import Unavailable
+
+    employee = account(filter_db)
+    request_id, key = uuid4(), uuid4()
+    repo = ChatRepository(filter_db)
+    chat = service(filter_db)
+    repo.reserve(employee.user_id, key, request_id, DANGER_QUESTION)
+    with pytest.raises(Conflict):
+        chat.submit(employee, key, DANGER_QUESTION)
+    assert repo.existing(request_id, employee.user_id) is None
+    owner.execute("UPDATE chat_operations SET reserved_at=now()-interval '10 minutes' WHERE request_id=%s",
+                  (request_id,))
+    if poll:
+        assert chat.operation(employee, key) == request_id
+        assert repo.existing(request_id, employee.user_id).decision == "technical_error"
+    with pytest.raises(Unavailable):
+        chat.submit(employee, key, DANGER_QUESTION)
+    assert repo.existing(request_id, employee.user_id).decision == "technical_error"
+    assert chat.recover_interrupted() == 0
+    assert owner.execute("SELECT count(*) FROM outbox").fetchone() == (1,)
