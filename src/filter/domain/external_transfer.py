@@ -44,7 +44,7 @@ def _load_permissions(path: Path) -> tuple[Permissions, str]:
 DEMO_CORPUS, SUMMARY = _load_permissions(TRANSFER_FILE)
 
 SENSITIVE_INPUT = re.compile(
-    r"@|(?:https?://|www\.)|\b(?:\d[ ().-]*){7}|"
+    r"@|(?:https?://|www\.)|sk-[a-z0-9_-]{16,}|\b(?:\d[ ().-]*){7}|"
     r"\b(?:парол\w*|токен\w*|паспорт\w*|снилс|инн|bearer|api[ _-]?key)\b",
     re.IGNORECASE,
 )

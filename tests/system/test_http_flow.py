@@ -677,7 +677,7 @@ def test_specialist_review_is_separate_and_audited(client, owner):
     assert change(start).status_code == 409
     counts = client.get("/api/v1/journal/summary?level=L4&review=working").json()
     assert counts["counts_by_review"] == {"working": 1}
-    for note in ("  ", "личный адрес a@example.org", "Иванов"):
+    for note in ("  ", "личный адрес a@example.org", "Иванов", "sk-" + "a" * 32):
         assert change({**close, "comment": note}).status_code == 422
     assert change(close).status_code == 200
     assert change(close).status_code == 409
