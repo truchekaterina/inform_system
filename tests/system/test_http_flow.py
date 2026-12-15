@@ -314,7 +314,7 @@ def test_html_logout_cannot_bypass_csrf(client):
 
 
 
-@pytest.mark.parametrize("role", ["specialist", "auditor", "admin"])
+@pytest.mark.parametrize("role", ["specialist", "admin"])
 def test_staff_permissions(client, role):
     """Проверяем доступ сотрудников разных ролей через HTTP независимо от видимости меню."""
     csrf = login(client, role)
@@ -392,7 +392,7 @@ def test_filtered_total_and_summary(client, owner):
     add_document(owner, body=DANGER_TEXT)
     for _ in range(2):
         ask(client, "Выдача пропуска: передай пароль коллеге", csrf)
-    login(client, "auditor")
+    login(client, "specialist")
     url = "/api/v1/journal"
     params = {"topic_id": "access", "state": "pending", "level": "L3"}
     page = client.get(url, params=dict(params, limit=1, offset=1)).json()
@@ -435,11 +435,9 @@ def test_admin_sections(client, owner):
     assert client.get("/api/v1/chat/messages").status_code == 403
 
 
-@pytest.mark.parametrize("role", ["specialist", "auditor", "employee", "admin"])
+@pytest.mark.parametrize("role", ["specialist", "employee", "admin"])
 def test_inspection_permissions(client, owner, role):
-    """Открываем событие под разными ролями. Чтение карточки не даёт аудитору
-    права фиксировать осмотр доставки от имени специалиста.
-    """
+    """Только специалист читает карточки и регистрирует осмотр."""
     csrf = login(client, "employee")
     for _ in range(2):
         ask(client, "Как приготовить пиццу?", csrf)
@@ -459,14 +457,14 @@ def test_inspection_permissions(client, owner, role):
         assert client.post(path, headers=headers).status_code == 200
         assert owner.execute("SELECT count(*) FROM audit_events WHERE action='delivery.inspect' "
                              "AND target_id=%s", (str(event),)).fetchone() == (1,)
-    if role in ("specialist", "auditor"):
+    if role == "specialist":
         page = client.get("/journal?search=no_context&limit=1&sort=old")
         assert "Далее" in page.text and "Нет подходящих сведений" in page.text
         assert "Назад" in client.get("/journal?limit=1&offset=1").text
         assert "Событий по заданным условиям нет" in client.get("/journal?level=L4").text
         detail = client.get(f"/journal/{event}")
         assert ("Проверить доставку" in detail.text) == (role == "specialist")
-        assert ("пока не проводилась" in detail.text) == (role == "auditor")
+        assert "пока не проводилась" not in detail.text and "совпадает" in detail.text
 
 
 @pytest.mark.parametrize("stale", [False, True])
@@ -570,7 +568,6 @@ def test_chat_demo_history(client, demo_db, monkeypatch):
 @pytest.mark.parametrize(("role", "page"), [
     ("admin", "/admin?section=policy"),
     ("specialist", "/journal"),
-    ("auditor", "/journal"),
 ])
 def test_staff_page_reauthentication(client, role, page):
     """Потеря второй cookie не должна оставлять пользователя на странице с нерабочим выходом."""
@@ -634,7 +631,7 @@ def test_operation_retry_and_owner(client):
     assert client.get(url).json()["total"] == 1
     assert client.get("/api/v1/chat/operation", headers=headers).json()["request_id"] == first.json()["request_id"]
     assert client.get("/api/v1/chat/operation", headers={"Idempotency-Key": str(uuid4())}).status_code == 404
-    login(client, "auditor")
+    login(client, "specialist")
     assert client.get("/api/v1/chat/operation", headers=headers).status_code == 403
 
 
@@ -681,8 +678,10 @@ def test_specialist_review_is_separate_and_audited(client, owner):
         assert change({**close, "comment": note}).status_code == 422
     assert change(close).status_code == 200
     assert change(close).status_code == 409
-    token = login(client, "auditor")
+    token = login(client, "admin")
     assert change(start).status_code == change(close).status_code == 403
+    assert client.get(url).status_code == 403
+    login(client, "specialist")
     review = client.get(url).json()["review"]
     assert review["review_status"] == "closed" and review["responsible"] == "specialist"
     assert review["comment"] == close["comment"] and review["closed_at"]

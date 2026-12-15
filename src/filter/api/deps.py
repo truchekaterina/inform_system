@@ -18,7 +18,7 @@ from src.filter.services.auth import AuthService
 from src.filter.services.chat import ChatService
 
 CHAT_ROLES = frozenset({"employee"})
-JOURNAL_ROLES = frozenset({"specialist", "auditor"})
+JOURNAL_ROLES = frozenset({"specialist"})
 ADMIN_ROLES = frozenset({"admin"})
 MONITORING_ROLES = JOURNAL_ROLES | ADMIN_ROLES
 
@@ -71,7 +71,7 @@ def employee_session(session: Session = Depends(current_session),
 
 def journal_session(session: Session = Depends(current_session),
                     core: Core = Depends(get_core)) -> Session:
-    """Допускает к карточкам специалиста и аудитора. Запись осмотра требует отдельного права."""
+    """Допускает к карточкам специалиста."""
     core.require_roles(session, JOURNAL_ROLES)
     return session
 

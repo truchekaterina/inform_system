@@ -1,4 +1,4 @@
-"""Журнал событий, карточки и попытки доставки для специалиста и аудитора.
+"""Журнал событий, карточки и попытки доставки для специалиста.
 Для отметки осмотра нужна роль специалиста. Сводный мониторинг доступен
 и администратору через отдельную проверку роли.
 """
@@ -64,12 +64,13 @@ def journal_page(request: Request, limit: int = Query(15, ge=1, le=100),
 def event_page(event_id: UUID, request: Request,
                session: Session = Depends(journal_session),
                core: Core = Depends(get_core)):
-    """Собирает для специалиста или аудитора карточку, попытки и сведения об осмотре."""
+    """Собирает для специалиста карточку, попытки и сведения об осмотре."""
     detail = _detail(core, event_id)
     return request.app.state.templates.TemplateResponse(
         request=request, name="event.html",
         context={"title": "Событие", "account": session.account, "event": detail,
                  "card": detail["card"], "calls": core.journal.calls(event_id, 100, 0),
+                 "history": core.journal.event_history(event_id),
                  "inspected": core.journal.last_inspection(event_id)})
 
 
@@ -77,7 +78,6 @@ def event_page(event_id: UUID, request: Request,
 def inspect_delivery(event_id: UUID, request: Request,
                      session: Session = Depends(journal_session), core: Core = Depends(get_core)):
     """Фиксирует осмотр только от имени специалиста. Обычное чтение карточки аудит не создаёт."""
-    core.require_roles(session, frozenset({"specialist"}))
     require_origin(request, core.settings.app_origin)
     require_csrf(request, session, core.auth)
     _detail(core, event_id)
@@ -101,7 +101,6 @@ class CloseReview(BaseModel):
 @router.post("/api/v1/journal/{event_id}/review")
 def review_event(event_id: UUID, request: Request, payload: StartReview | CloseReview,
                  session: Session = Depends(journal_session), core: Core = Depends(get_core)):
-    core.require_roles(session, frozenset({"specialist"}))
     require_origin(request, core.settings.app_origin)
     require_csrf(request, session, core.auth)
     if isinstance(payload, CloseReview):

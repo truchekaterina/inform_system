@@ -164,34 +164,30 @@ async function journal(page, role) {
   assert.equal(await cards.count(), 0);
   await page.click('.filters a[href="/journal"]');
   await page.selectOption("[name=level]", "L4");
-  await page.selectOption("[name=review]", role === "specialist" ? "new" : "closed");
+  await page.selectOption("[name=review]", "new");
   await page.click(".filters button");
   await page.waitForURL(url => url.searchParams.get("level") === "L4");
-  if (role === "specialist") {
-    await page.waitForFunction(() => document.getElementById("refresh-status").textContent.startsWith("Обновлено"),
-      null, {timeout: 40000});
-    assert.equal(await page.inputValue("[name=review]"), "new");
-    assert.equal(await page.inputValue("[name=level]"), "L4");
-  }
+  await page.waitForFunction(() => document.getElementById("refresh-status").textContent.startsWith("Обновлено"),
+    null, {timeout: 40000});
+  assert.equal(await page.inputValue("[name=review]"), "new");
+  assert.equal(await page.inputValue("[name=level]"), "L4");
   assert.equal(await cards.count(), 1);
   assert.equal(await page.locator(".review-metrics .L4 strong").innerText(), "1");
   await cards.first().click();
   await page.waitForURL("**/journal/*");
   stage = role + "-card";
   await layout(page);
-  assert.equal(await page.locator("#inspect").count(), Number(role === "specialist"));
-  if (role === "specialist") {
-    stage = "review";
-    await page.getByRole("button", {name: "Взять в работу"}).click();
-    await page.selectOption("#result", "dismissed");
-    await page.fill("#comment", "Проверено специалистом");
-    await page.getByRole("button", {name: "Закрыть событие"}).click();
-    await page.locator("#review").getByText("Проверено специалистом").waitFor();
-    await page.reload();
-    const response = page.waitForResponse(r => r.url().endsWith("/inspect"));
-    await Promise.all([page.waitForEvent("load"), page.click("#inspect")]);
-    assert.equal((await response).status(), 200);
-  }
+  assert.equal(await page.locator("#inspect").count(), 1);
+  stage = "review";
+  await page.getByRole("button", {name: "Взять в работу"}).click();
+  await page.selectOption("#result", "dismissed");
+  await page.fill("#comment", "Проверено специалистом");
+  await page.getByRole("button", {name: "Закрыть событие"}).click();
+  await page.locator("#review").getByText("Проверено специалистом").waitFor();
+  await page.reload();
+  const response = page.waitForResponse(r => r.url().endsWith("/inspect"));
+  await Promise.all([page.waitForEvent("load"), page.click("#inspect")]);
+  assert.equal((await response).status(), 200);
   assert.equal(await page.locator("#review-form").count(), 0);
   await page.locator("#review").getByText("Проверено специалистом").waitFor();
 }
@@ -212,7 +208,7 @@ async function run() {
   const browser = await chromium.launch({args: ["--ignore-certificate-errors-spki-list=" + pin]});
   let active;
   try {
-    const roles = {employee: "/chat", admin: "/admin", specialist: "/journal", auditor: "/journal"};
+    const roles = {employee: "/chat", admin: "/admin", specialist: "/journal"};
     for (const [role, home] of Object.entries(roles)) {
       stage = role + "-login";
       const errors = [];

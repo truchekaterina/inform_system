@@ -10,7 +10,7 @@ from psycopg.rows import dict_row
 
 from src.common.db import Database
 
-ROLES = ("employee", "specialist", "auditor", "admin")
+ROLES = ("employee", "specialist", "admin")
 
 
 @dataclass(frozen=True)

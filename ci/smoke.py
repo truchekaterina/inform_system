@@ -13,7 +13,7 @@ import httpx
 BASE = "https://localhost:8443"
 CHAT = "/api/v1/chat/messages"
 JOURNAL = "/api/v1/journal"
-PAGES = {"/chat": {"employee"}, "/admin": {"admin"}, "/journal": {"specialist", "auditor"}}
+PAGES = {"/chat": {"employee"}, "/admin": {"admin"}, "/journal": {"specialist"}}
 ENTRIES = []
 
 
@@ -123,7 +123,7 @@ def main():
     assert env["MODEL_TYPE"] == "template" and "DEEPSEEK_API_KEY" not in env
     tls = ssl.create_default_context(cafile="deploy/certs/ca.pem")
     refusal = None
-    for role in (None, "employee", "specialist", "admin", "auditor"):
+    for role in (None, "employee", "specialist", "admin"):
         with httpx.Client(base_url=BASE, headers={"Origin": BASE}, verify=tls,
                           trust_env=False, timeout=90) as client:
             if role is None:

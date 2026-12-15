@@ -11,7 +11,7 @@ from uuid import UUID
 
 from src.common.config import Settings
 from src.common.db import Database
-from src.filter.repositories.accounts import AccountRepository
+from src.filter.repositories.accounts import ROLES, AccountRepository
 from src.filter.repositories.admin import AdminRepository
 from src.filter.services.auth import hash_password
 
@@ -262,7 +262,7 @@ def build_parser() -> argparse.ArgumentParser:
     users.add_argument("action",
                        choices=["list", "create", "enable", "disable", "password"])
     users.add_argument("--login")
-    users.add_argument("--role", choices=["employee", "specialist", "auditor", "admin"])
+    users.add_argument("--role", choices=ROLES)
     users.add_argument("--password-env")
     users.set_defaults(func=cmd_users)
 

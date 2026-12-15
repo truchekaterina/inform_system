@@ -27,7 +27,7 @@ router = APIRouter()
 def _home(role: str) -> str:
     """Выбирает стартовую страницу по роли. Каждый маршрут отдельно проверяет доступ."""
     return {"employee": "/chat", "admin": "/admin",
-            "specialist": "/journal", "auditor": "/journal"}[role]
+            "specialist": "/journal"}[role]
 
 
 @router.get("/", include_in_schema=False)

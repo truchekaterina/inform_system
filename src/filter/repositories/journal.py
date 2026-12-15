@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 from psycopg.rows import dict_row
 
+from src.common.canonical import payload_hash
 from src.common.db import Database
 from src.common.errors import Conflict, Forbidden, ValidationFailed
 from src.filter.domain.external_transfer import sensitive_input
@@ -205,7 +206,19 @@ class JournalRepository:
                     "LEFT JOIN policy_versions p ON p.version_id=e.policy_version_id"
                     + _REVIEW_JOIN + " WHERE e.event_id = %s",
                     (event_id,))
-                return cur.fetchone()
+                event = cur.fetchone()
+                if event:
+                    event["integrity_ok"] = payload_hash(event["card"]) == event["payload_hash"]
+                return event
+
+    def event_history(self, event_id: UUID) -> list:
+        """Только действия над этой карточкой, без служебных данных аудита."""
+        with self._db.transaction(readonly=True) as conn:
+            return conn.execute(
+                "SELECT created_at, action, actor_id FROM audit_events WHERE target_id=%s "
+                "AND action IN ('review.start','review.close','delivery.inspect') "
+                "ORDER BY created_at DESC LIMIT 100", (str(event_id),)).fetchall()
+
 
     # В журнале осмотр отличается от доставки. При чтении карточки
     # состояние очереди не меняется.

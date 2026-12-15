@@ -50,7 +50,7 @@
   {% if event.closed_at %}
   <p>{{ results[event.result] }} · {{ event.closed_at.strftime('%d.%m.%Y %H:%M:%S') }} UTC</p>
   <p class="excerpt">{{ event.comment }}</p>
-  {% elif account.role == 'specialist' and (event.review_status == 'new' or event.specialist_id == account.user_id) %}
+  {% elif (event.review_status == 'new' or event.specialist_id == account.user_id) %}
   <form id="review-form" data-id="{{ event.event_id }}">
     {% if event.review_status == 'new' %}
       <button type="submit">Взять в работу</button>
@@ -67,12 +67,15 @@
   {% endif %}
 </section>
 {# Состояние доставки и попытки могут меняться после регистрации события. #}<section class="card">
+<h2>Целостность и действия</h2>
+<p>SHA-256 карточки в журнале · {{ 'совпадает' if event.integrity_ok else 'не совпадает, требуется проверка' }}</p>
+{% for at, action, actor in history %}
+<p>{{ at.strftime('%d.%m.%Y %H:%M:%S') }} UTC · {{ {'review.start':'Взято в работу','review.close':'Закрыто','delivery.inspect':'Проверка доставки'}[action] }} · {{ actor }}</p>
+{% else %}<p>Действий специалиста пока нет.</p>{% endfor %}
 <h2>История доставки</h2>
 <p>Последняя проверка специалистом (UTC) — {{ inspected or 'пока не проводилась' }}.</p>
-{# Аудитору доступно чтение. Отметить осмотр может только специалист. #}{% if account.role == 'specialist' %}
 <button id="inspect" data-id="{{ event.event_id }}">Проверить доставку и записать просмотр</button>
 <p id="inspection" role="status"></p>
-{% else %}<p>Доступ только для чтения.</p>{% endif %}
 <table><thead><tr><th>Попытка</th><th>Цикл</th><th>Начало (UTC)</th><th>HTTP</th><th>Результат</th></tr></thead>
 <tbody>{% for c in calls %}<tr><td>{{ c.attempt_no }}</td><td>{{ c.cycle_no }}</td><td>{{ c.started_at }}</td><td>{{ c.http_status or '—' }}</td><td>{{ outcomes[c.outcome] }}</td></tr>
 {% else %}<tr><td colspan="5">Попыток пока нет.</td></tr>{% endfor %}</tbody></table>

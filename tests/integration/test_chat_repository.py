@@ -711,7 +711,7 @@ def test_only_one_specialist_can_claim(filter_db, owner):
     add_document(owner, body=DANGER_TEXT)
     ask(filter_db, DANGER_QUESTION)
     event = owner.execute("SELECT event_id FROM security_events").fetchone()[0]
-    actors = [account(filter_db, name).user_id for name in ("specialist", "auditor")]
+    actors = [account(filter_db, name).user_id for name in ("specialist", "admin")]
     barrier = Barrier(2)
     journal = JournalRepository(filter_db)
 
@@ -734,4 +734,4 @@ def test_only_one_specialist_can_claim(filter_db, owner):
         with pytest.raises(Conflict):
             journal.review(event, other, result="confirmed", comment="Проверено")
     finally:
-        owner.execute("UPDATE users SET role='auditor' WHERE user_id=%s", (actors[1],))
+        owner.execute("UPDATE users SET role='admin' WHERE user_id=%s", (actors[1],))
