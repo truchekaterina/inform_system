@@ -12,12 +12,14 @@ from uuid import UUID, uuid4
 
 from src.common.errors import Conflict, DomainDenial, Unavailable
 from src.common.logging import get_logger
+from src.filter.adapters.deepseek import GenerationError
 from src.filter.adapters.e5 import local_model
 from src.filter.adapters.model import TemplateModel
 from src.filter.domain.admission import AdmissionDecision, admit
 from src.filter.domain.external_transfer import ExternalTransferDenied, sensitive_input
 from src.filter.domain.matcher import EmptyOutput, OutputBlocked, check_output, redact_markers
 from src.filter.domain.policy import PolicySnapshot
+from src.filter.domain.questions import search_text
 from src.filter.domain.replies import (
     DEFAULT_VISIBLE,
     NEUTRAL_QUESTION,
@@ -45,6 +47,15 @@ class Answer:
     @property
     def refused(self) -> bool:
         return self.text in (DEFAULT_VISIBLE, NO_CONTEXT)
+
+
+def generation_evidence(exc: Exception) -> tuple[str, ...]:
+    # Не записываем исключения провайдера, тело ответа или параметры запроса.
+    if isinstance(exc, GenerationError) and exc.args in (
+        ("provider_error",), ("invalid_choices",), ("incomplete_answer",), ("generation_failed",)
+    ):
+        return exc.args
+    return ("generation_failed",)
 
 
 class Model(Protocol):
@@ -103,7 +114,7 @@ class ChatService:
             # Вычисляем вектор до открытия транзакции. При сбое поиск по словам
             # не подменяет семантический поиск.
             embedder = local_model()
-            query = embedder.query(question)
+            query = embedder.query(search_text(question))
             snapshot = self._repo.load(query)
         except Exception as exc:  # noqa: BLE001 - граница адаптера, без текста и параметров SQL
             log.error("snapshot_failed type=%s", type(exc).__name__)
@@ -162,17 +173,17 @@ class ChatService:
             return Answer(DEFAULT_VISIBLE, created_at)
         except EmptyOutput:
             self._technical(account, request_id, safe_question, policy,
-                            topic_id=decision.topic_id, message="Модель вернула пустой ответ")
-        except OutputBlocked:
+                            topic_id=decision.topic_id, message="Модель вернула пустой ответ", evidence=("empty_answer",))
+        except OutputBlocked as exc:
             # Запрещённый ответ модели не сохраняется: пишется предметный отказ.
             created_at = self._record(account, request_id, safe_question, policy,
-                                      DomainDenial("output_blocked", "output"),
+                                      DomainDenial("output_blocked", "output", evidence=exc.evidence),
                                       topic_id=decision.topic_id)
             return Answer(DEFAULT_VISIBLE, created_at)
         except Exception as exc:  # noqa: BLE001 - наружу уходит только факт недоступности
             log.error("generation_failed type=%s request_id=%s", type(exc).__name__, request_id)
             self._technical(account, request_id, safe_question, policy,
-                            topic_id=decision.topic_id, message="Генерация недоступна")
+                            topic_id=decision.topic_id, message="Генерация недоступна", evidence=generation_evidence(exc))
 
         created_at = self._repo.mark_answer(decision, account.user_id, text)
         if created_at is None:

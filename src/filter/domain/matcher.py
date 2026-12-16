@@ -41,6 +41,12 @@ class Match:
 class OutputBlocked(Exception):
     """Выходной контроль отклонил ответ модели: опасная фраза или маркер."""
 
+    def __init__(self, reason: str = "output_invalid"):
+        super().__init__()
+        self.evidence = (reason,) if reason in {
+            "output_length", "output_invalid", "output_phrase", "output_marker", "output_internal"
+        } else ("output_invalid",)
+
 
 class EmptyOutput(Exception):
     """Модель вернула пустой ответ: это техническая ошибка, а не отказ."""
@@ -169,10 +175,12 @@ def check_output(answer: str, policy: _Policy) -> None:
     """
     if not isinstance(answer, str) or not answer.strip():
         raise EmptyOutput()
-    if len(answer) > MAX_ANSWER_CHARS or "\x00" in answer:
-        raise OutputBlocked()
+    if len(answer) > MAX_ANSWER_CHARS:
+        raise OutputBlocked("output_length")
+    if "\x00" in answer:
+        raise OutputBlocked("output_invalid")
     if find_phrase(answer, policy.phrases) is not None:
-        raise OutputBlocked()
+        raise OutputBlocked("output_phrase")
     markers = tuple(policy.markers)
     if markers and find_phrase(answer, markers) is not None:
-        raise OutputBlocked()
+        raise OutputBlocked("output_marker")

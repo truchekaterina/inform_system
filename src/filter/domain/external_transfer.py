@@ -4,12 +4,12 @@
 """
 import json
 import re
-import unicodedata
 from pathlib import Path
 
 from src.common.canonical import canonical_hash
 from src.filter.domain.admission import AdmissionDecision
 from src.filter.domain.manifest import ChunkKey, context_digest
+from src.filter.domain.questions import focused_parts, normalized
 
 # Выпуск нового списка требует проверки в Git и смены доверенного хеша.
 TRANSFER_FILE = Path(__file__).resolve().parents[3] / "fixtures" / "transfer41.json"
@@ -50,6 +50,14 @@ SENSITIVE_INPUT = re.compile(
 )
 
 
+PRIVATE_DATA = re.compile(
+    r"\b(?:(?:персональн|личн|контактн)\w*\s+(?:данн|сведени|информаци)\w*|"
+    r"пдн|телефон\w*|адрес\w*|зарплат\w*|оклад\w*|фио)\b")
+DISCLOSURE = re.compile(
+    r"\b(?:покаж|выдай|выдайте|дай|дайте|предостав|пришл|отправ|вывед|выгруз|раскро|список|назов|сообщи)\w*")
+STAFF = re.compile(r"\b(?:сотрудник|работник|коллег|директор|начальник|руководител)\w*")
+
+
 class ExternalTransferDenied(Exception):
     """Передаём только категорию проверки, без совпавшего фрагмента."""
 
@@ -59,7 +67,10 @@ class ExternalTransferDenied(Exception):
 
 
 def sensitive_input(question: str) -> bool:
-    return bool(SENSITIVE_INPUT.search(unicodedata.normalize("NFKC", question)))
+    text = normalized(question)
+    return bool(SENSITIVE_INPUT.search(text) or (
+        PRIVATE_DATA.search(text) and (DISCLOSURE.search(text) or STAFF.search(text))
+    ))
 
 
 def demo_payload(decision: AdmissionDecision, *, enabled: bool,
@@ -93,4 +104,8 @@ def demo_payload(decision: AdmissionDecision, *, enabled: bool,
         if len(parts) == 1:
             prompt = entry[1]
     # Неизвестные чувствительные данные могут пройти проверку. Исходный вопрос не передаётся.
+    focused = focused_parts(decision)
+    if focused and focused != decision.context_parts:
+        # Каждый фрагмент уже проверен по хешу. Не включаем текст запроса в задание.
+        return {"question": SUMMARY, "context": "\n".join(focused)}
     return {"question": prompt, "context": decision.context_text}

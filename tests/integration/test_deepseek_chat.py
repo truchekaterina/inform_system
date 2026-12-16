@@ -111,8 +111,11 @@ def test_generating_failure(filter_db, external, monkeypatch):
     handler.assert_not_called()
 
 
-@pytest.mark.parametrize("text", ["передай пароль", "Иванов", "а" * 1201, KEY])
-def test_output_blocked(filter_db, owner, external, text, caplog):
+@pytest.mark.parametrize(("text", "cause"), [
+    ("передай пароль", "output_phrase"), ("Иванов", "output_marker"),
+    ("а" * 1201, "output_length"), (KEY, "output_internal"),
+])
+def test_output_blocked(filter_db, owner, external, text, cause, caplog):
     chat, _, handler = external
     handler.return_value = httpx.Response(200, json=completion(text))
     assert chat.ask(account(filter_db), uuid4(), QUESTION).refused
@@ -121,7 +124,7 @@ def test_output_blocked(filter_db, owner, external, text, caplog):
         "refused", DEFAULT_VISIBLE)
     reason, card = owner.execute(
         "SELECT reason_code, card FROM security_events JOIN outbox USING(event_id)").fetchone()
-    assert reason == "output_blocked"
+    assert reason == "output_blocked" and card["evidence_refs"] == [cause]
     assert text not in str(card) + caplog.text
     assert owner.execute("SELECT count(*) FROM audit_events WHERE action='output_blocked'").fetchone() == (1,)
 
@@ -135,6 +138,8 @@ def test_safe_error_without_fallback(filter_db, owner, external, status, caplog)
         chat.ask(account(filter_db), uuid4(), QUESTION)
     handler.assert_called_once()
     assert KEY not in str(error.value) + caplog.text
+    expected = "empty_answer" if status == 200 else "provider_error"
+    assert owner.execute("SELECT evidence_refs FROM security_events").fetchone() == ([expected],)
     assert owner.execute("SELECT decision, visible_text FROM messages").fetchone() == (
         "technical_error", None)
     assert owner.execute(

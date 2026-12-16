@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from src.filter.domain.admission import AdmissionDecision
 from src.filter.domain.limits import MAX_ANSWER_CHARS
+from src.filter.domain.questions import direct_answer, focused_parts
 
 
 class TemplateModel:
@@ -17,7 +18,11 @@ class TemplateModel:
 
     def generate(self, decision: AdmissionDecision) -> str:
         """Ответ строится только из доверенного контекста, включённого в допуск."""
-        lines = [line.strip() for line in decision.context_text.splitlines() if line.strip()]
+        answer = direct_answer(decision)
+        if answer:
+            return answer[:self._limit]
+        context = "\n".join(focused_parts(decision)) or decision.context_text
+        lines = [line.strip() for line in context.splitlines() if line.strip()]
         body = " ".join(lines)
         if not body:
             return ""

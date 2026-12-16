@@ -61,7 +61,12 @@ class E5:
         self.tokenizer = Tokenizer.from_file(str(ROOT / "tokenizer.json"))
         self.tokenizer.no_truncation()
         self.tokenizer.no_padding()
-        self.session = ort.InferenceSession(str(ROOT / "model.onnx"),
+        # На учебном стенде память разделяют поиск, PostgreSQL и сервисы доставки.
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 2
+        options.enable_cpu_mem_arena = False
+        options.add_session_config_entry("session.disable_prepacking", "1")
+        self.session = ort.InferenceSession(str(ROOT / "model.onnx"), sess_options=options,
                                             providers=["CPUExecutionProvider"])
 
     def offsets(self, text: str) -> list[tuple[int, int]]:
