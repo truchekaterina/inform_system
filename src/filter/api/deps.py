@@ -10,6 +10,7 @@ from src.common.db import Database
 from src.common.errors import Forbidden
 from src.filter.adapters.deepseek import DeepSeekModel
 from src.filter.adapters.model import TemplateModel
+from src.filter.adapters.qwen import QwenModel
 from src.filter.api.security import CSRF_COOKIE, require_session
 from src.filter.repositories.accounts import AccountRepository, Session
 from src.filter.repositories.delivery import DeliveryRepository
@@ -76,8 +77,12 @@ def build_core(settings: Settings, filter_db: Database) -> Core:
     accounts = AccountRepository(filter_db)
     auth = AuthService(accounts)
     turns = ChatRepository(filter_db)
-    model = (DeepSeekModel(settings, can_transfer=turns.can_transfer)
-             if settings.model_type == "deepseek" else TemplateModel())
+    if settings.model_type == "qwen":
+        model = QwenModel()
+    elif settings.model_type == "deepseek":
+        model = DeepSeekModel(settings, can_transfer=turns.can_transfer)
+    else:
+        model = TemplateModel()
     chat = ChatService(turns, model=model)
     return Core(settings=settings, filter_db=filter_db, auth=auth,
                 chat=chat, journal=JournalRepository(filter_db), delivery=DeliveryRepository(filter_db))

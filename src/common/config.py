@@ -64,10 +64,10 @@ class Settings:
     deepseek_temperature: float = 0.1
 
     def __post_init__(self) -> None:
-        if os.getenv("ASTRA_OFFLINE") == "1" and self.model_type != "template":
-            raise ConfigError("Автономный режим допускает только template")
-        if self.model_type not in ("template", "deepseek"):
-            raise ConfigError("MODEL_TYPE должен быть template или deepseek")
+        if os.getenv("ASTRA_OFFLINE") == "1" and self.model_type != "qwen":
+            raise ConfigError("Автономный режим допускает только qwen")
+        if self.model_type not in ("template", "deepseek", "qwen"):
+            raise ConfigError("MODEL_TYPE должен быть template, qwen или deepseek")
         if self.model_type == "deepseek":
             if not self.deepseek_demo_only or self.app_env != "local" or (
                 self.app_origin != "https://localhost:8443"
@@ -96,7 +96,8 @@ class Settings:
     @classmethod
     def from_env(cls) -> Settings:
         """Читает параметры окружения и проверяет настройки выбранного режима генерации."""
-        mode = os.environ.get("MODEL_TYPE", "template")
+        default = "qwen" if os.getenv("ASTRA_OFFLINE") == "1" else "template"
+        mode = os.environ.get("MODEL_TYPE", default)
         try:
             timeout = float(os.environ.get("DEEPSEEK_TIMEOUT_SECONDS", "30"))
             tokens = int(os.environ.get("DEEPSEEK_MAX_TOKENS", "512"))
