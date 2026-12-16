@@ -1,0 +1,205 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "version": 1,
+  "components": [
+    {
+      "name": "Qwen2.5-0.5B-Instruct-GGUF-Q4_K_M",
+      "version": "9217f5db79a29953eb74d5343926648285ec7e67",
+      "type": "machine-learning-model",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q4_k_m.gguf"
+        }
+      ],
+      "properties": [
+        {
+          "name": "bundle:path",
+          "value": "models/qwen/qwen2.5-0.5b-instruct-q4_k_m.gguf"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "name": "llama.cpp",
+      "version": "b5046",
+      "type": "library",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "694c69e7975a5950797e068d896c1fbafc45269c03164a64ae49754273eb5e4d"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://codeload.github.com/ggml-org/llama.cpp/tar.gz/refs/tags/b5046"
+        }
+      ],
+      "properties": [
+        {
+          "name": "bundle:path",
+          "value": "build/native/llama.tar.gz"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "name": "acl-libs",
+      "version": "2.3.2-r1",
+      "type": "library",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "79fad7b687687b3e7f59af25ea11fbef1e6c68f03f76623bba531c5e841fd4e2"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://cdn.alpinelinux.org/v3.25/main/x86_64/acl-libs-2.3.2-r1.apk"
+        }
+      ],
+      "properties": [
+        {
+          "name": "bundle:path",
+          "value": "build/native/apk/acl-libs-2.3.2-r1.apk"
+        }
+      ]
+    },
+    {
+      "name": "cmake",
+      "version": "4.3.4-r0",
+      "type": "library",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3561d1fe41c2c20e47fff35c162fb21cb80c5df6ff40d97001d0c24d952a6787"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://cdn.alpinelinux.org/v3.25/main/x86_64/cmake-4.3.4-r0.apk"
+        }
+      ],
+      "properties": [
+        {
+          "name": "bundle:path",
+          "value": "build/native/apk/cmake-4.3.4-r0.apk"
+        }
+      ]
+    },
+    {
+      "name": "libarchive",
+      "version": "3.8.11-r1",
+      "type": "library",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5659b26c4df0f2236dd4a69a10838164e4ac082a6bc32742d1f924dc6dd64e5d"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://cdn.alpinelinux.org/v3.25/main/x86_64/libarchive-3.8.11-r1.apk"
+        }
+      ],
+      "properties": [
+        {
+          "name": "bundle:path",
+          "value": "build/native/apk/libarchive-3.8.11-r1.apk"
+        }
+      ]
+    },
+    {
+      "name": "libbz2",
+      "version": "1.0.8-r6",
+      "type": "library",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "054648db79954c365dd7013697e0c33b065dece1d1cf70119e58f8ec5a11d840"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://cdn.alpinelinux.org/v3.25/main/x86_64/libbz2-1.0.8-r6.apk"
+        }
+      ],
+      "properties": [
+        {
+          "name": "bundle:path",
+          "value": "build/native/apk/libbz2-1.0.8-r6.apk"
+        }
+      ]
+    },
+    {
+      "name": "libuv",
+      "version": "1.52.1-r0",
+      "type": "library",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "087f2b89e42a305cb126e87c41c26a5525ab6d2b82d1f6d6318116ec3edcd23d"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://cdn.alpinelinux.org/v3.25/main/x86_64/libuv-1.52.1-r0.apk"
+        }
+      ],
+      "properties": [
+        {
+          "name": "bundle:path",
+          "value": "build/native/apk/libuv-1.52.1-r0.apk"
+        }
+      ]
+    },
+    {
+      "name": "rhash-libs",
+      "version": "1.4.6-r1",
+      "type": "library",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a69782237f878cd7f967a5cffc40d2b8e5e46f03a9c98c0add29cccc803d05f7"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://cdn.alpinelinux.org/v3.25/main/x86_64/rhash-libs-1.4.6-r1.apk"
+        }
+      ],
+      "properties": [
+        {
+          "name": "bundle:path",
+          "value": "build/native/apk/rhash-libs-1.4.6-r1.apk"
+        }
+      ]
+    }
+  ]
+}

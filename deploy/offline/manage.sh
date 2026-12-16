@@ -7,11 +7,12 @@ fail(){ echo "$*" >&2; exit 1; }
 [[ $(uname -m) == x86_64 && -r /etc/astra_version ]] &&
   { grep -Eq '(^| )1\.8\.7(\.|$)' /etc/astra_version ||
     { [[ -r /etc/astra/build_version ]] && grep -Eq '^1\.8\.7(\.|$)' /etc/astra/build_version; }; } || fail "Ожидается Astra SE 1.8.7 x86_64"
-[[ ${MODEL_TYPE-template} == template ]] || fail "Допускается только template"
+[[ ${MODEL_TYPE-qwen} == qwen ]] || fail "Допускается только qwen"
 unset POSTGRES_PASSWORD MIGRATION_OWNER_PASSWORD FILTER_API_PASSWORD FILTER_WORKER_PASSWORD \
  FILTER_OPERATOR_PASSWORD REGISTRY_SERVICE_PASSWORD BOOTSTRAP_SPECIALIST_PASSWORD BOOTSTRAP_EMPLOYEE_PASSWORD
 dc(){ docker compose -p vr-astra -f compose.yaml --env-file state/env "$@"; }
 verify(){
+  [[ -s models/qwen/qwen2.5-0.5b-instruct-q4_k_m.gguf ]] || fail "Нет модели Qwen GGUF"
   sha256sum --strict --quiet -c SHA256SUMS
   [[ -s models/e5/model.onnx && -s models/e5/tokenizer.json ]] || fail "Нет E5"
 }
@@ -25,13 +26,13 @@ case ${1:-} in
     printf 'deb file:%s/packages/main 1.8_x86-64 main non-free mainplus\ndeb file:%s/packages/extended 1.8_x86-64 main\n' "$PWD" "$PWD" >"$lists/local.list"
     apt=(apt-get --no-install-recommends -o Dir::Etc::sourcelist="$lists/local.list" -o Dir::Etc::sourceparts=- -o Dir::State::lists="$lists" -o Acquire::Languages=none)
     "${apt[@]}" update --error-on=any
-    "${apt[@]}" install docker.io docker-compose-v2 firefox-esr openssl iproute2 curl
+    "${apt[@]}" install docker.io docker-buildx docker-compose-v2 firefox-esr openssl iproute2 curl
     systemctl start docker
     exit ;;
 esac
 docker info >/dev/null
 docker compose version
-app=vr-app:5-astra
+app=vr-app:5-qwen
 db=vr-db:15-astra
 volume=vr-astra-pgdata
 if [[ -f state/volume ]]; then read -r volume <state/volume; fi
@@ -55,11 +56,13 @@ start(){
   stop_proxy
   systemd-run --collect --unit=vr-astra-https -p DynamicUser=yes -p NoNewPrivileges=yes \
     /usr/bin/systemd-socket-activate -l 127.0.0.1:8443 /lib/systemd/systemd-socket-proxyd "$ip:8443"
+  dc exec -T filter python -c 'from pathlib import Path; import sys; sys.exit(0 if Path("/sys/fs/cgroup/memory.swap.max").read_text().strip()=="0" else "Swap Filter не отключён")'
   curl -4 --retry 5 --retry-connrefused --fail --silent --show-error --noproxy '*' --cacert state/certs/ca.pem https://localhost:8443/readyz
 }
 case ${1:-} in
   install|build)
     verify
+    grep -qw sse4_2 /proc/cpuinfo && grep -qw bmi2 /proc/cpuinfo || fail "Нужны SSE4.2 и BMI2"
     if [[ -f state/installed ]]; then start; exit; fi
     [[ -x /lib/systemd/systemd-socket-proxyd ]] || fail "Нет systemd-socket-proxyd"
     for cmd in openssl ss curl systemd-socket-activate systemd-run; do command -v "$cmd" >/dev/null || fail "Нет $cmd"; done
@@ -67,6 +70,7 @@ case ${1:-} in
     ports=$(ss -Hltn 'sport = :8443')
     [[ -z $ports ]] || fail "Порт 8443 занят"
     if [[ $1 == build ]]; then
+      docker buildx version
       docker image load -i build/bases.tar
       for base in vr-python:312 vr-ext:15 vr-wolf:312 vr-pg:15; do docker image inspect "$base" >/dev/null; done
       for i in db app; do

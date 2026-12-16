@@ -1,5 +1,7 @@
 **
 !build/wheels/**
+!build/native/**
+!source/deploy/offline/generate.cpp
 !source/requirements-runtime.lock
 !source/README.md
 !source/pyproject.toml

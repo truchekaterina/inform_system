@@ -1,7 +1,7 @@
 name: vr-astra
 
 x-app: &app
-  image: vr-app:5-astra
+  image: vr-app:5-qwen
   restart: unless-stopped
   pull_policy: never
   init: true
@@ -59,7 +59,10 @@ services:
 
   filter:
     <<: *app
+    mem_limit: 1536m
+    memswap_limit: 1536m
     volumes:
+      - ./models/qwen:/app/models/qwen:ro
       - ./models/e5:/app/models/e5:ro
     command:
       - python
@@ -80,7 +83,9 @@ services:
       ASTRA_OFFLINE: "1"
       APP_ENV: local
       APP_ORIGIN: https://localhost:8443
-      MODEL_TYPE: ${MODEL_TYPE-template}
+      MALLOC_ARENA_MAX: "2"
+      MALLOC_TRIM_THRESHOLD_: "65536"
+      MODEL_TYPE: ${MODEL_TYPE-qwen}
       HOST: 0.0.0.0
       PORT: "8443"
       DATABASE_URL_FILTER: host=postgres port=5432 dbname=filter_db user=filter_api sslmode=verify-full sslrootcert=/run/secrets/ca.pem
