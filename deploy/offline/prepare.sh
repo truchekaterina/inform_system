@@ -22,7 +22,7 @@ for i in db app; do
   trivy convert --format cyclonedx -o "sbom/$i.json" "sbom/$i-full.json"
   trivy convert --severity HIGH,CRITICAL --exit-code 1 --format table "sbom/$i-full.json"
 done
-docker image inspect --format '{{.RepoTags}} {{.Id}} {{.Size}} {{.Architecture}}' vr-app:5-astra vr-db:15-astra vr-ext:15 vr-wolf:312 vr-python:312 vr-pg:15 >IMAGES
+docker image inspect --format '{{.RepoTags}} {{.Id}} {{.Size}} {{.Architecture}}' vr-app:5-astra vr-db:15-astra vr-ext:15 vr-wolf:312 vr-python:312 vr-pg:15 >IMAGE-INFO
 [[ -z $(find . \( -type l -o -name .env -o -name .env.test -o -name '*.key' -o -name .git \) -print -quit) ]]
 find . -type f ! -path ./SHA256SUMS -print0 | LC_ALL=C sort -z | xargs -0 sha256sum >SHA256SUMS
 sha256sum --strict --quiet -c SHA256SUMS

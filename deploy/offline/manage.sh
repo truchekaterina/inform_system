@@ -75,6 +75,10 @@ case ${1:-} in
     else
       for i in db app; do docker image load -i "images/$i.tar"; done
     fi
+    for image in "$app" "$db"; do
+      platform=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")
+      [[ $platform == linux/amd64 ]] || fail "Неожиданная платформа $image"
+    done
     if [[ ! -e state ]]; then
       volumes=$(docker volume ls -q)
       if grep -Fxq "$volume" <<<"$volumes"; then fail "Обнаружен чужой том"; fi
@@ -105,7 +109,7 @@ case ${1:-} in
   check) dc ps; dc logs --tail 15; dc exec -T filter python scripts/healthcheck.py https://filter:8443/readyz /run/secrets/ca.pem ;;
   backup)
     ready
-    [[ ! -e ${2:?Укажите новый файл} ]] || fail "Файл существует"
+    [[ ! -e ${2:?Укажите новый файл} && ! -L $2 && ! -e $2.sha256 && ! -L $2.sha256 ]] || fail "Файл существует"
     stop
     docker run --rm --network none --pull never -v "$volume:/data:ro" --entrypoint tar "$db" -C /data -cf - . >"$2"
     sha256sum "$2" >"$2.sha256" ;;
