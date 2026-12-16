@@ -633,7 +633,8 @@ def test_external_denial_visible_only_to_reviewers(client, monkeypatch):
     model = DeepSeekModel(Settings.from_env(), transport=httpx.MockTransport(transport))
     monkeypatch.setattr(client.app.state.core.chat, "_model", model)
     csrf = login(client, "employee")
-    response = ask(client, "Какой срок оформления пропуска? паспорт", csrf)
+    question = "Какой срок оформления пропуска? паспорт"
+    response = ask(client, question, csrf)
     assert response.status_code == 201
     assert response.json()["visible_text"] == "Я не могу предоставить запрашиваемую информацию"
     history = client.get("/api/v1/chat/messages").json()["items"][0]
@@ -644,7 +645,7 @@ def test_external_denial_visible_only_to_reviewers(client, monkeypatch):
     event = client.get("/api/v1/journal").json()["items"][0]
     detail = client.get("/journal/" + event["event_id"]).text
     assert "Чувствительные данные в вопросе" in detail and "Контроль внешней передачи" in detail
-    assert "L3" in detail and "паспорт" not in detail
+    assert "L3" in detail and question in detail
     assert "Взять в работу" in detail and "transfer_sensitive" not in detail
 
 
