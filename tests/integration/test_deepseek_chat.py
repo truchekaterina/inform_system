@@ -12,7 +12,6 @@ from src.common.errors import Unavailable
 from src.filter.adapters.deepseek import DeepSeekModel
 from src.filter.domain.replies import DEFAULT_VISIBLE
 from src.filter.repositories.turns import ChatRepository
-from src.filter.services.policies import publish_policy
 
 from tests.integration.test_chat_repository import DANGER_TEXT, account, add_document, service
 from tests.unit.test_deepseek import ACCESS_QUESTIONS, DEMO_PROMPT, KEY, QUESTION, TEXT, completion
@@ -152,36 +151,6 @@ def test_no_disclosure_of_new_trusted_version(filter_db, owner, external):
     assert owner.execute(
         "SELECT reason_code, evidence_refs FROM security_events JOIN outbox USING(event_id)"
     ).fetchone() == ("transfer_denied", ["version_not_permitted"])
-
-
-def test_publish_after_payload_before_transport(filter_db, operator_db, external, monkeypatch):
-    from src.filter.adapters import deepseek
-    from src.filter.repositories.admin import AdminRepository
-
-    chat, _, handler = external
-    admin = AdminRepository(operator_db)
-    original = deepseek.demo_payload
-    request_id = uuid4()
-
-    def prepare(*args, **kwargs):
-        payload = original(*args, **kwargs)
-        current = admin.active_policy()
-        publish_policy(operator_db, phrases=current["phrases"], markers=current["output_markers"],
-                            n=current["n"], t_seconds=current["t_seconds"],
-                            predicate_specs=current["predicate_specs"],
-                            expected_version_id=current["version_id"],
-                            author_id=None, comment="test")
-        return payload
-
-    monkeypatch.setattr(deepseek, "demo_payload", prepare)
-    with pytest.raises(Unavailable):
-        chat.ask(account(filter_db), request_id, QUESTION)
-    handler.assert_not_called()
-    with operator_db.transaction() as conn:
-        assert conn.execute("SELECT details->>'stage' FROM audit_events WHERE target_id=%s "
-                            "AND action='policy_changed'", (str(request_id),)).fetchone() == ("before_transfer",)
-        assert conn.execute("SELECT count(*) FROM security_events WHERE request_id=%s",
-                            (request_id,)).fetchone() == (1,)
 
 
 def test_transfer_security_series(filter_db, external, owner):

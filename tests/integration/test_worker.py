@@ -299,7 +299,7 @@ def test_filter_to_registry(filter_db, owner, worker_conninfo, registry_conninfo
     from fastapi.testclient import TestClient
     from src.common.db import Database
     from src.common.delivery import RegistryClient
-    from src.filter.repositories.admin import AdminRepository
+    from src.filter.repositories.delivery import DeliveryRepository
     from src.filter.worker import heartbeat
     from src.registry.app import create_app
 
@@ -311,7 +311,7 @@ def test_filter_to_registry(filter_db, owner, worker_conninfo, registry_conninfo
     db.open()
     try:
         heartbeat(db)
-        health = AdminRepository(filter_db).delivery_health()
+        health = DeliveryRepository(filter_db).delivery_health()
         assert health["heartbeat_age"] < 45 and health["pending_age"] is not None
         with TestClient(create_app(make_settings(tmp_path, registry_conninfo)), base_url=BASE) as api:
             class LocalClient:
@@ -326,7 +326,7 @@ def test_filter_to_registry(filter_db, owner, worker_conninfo, registry_conninfo
                                       (event,)).fetchone() == (1,)
         assert owner.execute("SELECT state FROM outbox").fetchone() == ("delivered",)
         owner.execute("UPDATE worker_heartbeat SET last_seen=now()-interval '46 seconds'")
-        assert AdminRepository(filter_db).delivery_health()["heartbeat_age"] > 45
+        assert DeliveryRepository(filter_db).delivery_health()["heartbeat_age"] > 45
     finally:
         db.close()
 

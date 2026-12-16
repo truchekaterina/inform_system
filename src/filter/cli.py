@@ -1,20 +1,14 @@
 """Точка входа оператора. Команды используют отдельную роль БД и прикладные сервисы.
-Импорт, проверка версии, индексация и утверждение доступны как раздельные операции.
 """
 from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from uuid import UUID
 
 from src.common.config import Settings
 from src.common.db import Database
-from src.filter.repositories.accounts import ROLES, AccountRepository
-from src.filter.repositories.admin import AdminRepository
-from src.filter.services.auth import hash_password
-from src.filter.services.policies import publish_policy
 
 
 def _db() -> Database:
@@ -37,81 +31,6 @@ def cmd_bootstrap(args: argparse.Namespace) -> int:
         db.close()
     print(json.dumps(summary.as_dict(), ensure_ascii=False, indent=2))
     return 0
-
-
-def cmd_users(args: argparse.Namespace) -> int:
-    """Выполняет выбранную операцию с учётной записью через репозиторий пользователей."""
-    db = _db()
-    try:
-        repo = AccountRepository(db)
-        if args.action == "list":
-            with db.transaction(readonly=True) as conn:
-                rows = conn.execute("SELECT login, role, active FROM users ORDER BY login").fetchall()
-            for login, role, active in rows:
-                print(f"{login}\t{role}\t{'active' if active else 'disabled'}")
-            return 0
-        if args.action in ("create", "password"):
-            password = os.environ.get(args.password_env or "")
-            if not password:
-                print(f"не задан пароль в {args.password_env}", file=sys.stderr)
-                return 2
-            if args.action == "create":
-                print(repo.create(args.login, args.role, hash_password(password)).user_id)
-            else:
-                repo.set_password(args.login, hash_password(password))
-            return 0
-        repo.set_active(args.login, args.action == "enable")
-        return 0
-    finally:
-        db.close()
-
-
-def cmd_policy(args: argparse.Namespace) -> int:
-    """Управляет политикой через административный репозиторий."""
-    db = _db()
-    try:
-        admin = AdminRepository(db)
-        if args.action == "show":
-            row = admin.active_policy()
-            if row is None:
-                print("активной политики нет")
-                return 1
-            print(json.dumps({"version_id": str(row["version_id"]), "phrases": row["phrases"],
-                              "markers": row["output_markers"], "n": row["n"],
-                              "t_seconds": row["t_seconds"],
-                              "predicate_specs": row["predicate_specs"]},
-                             ensure_ascii=False, indent=2))
-            return 0
-        with open(args.file, encoding="utf-8") as handle:
-            payload = json.load(handle)
-        current = admin.active_policy()
-        version_id = publish_policy(db,
-            phrases=payload["phrases"], markers=payload["markers"], n=int(payload["n"]),
-            t_seconds=int(payload["t_seconds"]), predicate_specs=payload["predicate_specs"],
-            expected_version_id=current["version_id"] if current else None,
-            author_id=None, comment="cli")
-        print(version_id)
-        return 0
-    finally:
-        db.close()
-
-
-def cmd_sources(args: argparse.Namespace) -> int:
-    """Изменяет активность указанного источника с фиксацией операции."""
-    db = _db()
-    try:
-        admin = AdminRepository(db)
-        if args.action == "list":
-            for row in admin.list_sources():
-                state = "active" if row["active"] else "disabled"
-                print(f"{row['source_id']}\t{state}\t{row['manifest_version']}")
-            return 0
-        # Изменение состояния доверенного источника — только операторский CLI.
-        version = admin.set_source_state(args.source_id, args.action == "enable", actor_id=None)
-        print(f"{args.source_id}\t{version}")
-        return 0
-    finally:
-        db.close()
 
 
 def cmd_outbox(args: argparse.Namespace) -> int:
@@ -208,48 +127,6 @@ def _prepare_console() -> None:
             reconfigure(errors="replace")
 
 
-def cmd_import(args: argparse.Namespace) -> int:
-    """Передаёт команду нужному этапу работы с версией. Для утверждения нужны
-    идентификатор и отпечаток записи, которую предварительно изучил оператор.
-    """
-    from src.common.errors import DomainDenial
-    from src.filter.adapters.document_text import MAX_UPLOAD, ImportFailure
-    from src.filter.domain.manifest import ChunkKey, SnapshotError
-    from src.filter.services.document_import import import_draft
-    from src.filter.services.document_review import (
-        approve_document,
-        index_document,
-        inspect_document,
-    )
-
-    db = _db()
-    try:
-        if args.command == "inspect-document":
-            result = inspect_document(db, args.id)
-        elif args.command == "approve-document":
-            result = {"manifest": approve_document(db, args.id, args.fingerprint)}
-        elif args.command == "index-document":
-            from src.filter.adapters.e5 import local_model
-            result = {"chunks": index_document(db, args.id, local_model())}
-        else:
-            # Читаем на один байт больше лимита, чтобы обнаружить превышение.
-            # Имя файла служит для проверки формата, открывать путь от пользователя не нужно.
-            data = sys.stdin.buffer.read(MAX_UPLOAD + 1)
-            key = ChunkKey(args.source, args.document, args.version)
-            result = import_draft(db, key, args.topic, args.title, args.name, data,
-                                  index=args.index, claims=json.loads(args.claims))
-        print(json.dumps(result, ensure_ascii=False, indent=2))
-        return 0
-    except ImportFailure as error:
-        print(str(error), file=sys.stderr)
-        return 1
-    except (ValueError, SnapshotError, DomainDenial):
-        print("Проверьте JSON, срок версии, manifest, политику и факты графа.", file=sys.stderr)
-        return 1
-    finally:
-        db.close()
-
-
 def build_parser() -> argparse.ArgumentParser:
     """Связывает подкоманды оператора с обработчиками и обязательными параметрами."""
     parser = argparse.ArgumentParser(prog="python -m src.filter.cli",
@@ -258,41 +135,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     bootstrap = sub.add_parser("bootstrap", help="загрузить fixtures")
     bootstrap.set_defaults(func=cmd_bootstrap)
-
-    draft = sub.add_parser("import-document", help="черновик PDF, DOCX или TXT из stdin")
-    for field in ("name", "source", "document", "version", "topic", "title"):
-        draft.add_argument("--" + field, required=True)
-    draft.add_argument("--index", action="store_true", help="индексировать только эту версию")
-    draft.add_argument("--claims", default="[]", help="проверяемые утверждения в JSON")
-    draft.set_defaults(func=cmd_import)
-    for action, description in {
-        "inspect-document": "проверить версию и получить отпечаток для утверждения",
-        "approve-document": "утвердить проверенную версию по отпечатку",
-        "index-document": "заменить индекс одной версии",
-    }.items():
-        command = sub.add_parser(action, help=description, description=description)
-        command.add_argument("id", type=UUID)
-        if action == "approve-document":
-            command.add_argument("--fingerprint", required=True)
-        command.set_defaults(func=cmd_import)
-
-    users = sub.add_parser("users", help="пользователи")
-    users.add_argument("action",
-                       choices=["list", "create", "enable", "disable", "password"])
-    users.add_argument("--login")
-    users.add_argument("--role", choices=ROLES)
-    users.add_argument("--password-env")
-    users.set_defaults(func=cmd_users)
-
-    policy = sub.add_parser("policy", help="версии политики")
-    policy.add_argument("action", choices=["show", "apply"])
-    policy.add_argument("--file", default="fixtures/policy.json")
-    policy.set_defaults(func=cmd_policy)
-
-    sources = sub.add_parser("sources", help="источники")
-    sources.add_argument("action", choices=["list", "enable", "disable"])
-    sources.add_argument("source_id", nargs="?")
-    sources.set_defaults(func=cmd_sources)
 
     outbox = sub.add_parser("outbox", help="очередь доставки")
     outbox.add_argument("action", choices=["list", "retry"])

@@ -86,51 +86,17 @@ def test_e5_search(operator_db, owner, filter_conninfo):
 def test_concurrent_reindex_reverse_order(operator_db, embeddings):
     from concurrent.futures import ThreadPoolExecutor
 
-    from src.filter.services.vector_search import index_versions
+    from src.filter.services.vector_search import _reindex_one
 
     with operator_db.transaction(readonly=True) as conn:
-        versions = conn.execute("SELECT document_version_id, body FROM documents").fetchall()
+        versions = [row[0] for row in conn.execute("SELECT document_version_id FROM documents")]
     assert len(versions) >= 2
+
+    def rebuild(ids):
+        return sum(_reindex_one(operator_db, embeddings, version) for version in ids)
+
     with ThreadPoolExecutor(max_workers=2) as pool:
-        counts = list(pool.map(lambda rows: index_versions(operator_db, embeddings, rows),
-                               [versions, versions[::-1]]))
+        counts = list(pool.map(rebuild, [versions, versions[::-1]]))
     with operator_db.transaction(readonly=True) as conn:
         total = conn.execute("SELECT count(*) FROM document_chunks").fetchone()[0]
     assert counts == [total, total]
-
-
-def test_reindex_excludes_drafts_and_recovers(operator_db, owner, embeddings, monkeypatch):
-    from uuid import UUID
-
-    from src.filter.domain.manifest import ChunkKey
-    from src.filter.services.document_import import import_draft
-    from src.filter.services.document_review import index_document
-
-    draft = import_draft(operator_db, ChunkKey("hr", "draft", "v1"), "access", "Тест",
-                         "draft.txt", b"Testing")
-    version = UUID(draft["id"])
-    assert index_document(operator_db, version, embeddings) == 1
-    assert reindex(operator_db, embeddings) == 2
-    assert not owner.execute("SELECT 1 FROM document_chunks WHERE document_version_id=%s", (version,)).fetchone()
-    assert owner.execute("SELECT 1 FROM documents WHERE document_version_id=%s", (version,)).fetchone()
-
-    def indices():
-        return owner.execute("SELECT document_version_id,chunk_id,indexed_at FROM document_chunks "
-                             "ORDER BY document_version_id").fetchall()
-
-    before = indices()
-    replace = vectors.replace
-
-    def fail_second(conn, target, *args):
-        replace(conn, target, *args)
-        if target == before[1][0]:
-            raise RuntimeError("сбой записи")
-
-    with monkeypatch.context() as patch:
-        patch.setattr(vectors, "replace", fail_second)
-        with pytest.raises(RuntimeError, match="сбой записи"):
-            reindex(operator_db, embeddings)
-    after = indices()
-    assert before[0][2] < after[0][2] and before[1] == after[1]
-    assert reindex(operator_db, embeddings) == 2
-    assert [row[:2] for row in indices()] == [row[:2] for row in before]

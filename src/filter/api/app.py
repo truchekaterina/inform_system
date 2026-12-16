@@ -18,13 +18,11 @@ from src.common.errors import AppError, error_body
 from src.common.logging import configure, get_logger
 from src.common.middleware import BodyLimitMiddleware, trace_id
 from src.filter.api.deps import build_core
-from src.filter.api.routes_admin import router as admin_router
 from src.filter.api.routes_auth import router as auth_router
 from src.filter.api.routes_chat import router as chat_router
 from src.filter.api.routes_health import router as health_router
 from src.filter.api.routes_journal import router as journal_router
 from src.filter.api.security import SecurityHeadersMiddleware
-from src.filter.domain.limits import MAX_UPLOAD
 from src.filter.domain.replies import DEFAULT_VISIBLE, NO_CONTEXT, TECHNICAL
 
 BASE_DIR = Path(__file__).resolve().parents[3]
@@ -73,13 +71,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                             "technical": TECHNICAL}
     app.state.templates = templates
     app.state.settings = settings
-    app.add_middleware(BodyLimitMiddleware, limit=MAX_API_BODY_BYTES,
-                       post_limits={"/api/v1/documents": 4 * ((MAX_UPLOAD + 2) // 3) + 16384})
+    app.add_middleware(BodyLimitMiddleware, limit=MAX_API_BODY_BYTES)
     # Заголовки безопасности должны попасть и на ответ 413 от ограничителя тела.
     app.add_middleware(SecurityHeadersMiddleware)
     app.mount("/static", StaticFiles(directory=str(BASE_DIR / "ui" / "static")), name="static")
 
-    for router in (health_router, auth_router, chat_router, journal_router, admin_router):
+    for router in (health_router, auth_router, chat_router, journal_router):
         app.include_router(router)
 
     @app.exception_handler(AppError)

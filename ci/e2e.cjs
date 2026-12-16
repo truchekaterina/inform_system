@@ -110,87 +110,14 @@ async function chat(page, context) {
   await page.reload();
   await page.waitForSelector(selector);
   assert.equal(await page.locator(".mine p").last().innerText(), "Сообщение скрыто для защиты данных");
+  stage = "series";
+  await submit(privateText);
+  await submit(privateText);
   stage = "chat-expired";
   await logout(other);
   await submit(question);
   assert.equal(await field.inputValue(), question);
   await page.waitForSelector("#chat-status a");
-}
-
-async function admin(page) {
-  stage = "catalog";
-  const links = await page.locator('a[href^="/admin?section="]').evaluateAll(
-    els => els.map(el => el.getAttribute("href")));
-  for (const link of new Set(links)) {
-    assert.equal((await page.goto(link)).status(), 200);
-    await layout(page);
-  }
-  await page.goto("/admin?section=knowledge");
-  const doc = page.locator('a[href^="/admin/documents/"]:visible');
-  await doc.first().waitFor();
-  await page.fill("#query", "missing-test-document-000");
-  assert.equal(await doc.count(), 0);
-  await page.click("#reset");
-  await doc.first().click();
-  await page.waitForURL("**/admin/documents/*");
-  await layout(page);
-  stage = "document-upload";
-  await page.goto("/admin?section=knowledge");
-  await page.locator("summary").filter({hasText: "Загрузить документ"}).click();
-  const upload = page.locator("#upload-document");
-  await upload.locator("[name=file]").setInputFiles({name: "guide.txt", mimeType: "text/plain",
-    buffer: Buffer.from("Срок оформления пропуска — 3 дня после подачи заявления в кадровый отдел.")});
-  await upload.locator("[name=title]").fill("Справка о пропуске");
-  await upload.locator("[name=source]").selectOption("hr");
-  await upload.locator("[name=topic]").selectOption("access");
-  await layout(page);
-  await upload.locator("button").click();
-  await page.waitForURL("**/admin/documents/*");
-  stage = "document-check";
-  await page.fill("#fact-search", "Срок исполнения");
-  await page.locator("#facts label:visible").filter({hasText: "3 дн."}).first().locator("input").check();
-  await page.click('[data-action="approve"]');
-  stage = "document-index";
-  await page.click('[data-action="index"]');
-  await page.getByRole("button", {name: "Обновить индекс"}).waitFor();
-  stage = "policy";
-  await page.goto("/admin?section=policy");
-  await page.locator(".setting > summary").last().click();
-  await page.click("#add-rule");
-  const added = page.locator("#rules .rule").last();
-  await added.locator('[data-key=name]').fill("e2e");
-  await added.locator('[data-key=min_value]').fill("5");
-  await added.locator('[data-key=max_value]').fill("1");
-  await page.click('#policy-form button[type=submit]');
-  await page.getByText(/Недопустимые границы/).waitFor();
-  await added.locator("select").selectOption("boolean");
-  assert(await added.locator('[data-key=unit]').isDisabled());
-  await page.click("#policy-form > details.scroll > summary");
-  await page.click("#rule-mode");
-  await page.waitForSelector("#specs:enabled");
-  const original = await page.inputValue("#specs");
-  assert.equal(JSON.parse(original).e2e.datatype, "boolean");
-  const version = await page.inputValue("#expected_version_id");
-  await page.fill("#specs", "{");
-  await page.click("#policy-form button[type=submit]");
-  await page.getByText(/корректным JSON/).waitFor();
-  assert.equal(await page.inputValue("#specs"), "{");
-  await page.fill("#specs", original);
-  await page.click("#rule-mode");
-  await page.waitForSelector("#rules:visible");
-  const custom = page.locator("#rules > details").filter({hasText: "e2e"});
-  await custom.locator("summary").first().click();
-  assert.equal(await custom.locator("select").inputValue(), "boolean");
-  await custom.locator("button").click();
-  await page.locator(".setting > summary").first().click();
-  // Доверенный тестовый документ содержит эту фразу. После публикации
-  // штатный фильтр создаст реальные события для сценария специалиста.
-  await page.fill("#phrases", (await page.inputValue("#phrases")) + "\nСрок оформления пропуска");
-  await page.fill("#comment", "E2E");
-  await page.click("#policy-form button[type=submit]");
-  await page.waitForFunction(old => document.querySelector("#expected_version_id")?.value
-    && document.querySelector("#expected_version_id").value !== old,
-    version);
 }
 
 async function journal(page, role) {
@@ -247,7 +174,7 @@ async function run() {
   const browser = await chromium.launch({args: ["--ignore-certificate-errors-spki-list=" + pin]});
   let active;
   try {
-    const roles = {employee: "/chat", admin: "/admin", specialist: "/journal"};
+    const roles = {employee: "/chat", specialist: "/journal"};
     for (const [role, home] of Object.entries(roles)) {
       stage = role + "-login";
       const errors = [];
@@ -276,22 +203,7 @@ async function run() {
       }
       if (role === "employee") await chat(page, context);
       else {
-        if (role === "admin") {
-          await admin(page);
-          await logout(page);
-          stage = "series";
-          await page.fill("#login", "employee");
-          const password = env.find(line => line.startsWith("BOOTSTRAP_EMPLOYEE_PASSWORD="));
-          await page.fill("#password", password.split("=")[1]);
-          await page.keyboard.press("Enter");
-          await page.waitForURL("**/chat");
-          for (let i = 0; i < 3; i++) {
-            await page.fill("#question", "Какой срок оформления пропуска?");
-            await page.click("#chat-form button:enabled");
-            await page.waitForSelector("#chat-form button:enabled");
-            assert.equal(await page.locator(".bubble p").last().innerText(), "Я не могу предоставить запрашиваемую информацию");
-          }
-        } else await journal(page, role);
+        await journal(page, role);
         await logout(page);
       }
       assert.equal(errors.length, 0);

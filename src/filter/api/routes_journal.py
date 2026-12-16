@@ -1,6 +1,4 @@
 """Журнал событий, карточки и попытки доставки для специалиста.
-Для отметки осмотра нужна роль специалиста. Сводный мониторинг доступен
-и администратору через отдельную проверку роли.
 """
 from __future__ import annotations
 
@@ -18,13 +16,12 @@ from src.filter.api.deps import (
     Core,
     get_core,
     journal_session,
-    monitoring_session,
     require_page_csrf,
 )
 from src.filter.api.security import verify_mutation
 from src.filter.repositories.accounts import Session
 from src.filter.repositories.journal import EventFilters
-from src.filter.services.monitoring import registry_ready
+from src.filter.services.monitoring import filter_ready, registry_ready
 
 router = APIRouter()
 
@@ -176,12 +173,24 @@ def delivery_api(event_id: UUID, session: Session = Depends(journal_session),
             "attempts": detail["attempts"]}
 
 
+@router.get("/monitor", response_class=HTMLResponse, dependencies=[Depends(require_page_csrf)])
+def monitor_page(request: Request, session: Session = Depends(journal_session),
+                 core: Core = Depends(get_core)):
+    """Показывает готовность поиска и состояние доставки специалисту ИБ."""
+    return request.app.state.templates.TemplateResponse(
+        request=request, name="monitor.html",
+        context={"title": "Мониторинг", "account": session.account,
+                 "ready": filter_ready(core.settings, core.filter_db),
+                 "registry": registry_ready(core.settings),
+                 "outbox": core.delivery.outbox_counts(), **core.delivery.delivery_health()})
+
+
 @router.get("/api/v1/monitoring/status")
 def monitoring_status(hours: int = Query(24, ge=1, le=720),
-                      session: Session = Depends(monitoring_session),
+                      session: Session = Depends(journal_session),
                       core: Core = Depends(get_core)):
-    """Обезличенное состояние стенда для проверяющего и администратора."""
+    """Обезличенное состояние стенда для специалиста ИБ."""
     summary = core.journal.monitoring(utcnow() - timedelta(hours=hours))
-    return {**core.admin.delivery_health(), "queue": core.admin.outbox_counts(), "since": summary["since"], "messages": summary["messages"],
+    return {**core.delivery.delivery_health(), "queue": core.delivery.outbox_counts(), "since": summary["since"], "messages": summary["messages"],
             "counts_by_reason": summary["events"],
             "registry_available": registry_ready(core.settings)}

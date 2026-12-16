@@ -31,3 +31,14 @@ def test_operator_cannot_forge_security_events(operator_db, prepared):
             "SELECT has_table_privilege('filter_operator', 'security_events', 'INSERT')"
         ).fetchone()
     assert bool(row[0]) is False
+
+
+def test_api_cannot_modify_corpus_or_rules(filter_db):
+    with filter_db.transaction(readonly=True) as conn:
+        for table in ("documents", "document_chunks", "sources", "knowledge_facts", "policy_versions"):
+            assert not conn.execute(
+                "SELECT has_any_column_privilege(current_user, %s, 'INSERT, UPDATE') "
+                "OR has_table_privilege(current_user, %s, 'DELETE')", (table, table)
+            ).fetchone()[0]
+        assert {role for role, in conn.execute("SELECT role FROM users WHERE active")} == {
+            "employee", "specialist"}

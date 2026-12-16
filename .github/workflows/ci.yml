@@ -158,7 +158,7 @@ jobs:
         name: Пассивный анализ ZAP
         run: bash ci/zap.sh
       - id: e2e
-        name: Интерфейсы трёх ролей в Chromium
+        name: Интерфейсы двух ролей в Chromium
         timeout-minutes: 8
         run: |
           npm ci --prefix ci --ignore-scripts --no-audit --no-fund

@@ -1,5 +1,4 @@
 [
-  {"login": "admin", "role": "admin"},
   {"login": "specialist", "role": "specialist"},
   {"login": "employee", "role": "employee"}
 ]

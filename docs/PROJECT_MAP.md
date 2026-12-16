@@ -18,14 +18,14 @@
 |---|---|
 | Корень | `cli` — команды оператора, `worker` — очередь, попытки и подтверждения доставки |
 | api | `app` собирает FastAPI, `deps` предоставляет зависимости и проверки ролей, `security` защищает HTTP-запросы |
-| api | `routes_auth` — вход и выход, `routes_chat` — чат, `routes_admin` — управление, `routes_journal` — журнал и мониторинг, `routes_health` — состояние сервиса |
+| api | `routes_auth` — вход и выход, `routes_chat` — чат, `routes_journal` — журнал и мониторинг, `routes_health` — состояние сервиса |
 | services | `auth` — аутентификация, `ratelimit` — лимиты запросов, `chat` — обработка вопроса, `monitoring` — готовность фильтра и доступность реестра |
-| services | `document_import` — импорт, `document_review` — проверка и утверждение, `vector_search` — векторизация и работа с индексом |
+| services | `vector_search` — векторизация и работа с индексом |
 | domain | `admission` — допуск, `manifest` — версии, разбор утверждений и происхождение, `knowledge` — сверка с RDF-графом, `external_transfer` — разрешение передачи |
 | domain | `topics` — темы, `chunking` — фрагменты, `limits` — ограничения, `policy` — политика, `matcher` — поиск фраз, `refusal_rules` — причины и уровни отказов, `card` — карточка события |
-| repositories | `accounts` — учётные записи и сессии, `admin` — управление и мониторинг, `catalog` — сводка версий, `documents` — SQL импорта, утверждения и аудита |
+| repositories | `accounts` — сессии, `delivery` — мониторинг доставки, `documents` — чтение версий |
 | repositories | `snapshot` — согласованный снимок данных, `vectors` — запись и выборка векторов, `turns` — сообщения, отказы и outbox, `journal` — чтение истории и событий |
-| adapters | `e5` — локальные эмбеддинги, `document_text` — извлечение текста, `model` — интерфейс модели и TemplateModel, `deepseek` — внешний API |
+| adapters | `e5` — локальные эмбеддинги, `model` — интерфейс модели и TemplateModel, `deepseek` — внешний API |
 
 [Реестр](../src/registry/) разделён на HTTP в `app.py` и хранение карточек в `repository.py`.
 В [src/common](../src/common/) находятся `config` (настройки), `db` (соединения и транзакции),
@@ -35,7 +35,7 @@
 
 ## Интерфейс и данные
 
-- [ui/templates](../ui/templates/) — общая разметка `base.html`, подписи `labels.html`, вход `login.html`, чат `chat.html`, журнал и карточка `journal.html` и `event.html`, управление `admin.html`, версия документа `document.html`, мониторинг `monitor.html`. В [ui/static](../ui/static/) общие стили и сценарии `app.css/js` и административные `admin.css/js`.
+- [ui/templates](../ui/templates/) — вход, чат, журнал, карточка события и мониторинг. Стили и сценарии находятся в [ui/static](../ui/static/).
 - [deploy/init](../deploy/init/) — `provision.sh` и `provision.sql` готовят базы и роли. [sql](../sql/) — нумерованные миграции фильтра и реестра в отдельных каталогах.
 - [fixtures](../fixtures/) — JSON начальной настройки (`users`, `topics`, `policy`, `corpus`), демонстрационные документы `demo41`, правила передачи `transfer41` и вопросы `questions41`. Локальная E5 хранится в `models/e5/`.
 
@@ -123,9 +123,7 @@
 | Кто проверяет ответ? | [domain/matcher.py](../src/filter/domain/matcher.py) · `check_output`, затем `ChatRepository.mark_answer` |
 | Как доставляется событие? | [worker.py](../src/filter/worker.py) · `Worker.send` → [src/common/delivery.py](../src/common/delivery.py) · `RegistryClient.send_card` → [src/registry/repository.py](../src/registry/repository.py) · `RegistryRepository.accept` |
 | Где таблицы и ограничения? | [sql/filter](../sql/filter/), [sql/registry](../sql/registry/) и [разбор миграций](DATABASE.md). Запросы Filter находятся в [repositories](../src/filter/repositories/), SQL очереди — в `worker.py` и `cli.py` |
-| Где реализован импорт? | [cli.py](../src/filter/cli.py) · `cmd_import` → [services/document_import.py](../src/filter/services/document_import.py) · `import_draft` → [repositories/documents.py](../src/filter/repositories/documents.py) · `insert_draft` |
-| Кто утверждает версию? | Оператор через [services/document_review.py](../src/filter/services/document_review.py) · `inspect_document` и `approve_document` |
-| Откуда берутся показатели каталога? | [repositories/catalog.py](../src/filter/repositories/catalog.py) · `catalog`, `_describe`. Готовность сервисов проверяет [services/monitoring.py](../src/filter/services/monitoring.py) |
+| Откуда берутся документы? | [bootstrap](../scripts/bootstrap.py) и [учебный комплект](../scripts/approve_demo.py) |
 
 ## Сквозные сценарии
 
@@ -178,33 +176,20 @@
 
 `event_detail` пересчитывает SHA-256 канонической карточки Filter. В `event.html` видны результат сравнения и история действий из `audit_events`. Просмотр не создаёт отметку осмотра.
 
-### 10. Администратор и база знаний
+### 10. Мониторинг
 
-`GET /admin?section=knowledge` → [routes_admin.admin_page](../src/filter/api/routes_admin.py) → [AdminRepository.catalog](../src/filter/repositories/admin.py) → `repositories/catalog.py`. После проверки `admin_session` читаются метаданные документов, источников и сводка индекса. `_describe` различает доверие, индексацию и наличие разрешения для соответствующего содержимого. Окончательная внешняя проверка выполняется для конкретного запроса.
+`GET /monitor` → [routes_journal.monitor_page](../src/filter/api/routes_journal.py) → [проверки компонентов](../src/filter/services/monitoring.py) и [сводка доставки](../src/filter/repositories/delivery.py).
 
-[admin.html](../ui/templates/admin.html) выводит версии, [admin.js](../ui/static/admin.js) фильтрует строки и делит результат на страницы. По UUID `document_page` открывает [document.html](../ui/templates/document.html) с историей того же документа у того же источника. Эти просмотры не меняют данные. Для изменения политики есть путь `update_rules → publish_policy → AdminRepository.activate`. [Сервис](../src/filter/services/policies.py) под общей блокировкой сверяет версию, совместимость с графом и сохраняет публикацию с аудитом. [Редактор](../ui/static/policy.js) использует тот же серверный разбор правил при переключении режима.
 
-### 11. Импорт и утверждение документа
+### 11. Векторизация и индексация
 
-Веб-форма использует POST /api/v1/documents для черновика и POST /api/v1/documents/{version}/approve для проверки и утверждения, затем /index. Маршрут /check оставлен для двухшаговых клиентов API. Маршруты в `routes_admin.py` вызывают те же службы, что и CLI.
-
-1. `cli.py → cmd_import` читает из стандартного ввода ограниченное число байтов. Имя, источник, документ, версия, тема, название и утверждения передаются в `import_draft`. Функция `parse_claims` проверяет структуру утверждений до сохранения.
-2. [document_text.read_upload](../src/filter/adapters/document_text.py) передаёт байты дочернему процессу. `extract` проверяет размер и имя, разбирает TXT, PDF или DOCX. Для DOCX проверяет структуру архива и ограничения распаковки, для PDF — наличие извлекаемого текста. Проверяются размер и допустимые символы результата.
-3. `sha256_hex` вычисляет отпечаток текста. Под блокировкой источника сервис проверяет его доступность, отсутствие версии в manifest и активность темы. `insert_draft` создаёт строку `documents`. `audit_document` сохраняет сведения об импорте, включая хеши файла и текста. Конфликт номера не перезаписывает существующую версию.
-4. Команда `inspect-document` вызывает `inspect_document`. Оператор получает метаданные, статус регистрации и отпечаток проверяемой записи. Для `approve-document` он передаёт этот отпечаток и UUID. `approve_document` повторно проверяет запись, блокирует источник через `lock_manifest` и формирует кандидат обновлённого manifest.
-5. Сервис сверяет утверждения и область, вызывает `parse_manifest` и `admit` с полным текстом и действующим графом. При успехе `update_manifest` и `audit_document` в одной транзакции обновляют `sources` и сохраняют предыдущие данные в аудите. При отказе прежний manifest остаётся действующим.
-
-С `--index` векторы вычисляются до транзакции. Черновик, индекс и аудит сохраняются атомарно. Отдельная команда `index-document` заменяет индекс выбранной версии. Для участия в поиске нужен индекс. Для использования результата в чате требуется допуск на момент вопроса. Включение версии в manifest не добавляет её в перечень внешней передачи.
-
-### 12. Векторизация и индексация
-
-`index-document` → `index_document` для одной версии. `reindex-documents` → `cmd_vectors → reindex` для действующих доверенных версий. Общий этап подготовки — [prepare_index](../src/filter/services/vector_search.py). По координатам `E5.offsets` функция [spans](../src/filter/domain/chunking.py) строит перекрывающиеся участки. `E5.passages` кодирует пакеты с префиксом `passage:`. Для вопроса используется `query:` той же ревизии.
+`reindex-documents` → `cmd_vectors → reindex` для действующих доверенных версий. Общий этап подготовки — [prepare_index](../src/filter/services/vector_search.py). По координатам `E5.offsets` функция [spans](../src/filter/domain/chunking.py) строит перекрывающиеся участки. `E5.passages` кодирует пакеты с префиксом `passage:`. Для вопроса используется `query:` той же ревизии.
 
 После вычислений `vectors.replace` проверяет оригинал, рассчитывает хеши и идентификаторы фрагментов, записывает `document_chunks` с координатами и векторами размерности 384. Замена выполняется транзакционно. Штатный запуск удаляет прежние фрагменты черновиков. Диагностический индекс черновика останавливает допуск при попадании в выдачу.
 
 Лимит `TOP_K=3` задан в `domain/limits.py`. В `repositories/vectors.py` порог равен 0,80. Если лидер ниже 0,83 и отрыв от другой версии меньше 0,01, выдача считается неоднозначной. Контрольные примеры перефразировок и посторонних вопросов приведены в `tests/integration/test_vectors.py`, проверка демонстрационного корпуса — в `tests/integration/test_demo41.py`. Значения сохранены без новой калибровки.
 
-### 13. Внешняя генерация DeepSeek
+### 12. Внешняя генерация DeepSeek
 
 В режиме `deepseek` функция `build_core` выбирает `DeepSeekModel`. После допуска и фиксации `generating` метод `generate` вызывает `demo_payload`. Проверяются демонстрационный режим, признаки чувствительных данных, связь частей с версиями и разрешённые хеши. При запрете сетевого запроса нет. Сервис регистрирует техническое событие со ссылкой `external_transfer_denied` и возвращает отказ.
 
@@ -219,10 +204,10 @@
 | `tests/` | `conftest` — подключения, подготовка тестовых баз и общие фикстуры |
 | `tests/unit/` | `conftest` — доменные данные, `test_auth` — аутентификация, `test_cli` — интерфейс команд, `test_make_certs` — сертификаты |
 | `tests/unit/` | `test_admission` — допуск, `test_manifest` — происхождение, `test_knowledge` — граф, `test_matcher` — фразы и маскирование, `test_policy` — политика, `test_rules` — уровни и причины |
-| `tests/unit/` | `test_document_text` — разбор файлов, `test_e5` — векторы и границы, `test_deepseek` — адаптер, `test_smoke_deepseek` — имитация ручной проверки |
+| `tests/unit/` | `test_e5` — векторы и границы фрагментов |
 | `tests/unit/` | `test_canonical` — канонизация и хеш, `test_card` — карточка, `test_delivery` — обработка подтверждений |
 | `tests/integration/` | `test_chat_repository` — транзакции и серии, `test_grants` — права SQL, `test_worker` — доставка и восстановление, `test_deepseek_chat` — запрет генерации до фиксации допуска |
-| `tests/integration/` | `test_document_review` — утверждение версий, `test_vectors` — индекс и поиск, `test_vector_security` — подмена кандидатов, `test_demo41` и `test_demo41_negative` — публикация, индексация и нарушения в корпусе |
+| `tests/integration/` | `test_vectors` — индекс и поиск, `test_vector_security` — подмена кандидатов, `test_demo41` и `test_demo41_negative` — публикация, индексация и нарушения в корпусе |
 | `tests/system/` | `test_http_flow` — работа через HTTP и роли, `test_registry` — приём, повтор и конфликт карточек |
 
 Для показа на защите удобно открыть рядом [тест накопления серии](../tests/integration/test_chat_repository.py), [запись отказа](../src/filter/repositories/turns.py) и [связанные таблицы](../sql/filter/0004_events.sql). В этих трёх файлах видны исходные условия, принятое решение и его сохранение.

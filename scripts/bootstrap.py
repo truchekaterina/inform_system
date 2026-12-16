@@ -17,9 +17,10 @@ from src.common.config import Settings
 from src.common.db import Database
 from src.common.errors import ValidationFailed
 from src.filter.domain.policy import PolicySnapshot
-from src.filter.repositories.admin import AdminRepository, store_policy
 from src.filter.repositories.snapshot import parse_manifest
 from src.filter.services.auth import hash_password
+
+from scripts.seed_policy import lock_policy, store_policy
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "fixtures"
@@ -89,15 +90,12 @@ def upsert_topics(conn, topics: list[dict[str, Any]]) -> int:
 
 
 def upsert_users(conn, users: list[dict[str, str]], passwords: Mapping[str, str],
-                 now: datetime, summary: Summary) -> UUID | None:
+                 now: datetime, summary: Summary) -> None:
     """Подготавливает учётные записи из описаний пользователей и заданных паролей."""
-    admin_id = None
     for user in users:
         login = user["login"]
         existing = conn.execute("SELECT user_id FROM users WHERE login = %s", (login,)).fetchone()
         if existing:
-            if user["role"] == "admin":
-                admin_id = existing[0]
             continue
         password = passwords.get(login)
         if not password:
@@ -110,9 +108,6 @@ def upsert_users(conn, users: list[dict[str, str]], passwords: Mapping[str, str]
             "VALUES (%s, %s, %s, %s, true, %s)",
             (user_id, login, user["role"], hash_password(password), now))
         summary.users.append(login)
-        if user["role"] == "admin":
-            admin_id = user_id
-    return admin_id
 
 
 def policy_is_current(specs: Any) -> bool:
@@ -123,8 +118,7 @@ def policy_is_current(specs: Any) -> bool:
         for spec in specs.values()))
 
 
-def ensure_policy(conn, policy: dict[str, Any], admin_id: UUID | None,
-                  summary: Summary) -> None:
+def ensure_policy(conn, policy: dict[str, Any], summary: Summary) -> None:
     """Активная политика нужной структуры сохраняется, старая заменяется новой версией.
 
     Исторические версии не перезаписываются: создаётся новая версия, предыдущая
@@ -137,7 +131,7 @@ def ensure_policy(conn, policy: dict[str, Any], admin_id: UUID | None,
         return
     version_id = uuid5(NAMESPACE_URL, "policy:fixtures:v5")
     candidate = PolicySnapshot.create(policy, version_id=version_id)
-    store_policy(conn, candidate, admin_id, keep_existing=True)
+    store_policy(conn, candidate, None, keep_existing=True)
     summary.policy_version = version_id
 
 
@@ -250,10 +244,10 @@ def bootstrap(db: Database, *, directory: Path = FIXTURES,
     now = utcnow()
 
     with db.transaction() as conn:
-        AdminRepository.lock_policy(conn)
+        lock_policy(conn)
         summary.topics = upsert_topics(conn, topics)
-        admin_id = upsert_users(conn, users, passwords, now, summary)
-        ensure_policy(conn, policy, admin_id, summary)
+        upsert_users(conn, users, passwords, now, summary)
+        ensure_policy(conn, policy, summary)
         by_source = import_documents(conn, corpus, now, summary)
         import_facts(conn, corpus, now, summary)
         upsert_sources(conn, corpus, by_source, now, summary)

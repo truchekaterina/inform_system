@@ -5,7 +5,7 @@
 
 ```mermaid
 flowchart TD
- UI[Чат, журнал, управление] -->|HTTPS| F[Filter]
+ UI[Чат, журнал, мониторинг] -->|HTTPS| F[Filter]
  F --> E[E5 CPU] --> D[(PostgreSQL filter_db + pgvector)]
  D --> V[Проверка manifest, SHA-256, RDFLib, правила A]
  V -->|Допуск и запись generating| G{Выбранный адаптер}
@@ -131,7 +131,7 @@ L4 и `topic_burst`. История L4 ограничена числом и ра
 при корректно пересчитанном хеше вызывает конфликт HTTP 409.
 
 В `api/deps.py` права разделены между `employee_session` (чат), `journal_session`
-(специалист), `admin_session` и `monitoring_session`. Вход через
+(журнал и мониторинг специалиста ИБ). Вход через
 `/api/v1/auth/login` и HTML использует один сервис.
 
 `repositories/snapshot.py` проверяет SHA-256 всего manifest. Для исторического
@@ -146,9 +146,8 @@ manifest указывают `superseded` при замене или `revoked` п
 |---|---|
 | Снимок: политика, темы, поиск, manifest, факты | `repositories/snapshot.py` |
 | Сообщения, события, очередь, правило C, восстановление | `repositories/turns.py` |
-| Политика, источники, документы, факты, outbox | `repositories/admin.py` |
-| Метаданные версий и сводка администратора | `repositories/catalog.py` |
-| Импорт, проверка версии, обновление manifest и аудит | `repositories/documents.py` |
+| Мониторинг доставки | `repositories/delivery.py` |
+| Чтение версий и проверка темы | `repositories/documents.py` |
 | Индекс фрагментов и поиск pgvector | `repositories/vectors.py` |
 | Журнал и собственная история | `repositories/journal.py` |
 | Пользователи, сессии | `repositories/accounts.py` |
@@ -157,31 +156,19 @@ manifest указывают `superseded` при замене или `revoked` п
 Схемы БД — `sql/filter/*.sql` и `sql/registry/*.sql`. Ограничения PostgreSQL дублируют
 предельные значения предметной области осознанно: база защищает данные независимо от кода.
 
-Сервисы `document_import.py` и `document_review.py` управляют транзакциями.
-При утверждении сервис блокирует источник через `lock_manifest`, проверяет версию,
-затем сохраняет manifest и аудит в одной транзакции. Разбор утверждений выполняет
-`domain/manifest.py::parse_claims`. Общие проверки состояния вынесены в `services/monitoring.py`.
-
-В сводке документ определяется парой `(source_id, document_id)`. «С индексом»,
-«В обработку» и «Доверенные» считают документы хотя бы с одной версией с готовым
-индексом, без готового индекса или с подтверждённым доверием соответственно.
-Эти группы пересекаются. «Действующие версии» и «Доверенные версии» в таблице
-источников учитывают каждую подходящую версию отдельно.
+Состояние компонентов проверяет `services/monitoring.py`.
 
 ## 8. Что менять для настройки
 
 | Задача | Где менять |
 |---|---|
-| Опасные фразы, маркеры, N/T | версия политики через `PUT /api/v1/rules` или `python -m src.filter.cli policy apply --file fixtures/policy.json` |
+| Фиксированные фразы, маркеры, N/T | `fixtures/policy.json` при подготовке стенда |
 | Правила предикатов (`functional`, единица, диапазон, темы) | там же, в `predicate_specs` |
 | Начальные темы и ключевые слова | `fixtures/topics.json` при первичной настройке |
-| Новые версии документов | Операторский импорт, проверка и отдельное утверждение по [инструкции](USER_GUIDE.md) |
-| Включить/отключить источник | `python -m src.filter.cli sources disable hr` |
 | Числовые лимиты | `src/filter/domain/limits.py` и соответствующие CHECK в `sql/` |
-| Пользователи | `python -m src.filter.cli users create|password|disable` |
+| Начальные учётные записи | `fixtures/users.json` |
 | Повторная доставка | `python -m src.filter.cli outbox retry --event-id <uuid>` |
 | Резервная копия и проверка | `scripts/backup.ps1`, проверка только на изолированном экземпляре по [журналу](TEST_LOG.md) |
 
-После сохранения политики в БД перезапуск Filter не нужен: снимок читается на
+Снимок политики читается на
 каждый запрос, а версия политики сохраняется в сообщении и карточке.
-

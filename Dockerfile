@@ -24,7 +24,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 # Разбор документов запускается без переменных окружения, поэтому не полагаемся на PYTHONPATH.
 COPY --from=dependencies /packages /usr/lib/python3.12/site-packages
-RUN python -I -c "import ssl, fastapi, httpx, onnxruntime, psycopg, pypdf, tokenizers"
+RUN python -I -c "import ssl, fastapi, httpx, onnxruntime, psycopg, tokenizers"
 COPY requirements-runtime.lock ./
 
 # Копируем код и учебные данные. Модель E5 и секреты подключаются при запуске.

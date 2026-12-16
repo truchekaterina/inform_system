@@ -261,56 +261,6 @@ def test_foreign_message_is_not_visible(client, owner):
     assert response.json()["error"]["code"] == "not_found"
 
 
-def test_admin_page_denied_for_employee(client):
-    login(client, "employee")
-    response = client.get("/admin")
-    assert response.status_code == 403
-    assert response.json()["error"]["code"] == "forbidden"
-
-
-def test_rules_api_requires_admin(client):
-    login(client, "employee")
-    assert client.get("/api/v1/rules").status_code == 403
-    assert client.get("/api/v1/sources").status_code == 403
-
-
-def test_admin_policy_update_controls_version(client):
-    """FIX-17: изменение политики требует ожидаемую версию и Origin."""
-    csrf = login(client, "admin")
-    rules = client.get("/api/v1/rules")
-    assert rules.status_code == 200
-    current = rules.json()
-    payload = {"expected_version_id": current["version_id"], "phrases": current["phrases"],
-               "markers": current["markers"], "n": current["n"],
-               "t_seconds": current["t_seconds"],
-               "predicate_specs": dict(current["predicate_specs"])}
-    payload["predicate_specs"]["custom_flag"] = {
-        "datatype": "boolean", "functional": False, "required_for_topics": ["legacy_topic"], "unit": None}
-    without_origin = client.put("/api/v1/rules", headers={"X-CSRF-Token": csrf}, json=payload)
-    assert without_origin.status_code == 403
-    created = client.put("/api/v1/rules", headers={**ORIGIN, "X-CSRF-Token": csrf},
-                         json=payload)
-    assert created.status_code == 201
-    assert created.json()["version_id"] != current["version_id"]
-    assert client.get("/api/v1/rules/versions?limit=1").json()["total"] >= 2
-    stale = client.put("/api/v1/rules", headers={**ORIGIN, "X-CSRF-Token": csrf},
-                       json=payload)
-    assert stale.status_code == 409
-    assert client.get("/api/v1/rules").json()["predicate_specs"] == payload["predicate_specs"]
-    assert "обновите страницу" in stale.json()["error"]["message"].lower()
-    payload.update(expected_version_id=created.json()["version_id"], predicate_specs=current["predicate_specs"])
-    assert client.put("/api/v1/rules", headers={**ORIGIN, "X-CSRF-Token": csrf}, json=payload).status_code == 201
-
-
-def test_admin_sources_are_read_only(client):
-    """Административный API не меняет доверенные источники (это делает CLI)."""
-    csrf = login(client, "admin")
-    response = client.post("/api/admin/sources/hr/state", headers={**ORIGIN,
-                                                                  "X-CSRF-Token": csrf},
-                           json={"active": False})
-    assert response.status_code in (404, 405)
-
-
 def test_html_logout_cannot_bypass_csrf(client):
     login(client, "employee")
     assert client.post("/logout", headers=ORIGIN).status_code in (404, 405)
@@ -319,18 +269,17 @@ def test_html_logout_cannot_bypass_csrf(client):
 
 
 
-@pytest.mark.parametrize("role", ["specialist", "admin"])
+@pytest.mark.parametrize("role", ["specialist"])
 def test_staff_permissions(client, role):
     """Проверяем доступ сотрудников разных ролей через HTTP независимо от видимости меню."""
     csrf = login(client, role)
-    assert client.get("/admin").status_code == (200 if role == "admin" else 403)
     assert client.get("/api/v1/calls", params={"event_id": uuid4()}).status_code == (
-        403 if role == "admin" else 200)
+        200)
     assert ask(client, "Вопрос", csrf).status_code == 403
     assert client.get("/api/v1/chat/messages").status_code == 403
     assert client.get("/api/v1/monitoring/status").status_code == 200
     for path in ("/journal", "/api/v1/journal"):
-        assert client.get(path).status_code == (403 if role == "admin" else 200)
+        assert client.get(path).status_code == (200)
 
 
 @pytest.mark.parametrize("statement", ["DELETE FROM graph_meta",
@@ -428,19 +377,7 @@ def test_journal_offset_limit(client, path):
     assert client.get(path, params={"event_id": uuid4(), "offset": 10001}).status_code == 422
 
 
-def test_admin_sections(client, owner):
-    login(client, "admin")
-    for section in ("overview", "delivery", "knowledge", "sources", "policy"):
-        page = client.get("/admin", params={"section": section})
-        assert page.status_code == 200 and "База знаний" in page.text
-    version, body = owner.execute("SELECT document_version_id,body FROM documents LIMIT 1").fetchone()
-    detail = client.get(f"/admin/documents/{version}")
-    assert detail.status_code == 200 and body not in detail.text
-    assert "384" in detail.text and "История версий" in detail.text
-    assert client.get("/api/v1/chat/messages").status_code == 403
-
-
-@pytest.mark.parametrize("role", ["specialist", "employee", "admin"])
+@pytest.mark.parametrize("role", ["specialist", "employee"])
 def test_inspection_permissions(client, owner, role):
     """Только специалист читает карточки и регистрирует осмотр."""
     csrf = login(client, "employee")
@@ -451,9 +388,6 @@ def test_inspection_permissions(client, owner, role):
     token = login(client, role)
     path = f"/api/v1/journal/{event}/inspect"
     headers = {**ORIGIN, "X-CSRF-Token": token}
-    if role != "admin":
-        assert client.get(f"/admin/documents/{uuid4()}").status_code == 403
-        assert client.put("/api/v1/rules", headers=headers, json={}).status_code == 403
     if role != "specialist":
         assert client.post(path, headers=headers).status_code == 403
     else:
@@ -571,7 +505,6 @@ def test_chat_demo_history(client, demo_db, monkeypatch):
 
 
 @pytest.mark.parametrize(("role", "page"), [
-    ("admin", "/admin?section=policy"),
     ("specialist", "/journal"),
 ])
 def test_staff_page_reauthentication(client, role, page):
@@ -586,41 +519,6 @@ def test_staff_page_reauthentication(client, role, page):
     assert client.get(page).status_code == 200
     headers = {**ORIGIN, "X-CSRF-Token": csrf}
     assert client.post("/api/v1/auth/logout", headers=headers).status_code == 204
-
-
-@pytest.mark.skipif(os.getenv("RUN_E5") != "1", reason="Нужна локальная E5")
-def test_import_to_admin_catalog(client, monkeypatch, capsys, operator_conninfo):
-    """Импорт под ролью оператора. Каталог видит изменения через общее тестовое соединение."""
-    import io
-    import sys
-
-    import psycopg
-    from src.filter import cli
-
-    login(client, "admin")
-    with psycopg.connect(operator_conninfo) as conn, conn.transaction(force_rollback=True):
-        assert conn.info.dbname == "filter_test"
-        db = Sandbox(conn)
-        monkeypatch.setattr(cli, "_db", lambda: db)
-        monkeypatch.setattr(client.app.state.core.admin, "_db", db)
-        text = "Пропуск оформляют 3 дня."
-        monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(text.encode())))
-        claims = [dict(subject="access", scope="employee", predicate="deadline_days", value=3, unit="day")]
-        capsys.readouterr()
-        assert cli.main(["import-document", "--source", "hr", "--document", "sample-pass",
-                         "--name", "sample.txt", "--version", "v1", "--topic", "access",
-                         "--title", "Учебный пропуск", "--claims", json.dumps(claims)]) == 0
-        version = json.loads(capsys.readouterr().out)["id"]
-        path = f"/admin/documents/{version}"
-        assert "Ожидает утверждения" in client.get(path).text
-        assert cli.main(["inspect-document", version]) == 0
-        info = json.loads(capsys.readouterr().out)
-        assert cli.main(["approve-document", version, "--fingerprint", info["fingerprint"]]) == 0
-        assert cli.main(["index-document", version]) == 0
-        page = client.get(path)
-        assert page.status_code == 200 and text not in page.text
-        assert "Доверенная" in page.text and "Готов" in page.text
-        assert "Учебный пропуск" in client.get("/admin?section=knowledge").text
 
 
 def test_operation_retry_and_owner(client):
@@ -683,7 +581,7 @@ def test_specialist_review_is_separate_and_audited(client, owner):
         assert change({**close, "comment": note}).status_code == 422
     assert change(close).status_code == 200
     assert change(close).status_code == 409
-    token = login(client, "admin")
+    token = login(client, "employee")
     assert change(start).status_code == change(close).status_code == 403
     assert client.get(url).status_code == 403
     login(client, "specialist")
@@ -749,139 +647,20 @@ def test_private_question_without_matching_document(client, owner, question):
 
 
 @pytest.mark.parametrize("role", ["specialist", "employee"])
-def test_document_actions_require_admin(client, role):
+def test_management_routes_removed(client, role):
     headers = {**ORIGIN, "X-CSRF-Token": login(client, role)}
+    monitor = client.get("/monitor")
+    if role == "specialist":
+        assert monitor.status_code == 200 and "Состояние компонентов" in monitor.text
+    else:
+        assert monitor.status_code == 403
+        assert client.get("/api/v1/monitoring/status").status_code == 403
+    assert client.get("/admin").status_code == 404
+    assert client.get("/api/v1/rules").status_code == 404
+    assert client.put("/api/v1/rules", headers=headers, json={}).status_code == 404
     base = "/api/v1/documents"
     for suffix in ["", *(f"/{uuid4()}/{op}" for op in ("check", "approve", "index"))]:
-        assert client.post(base + suffix, json={}, headers=headers).status_code == 403
-
-
-@pytest.mark.parametrize("unsafe", [False, True])
-def test_admin_document_flow(client, owner, embeddings, monkeypatch, unsafe):
-    from base64 import b64encode
-
-    monkeypatch.setattr("src.filter.api.routes_admin.local_model", lambda: embeddings)
-    headers = {**ORIGIN, "X-CSRF-Token": login(client, "admin")}
-    base = "/api/v1/documents"
-    fact = owner.execute("SELECT fact_id FROM knowledge_facts WHERE subject='access' "
-                         "AND predicate='deadline_days'").fetchone()[0]
-    body = DANGER_TEXT if unsafe else "Новая справка. Пропуск оформляют 3 дня."
-    data = dict(source="hr", document="web-test", version="v1", topic="access", title="Справка",
-                facts=[str(fact)], name="test.txt", content=b64encode(body.encode()).decode())
-    assert client.post(base, json=data, headers=ORIGIN).status_code == 403
-    assert client.post(base, json=dict(data, name="test.exe"), headers=headers).status_code == 422
-    draft = client.post(base, json=data, headers=headers)
-    assert draft.status_code == 201
-    version = draft.json()["id"]
-    url = f"{base}/{version}/"
-    assert client.post(url + "index", headers=headers).status_code == 422
-    checked = client.post(url + "check", headers=headers)
-    assert client.post(url + "approve", headers=headers, json={"fingerprint": "0"*64}).status_code == 422
-    if unsafe:
-        assert checked.status_code == 422
-        assert client.post(url + "index", headers=headers).status_code == 422
-        return
-    assert checked.status_code == 200
-    from psycopg.types.json import Jsonb
-    original = owner.execute("SELECT manifest,manifest_hash,manifest_version,updated_at "
-                             "FROM sources WHERE source_id='hr'").fetchone()
-    try:
-        assert client.post(url + "approve", headers=headers, json=checked.json()).status_code == 200
-        assert client.post(url + "index", headers=headers).json()["chunks"] == 1
-        assert owner.execute("SELECT count(*) FROM audit_events a JOIN users u ON a.actor_id=u.user_id "
-                             "WHERE a.target_id=%s AND u.login='admin'", (version,)).fetchone() == (3,)
-        owner.execute("DELETE FROM document_chunks WHERE document_version_id<>%s", (version,))
-        answer = ask(client, "Какой срок оформления пропуска?", login(client, "employee"))
-        assert "Новая справка" in answer.json()["visible_text"]
-    finally:
-        owner.execute("UPDATE sources SET manifest=%s,manifest_hash=%s,manifest_version=%s,updated_at=%s "
-                      "WHERE source_id='hr'", (Jsonb(original[0]), *original[1:]))
-
-
-def test_draft_fact_review(client, owner, embeddings, monkeypatch):
-    import re
-    from base64 import b64encode
-
-    from psycopg.types.json import Jsonb
-
-    monkeypatch.setattr("src.filter.api.routes_admin.local_model", lambda: embeddings)
-    headers = {**ORIGIN, "X-CSRF-Token": login(client, "admin")}
-    base = "/api/v1/documents"
-    data = dict(source="hr", topic="access", title="Допуск", name="info.txt",
-                content=b64encode("Пропуск оформляют 3 дня.".encode()).decode())
-    draft = client.post(base, json=data, headers=headers)
-    assert draft.status_code == 201
-    assert client.post(base, json=data, headers=headers).status_code == 422
-    version = draft.json()["id"]
-    page = client.get(f"/admin/documents/{version}").text
-    assert "Черновик" in page and "Проверить версию" not in page
-    payload = {"fingerprint": re.search(r'data-fingerprint="([a-f0-9]+)"', page)[1], "facts": []}
-    url = f"{base}/{version}/"
-    denied = client.post(url + "approve", headers=headers, json=payload)
-    assert denied.status_code == 422 and "срок исполнения" in denied.text
-    fact = owner.execute("SELECT fact_id FROM knowledge_facts WHERE subject='access' "
-                         "AND predicate='deadline_days'").fetchone()[0]
-    payload["facts"] = [str(fact)]
-    original = owner.execute("SELECT manifest,manifest_hash,manifest_version,updated_at "
-                             "FROM sources WHERE source_id='hr'").fetchone()
-    body = owner.execute("SELECT body FROM documents WHERE document_version_id=%s", (version,)).fetchone()[0]
-    try:
-        owner.execute("UPDATE documents SET body='changed' WHERE document_version_id=%s", (version,))
-        denied = client.post(url + "approve", headers=headers, json=payload)
-        assert denied.status_code == 422 and "хеш" in denied.text
-        assert owner.execute("SELECT claims FROM documents WHERE document_version_id=%s", (version,)).fetchone() == ([],)
-        owner.execute("UPDATE documents SET body=%s WHERE document_version_id=%s", (body, version))
-        # Отказ между записью фактов и публикацией должен откатить обе операции.
-        def fail_publication(*args):
-            raise ValueError("publication")
-
-        with monkeypatch.context() as patch:
-            patch.setattr("src.filter.repositories.documents.update_manifest", fail_publication)
-            assert client.post(url + "approve", headers=headers, json=payload).status_code == 422
-        assert owner.execute("SELECT claims FROM documents WHERE document_version_id=%s", (version,)).fetchone() == ([],)
-        assert client.post(url + "approve", headers=headers, json=payload).status_code == 200
-        assert not owner.execute("SELECT set_draft_claims(user_id,%s,'[{}]') FROM users WHERE login='admin'",
-                                 (version,)).fetchone()[0]
-        assert client.post(url + "index", headers=headers).json()["chunks"] == 1
-        card = client.get(f"/admin/documents/{version}").text
-        assert "Обновить индекс" in card and "Загрузить новую редакцию" in card and 'value="v2"' in card
-        revision = dict(data, document=draft.json()["Документ"], version="v2", title="Новое название")
-        second = client.post(base, json=revision, headers=headers).json()["id"]
-        assert client.post(base, json=revision, headers=headers).status_code == 422
-        card = client.get(f"/admin/documents/{second}").text
-        payload["fingerprint"] = re.search(r'data-fingerprint="([a-f0-9]+)"', card)[1]
-        url = f"{base}/{second}/"
-        for previous in [None, "v9"]:
-            payload["replaces"] = previous
-            assert client.post(url + "approve", headers=headers, json=payload).status_code == 422
-        payload["replaces"] = "v1"
-        assert client.post(url + "approve", headers=headers, json=payload).status_code == 200
-        assert "Заменена" in client.get(f"/admin/documents/{version}").text
-        assert not owner.execute("SELECT 1 FROM document_chunks WHERE document_version_id=%s", (version,)).fetchone()
-        assert client.post(url + "index", headers=headers).json()["chunks"] == 1
-    finally:
-        owner.execute("UPDATE sources SET manifest=%s,manifest_hash=%s,manifest_version=%s,updated_at=%s "
-                      "WHERE source_id='hr'", (Jsonb(original[0]), *original[1:]))
-
-
-def test_policy_graph_and_editor(client):
-    headers = {**ORIGIN, "X-CSRF-Token": login(client, "admin")}
-    base = "/api/v1/rules"
-    current = client.get(base).json()
-    payload = {k: current[k] for k in ("phrases", "markers", "n", "t_seconds", "predicate_specs")}
-    payload["expected_version_id"] = current["version_id"]
-    specs = payload["predicate_specs"]
-    specs["legacy"] = dict(datatype="string", functional=False, required_for_topics=["old"], unit=None)
-    assert client.post(base + "/validate", json=specs, headers=ORIGIN).status_code == 403
-    assert client.post(base + "/validate", json=specs, headers=headers).json() == specs
-    for invalid in [dict(max_value=2), dict(unit="hour"), None]:
-        if invalid:
-            specs["deadline_days"].update(invalid)
-        else:
-            del specs["deadline_days"]
-        response = client.put(base, json=payload, headers=headers)
-        assert response.status_code == 422 and "Срок исполнения" in response.text
-        assert client.get(base).json()["version_id"] == current["version_id"]
+        assert client.post(base + suffix, json={}, headers=headers).status_code == 404
 
 
 def test_search_readiness(client, owner, monkeypatch):

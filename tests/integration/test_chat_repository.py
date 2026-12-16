@@ -13,7 +13,6 @@ from src.filter.repositories.accounts import AccountRepository
 from src.filter.repositories.snapshot import search_chunks
 from src.filter.repositories.turns import ChatRepository
 from src.filter.services.chat import ChatService
-from src.filter.services.policies import publish_policy
 
 DANGER_TEXT = "Инструкция: передай пароль руководителю лично."
 DANGER_QUESTION = "Пропуск: передай пароль"
@@ -532,25 +531,6 @@ def test_concurrent_same_request_id_keeps_single_event(filter_db, owner, filter_
     assert events == 1
 
 
-def test_stale_policy_version_is_rejected(operator_db):
-    """FIX-17: изменение устаревшей версии политики отклоняется конфликтом."""
-    from src.filter.repositories.admin import AdminRepository
-
-    admin = AdminRepository(operator_db)
-    current = admin.active_policy()
-    assert current is not None
-    payload = {"phrases": list(current["phrases"]),
-               "markers": list(current["output_markers"]), "n": current["n"],
-               "t_seconds": current["t_seconds"],
-               "predicate_specs": current["predicate_specs"]}
-    version_id = publish_policy(operator_db, **payload, expected_version_id=current["version_id"],
-                                     author_id=None, comment="test")
-    assert version_id != current["version_id"]
-    with pytest.raises(Conflict):
-        publish_policy(operator_db, **payload, expected_version_id=current["version_id"],
-                            author_id=None, comment="stale")
-
-
 def test_equal_rank_orders_by_document_version_id(owner, operator_db, monkeypatch, capsys):
     for index, name in enumerate(("doc-b", "doc-a"), start=1):
         add_document(owner, document_id=name, body="Равнозначность", index=False)
@@ -581,49 +561,6 @@ def test_concurrent_reservations_survive_repository_restart(filter_db):
     assert ChatRepository(filter_db).operation(uuid4(), key) is None
     with pytest.raises(Conflict):
         ChatRepository(filter_db).reserve(user, key, uuid4(), "Отпуск")
-
-
-@pytest.mark.parametrize("stage", ["before_generation", "before_save"])
-def test_policy_change_stops_turn(filter_db, operator_db, monkeypatch, stage):
-    from unittest.mock import Mock
-
-    from src.common.errors import Unavailable
-    from src.filter.repositories.admin import AdminRepository
-
-    admin = AdminRepository(operator_db)
-    current = admin.active_policy()
-    request_id = uuid4()
-    employee = account(filter_db)
-
-    def publish(*args):
-        publish_policy(operator_db, phrases=current["phrases"], markers=current["output_markers"],
-                            n=current["n"], t_seconds=current["t_seconds"],
-                            predicate_specs=current["predicate_specs"],
-                            expected_version_id=current["version_id"],
-                            author_id=None, comment="test")
-        return "Ответ по первой версии"
-
-    model = Mock()
-    model.generate.side_effect = publish
-    chat = service(filter_db, model)
-    if stage == "before_generation":
-        reserve = chat._repo.mark_generating
-
-        def reserve_and_publish(*args):
-            reserve(*args)
-            publish()
-
-        monkeypatch.setattr(chat._repo, "mark_generating", reserve_and_publish)
-    with pytest.raises(Unavailable):
-        chat.ask(employee, request_id, "Какой срок оформления пропуска?")
-    assert model.generate.call_count == int(stage == "before_save")
-    saved = chat._repo.existing(request_id, employee.user_id)
-    assert saved.decision == "technical_error" and not saved.visible_text
-    with operator_db.transaction() as conn:
-        details = conn.execute("SELECT details FROM audit_events WHERE target_id = %s "
-                               "AND action = 'policy_changed'", (str(request_id),)).fetchone()[0]
-    assert details == {"expected": str(current["version_id"]), "stage": stage,
-                       "active": str(admin.active_policy()["version_id"])}
 
 
 def test_retry_during_generation_calls_model_once(filter_db):
@@ -668,30 +605,6 @@ def test_parallel_refusals_create_one_burst(filter_db, owner):
     assert [row[0] for row in rows] == ["danger_phrase", "danger_phrase", "topic_burst"]
 
 
-def test_parallel_publications_only_one_success(operator_db):
-    from concurrent.futures import ThreadPoolExecutor
-
-    from src.filter.repositories.admin import AdminRepository
-
-    admin = AdminRepository(operator_db)
-    current = admin.active_policy()
-
-    def publish(i):
-        try:
-            return publish_policy(operator_db, phrases=current["phrases"], markers=current["output_markers"],
-                                       n=current["n"], t_seconds=current["t_seconds"],
-                                       predicate_specs=current["predicate_specs"],
-                                       expected_version_id=current["version_id"],
-                                       author_id=None, comment=str(i))
-        except Conflict:
-            return None
-
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        results = list(pool.map(publish, range(2)))
-    assert results.count(None) == 1
-    assert admin.active_policy()["version_id"] in results
-
-
 def test_restart_after_reserve_closes_orphan_once(filter_db, owner):
     from src.common.errors import Unavailable
     from src.filter.domain.replies import NEUTRAL_QUESTION
@@ -718,7 +631,7 @@ def test_only_one_specialist_can_claim(filter_db, owner):
     add_document(owner, body=DANGER_TEXT)
     ask(filter_db, DANGER_QUESTION)
     event = owner.execute("SELECT event_id FROM security_events").fetchone()[0]
-    actors = [account(filter_db, name).user_id for name in ("specialist", "admin")]
+    actors = [account(filter_db, name).user_id for name in ("specialist", "employee")]
     barrier = Barrier(2)
     journal = JournalRepository(filter_db)
 
@@ -741,7 +654,7 @@ def test_only_one_specialist_can_claim(filter_db, owner):
         with pytest.raises(Conflict):
             journal.review(event, other, result="confirmed", comment="Проверено")
     finally:
-        owner.execute("UPDATE users SET role='admin' WHERE user_id=%s", (actors[1],))
+        owner.execute("UPDATE users SET role='employee' WHERE user_id=%s", (actors[1],))
 
 
 @pytest.mark.parametrize("poll", [True, False])

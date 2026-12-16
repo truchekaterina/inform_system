@@ -8,7 +8,6 @@ from src.common.clock import utcnow
 from src.common.db import Database
 from src.filter.adapters.e5 import E5
 from src.filter.domain.chunking import spans
-from src.filter.repositories import documents as records
 from src.filter.repositories import vectors
 from src.filter.repositories.snapshot import trusted_body
 from src.filter.repositories.vectors import THRESHOLD
@@ -42,19 +41,6 @@ def _reindex_one(db: Database, model: E5, version: UUID) -> int:
             raise ValueError("Доверенная версия изменилась. Повторите индексацию.")
         vectors.replace(conn, *prepared)
         return len(prepared[2])
-
-
-def index_versions(db: Database, model: E5, documents, *, actor: UUID | None = None) -> int:
-    """Явный выбор версии для администратора либо контролируемой диагностики оператора."""
-    total = 0
-    for version, body in documents:
-        item = prepare_index(model, version, body)
-        with db.transaction() as conn:
-            vectors.replace(conn, *item, actor=actor)
-            if actor is not None:
-                records.audit_document(conn, version, "document.index", {"chunks": len(item[2])}, actor=actor)
-        total += len(item[2])
-    return total
 
 
 def prepare_index(model: E5, version, body: str):

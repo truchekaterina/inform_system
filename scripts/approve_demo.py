@@ -8,7 +8,6 @@ from src.common.errors import ValidationFailed
 from src.filter.domain.admission import TurnSnapshot, admit
 from src.filter.domain.manifest import Chunk, ChunkKey, parse_claims
 from src.filter.domain.policy import PolicySnapshot
-from src.filter.repositories.admin import AdminRepository, store_policy
 from src.filter.repositories.snapshot import (
     load_facts,
     load_graph_version,
@@ -27,6 +26,7 @@ from scripts.bootstrap import (
     upsert_sources,
     upsert_topics,
 )
+from scripts.seed_policy import lock_policy, store_policy
 
 PACKAGE = "9dc55d07a851723024e4c57d767ff2f71e75ad8c31bf5bb40633cd79b691fea2"
 GRAPH = uuid5(NAMESPACE_URL, "graph:demo:" + PACKAGE)
@@ -101,7 +101,7 @@ def approve(db: Database) -> int:
     summary = Summary()
 
     with db.transaction(isolation="SERIALIZABLE") as conn:
-        AdminRepository.lock_policy(conn)
+        lock_policy(conn)
         now = utcnow()
         old = load_graph_version(conn)
         if old == GRAPH:

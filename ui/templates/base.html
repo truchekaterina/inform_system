@@ -12,10 +12,9 @@
   <span class="brand">ИС «Вывод → Реестр»</span>
   {# Ссылки зависят от роли. Сервер повторно проверяет права при каждом переходе. #}{% if account %}
   <nav>
-    <span class="role">{{ {'employee':'Сотрудник','specialist':'Специалист ИБ','admin':'Администратор'}[account.role] }}</span>
+    <span class="role">{{ {'employee':'Сотрудник','specialist':'Специалист ИБ'}[account.role] }}</span>
     {% if account.role == "employee" %}<a href="/chat">Обращения</a>{% endif %}
-    {% if account.role == "specialist" %}<a href="/journal">Журнал</a>{% endif %}
-    {% if account.role == "admin" %}<a href="/admin">Администрирование</a>{% endif %}
+    {% if account.role == "specialist" %}<a href="/journal">Журнал</a><a href="/monitor">Мониторинг</a>{% endif %}
   </nav>
   <form method="post" action="/api/v1/auth/logout" class="logout">
     <button type="submit">Выйти ({{ account.login }})</button>

@@ -10,8 +10,6 @@ from psycopg.rows import dict_row
 
 from src.common.db import Database
 
-ROLES = ("employee", "specialist", "admin")
-
 
 @dataclass(frozen=True)
 class Account:
@@ -56,29 +54,6 @@ class AccountRepository:
         """Читает серверную роль и признаки учётной записи по идентификатору."""
         return self._one("SELECT user_id, login, role, active, password_hash FROM users "
                          "WHERE user_id = %s", (user_id,))
-
-    def create(self, login: str, role: str, password_hash: str) -> Account:
-        """Проверяет имя роли перед сохранением учётной записи с готовым хешем пароля."""
-        if role not in ROLES:
-            raise ValueError("invalid_role")
-        user_id = uuid4()
-        with self._db.transaction() as conn:
-            conn.execute("INSERT INTO users (user_id, login, role, password_hash, created_at) "
-                         "VALUES (%s, %s, %s, %s, clock_timestamp())",
-                         (user_id, login, role, password_hash))
-        return Account(user_id=user_id, login=login, role=role, active=True,
-                       password_hash=password_hash)
-
-    def set_active(self, login: str, active: bool) -> None:
-        """Меняет доступность учётной записи без удаления её истории."""
-        with self._db.transaction() as conn:
-            conn.execute("UPDATE users SET active = %s WHERE login = %s", (active, login))
-
-    def set_password(self, login: str, password_hash: str) -> None:
-        """Сохраняет уже вычисленный хеш нового пароля для указанного логина."""
-        with self._db.transaction() as conn:
-            conn.execute("UPDATE users SET password_hash = %s WHERE login = %s",
-                         (password_hash, login))
 
     def create_session(self, user_id: UUID, token_hash: str, csrf_token_hash: str,
                        expires_at: datetime) -> UUID:

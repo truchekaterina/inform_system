@@ -21,11 +21,10 @@ from src.common.db import Database
 from src.common.errors import Conflict
 from src.filter.domain.admission import AdmissionDecision, TurnSnapshot
 from src.filter.domain.card import build_card
-from src.filter.domain.policy import PolicySnapshot
+from src.filter.domain.policy import POLICY_LOCK_KEY, PolicySnapshot
 from src.filter.domain.refusal_rules import LEVEL_REASONS, level_for_count
 from src.filter.domain.replies import NEUTRAL_QUESTION, refusal_text
 from src.filter.repositories import snapshot as snapshot_repo
-from src.filter.repositories.admin import POLICY_LOCK_KEY
 from src.filter.repositories.series import lock_series, prior_events, window_count
 
 
@@ -155,7 +154,7 @@ class ChatRepository:
         return False
 
     def can_generate(self, decision: AdmissionDecision, user_id: UUID) -> bool:
-        # Сетевой вызов не должен задерживать администратора в транзакции.
+        # Не удерживаем блокировку во время сетевого вызова.
         with self._db.transaction() as conn:
             return self._current_policy(conn, decision, user_id, "before_generation")
 

@@ -12,7 +12,7 @@ from src.filter.adapters.deepseek import DeepSeekModel
 from src.filter.adapters.model import TemplateModel
 from src.filter.api.security import CSRF_COOKIE, require_session
 from src.filter.repositories.accounts import AccountRepository, Session
-from src.filter.repositories.admin import AdminRepository
+from src.filter.repositories.delivery import DeliveryRepository
 from src.filter.repositories.journal import JournalRepository
 from src.filter.repositories.turns import ChatRepository
 from src.filter.services.auth import AuthService
@@ -20,8 +20,6 @@ from src.filter.services.chat import ChatService
 
 CHAT_ROLES = frozenset({"employee"})
 JOURNAL_ROLES = frozenset({"specialist"})
-ADMIN_ROLES = frozenset({"admin"})
-MONITORING_ROLES = JOURNAL_ROLES | ADMIN_ROLES
 
 
 @dataclass(frozen=True)
@@ -33,7 +31,7 @@ class Core:
     auth: AuthService
     chat: ChatService
     journal: JournalRepository
-    admin: AdminRepository
+    delivery: DeliveryRepository
 
     def require_roles(self, session: Session, roles: frozenset[str]) -> None:
         """Отклоняет запрос до выполнения операции, если роль сессии не входит в разрешённые."""
@@ -74,20 +72,6 @@ def journal_session(session: Session = Depends(current_session),
     return session
 
 
-def monitoring_session(session: Session = Depends(current_session),
-                       core: Core = Depends(get_core)) -> Session:
-    """Разрешает сводную статистику в том числе администратору без доступа к карточкам."""
-    core.require_roles(session, MONITORING_ROLES)
-    return session
-
-
-def admin_session(session: Session = Depends(current_session),
-                  core: Core = Depends(get_core)) -> Session:
-    """Ограничивает управление политикой и каталогом ролью администратора."""
-    core.require_roles(session, ADMIN_ROLES)
-    return session
-
-
 def build_core(settings: Settings, filter_db: Database) -> Core:
     """Связывает репозитории с сервисами и выбирает модель по настройке при запуске."""
     accounts = AccountRepository(filter_db)
@@ -97,4 +81,4 @@ def build_core(settings: Settings, filter_db: Database) -> Core:
              if settings.model_type == "deepseek" else TemplateModel())
     chat = ChatService(turns, model=model)
     return Core(settings=settings, filter_db=filter_db, accounts=accounts, auth=auth,
-                chat=chat, journal=JournalRepository(filter_db), admin=AdminRepository(filter_db))
+                chat=chat, journal=JournalRepository(filter_db), delivery=DeliveryRepository(filter_db))

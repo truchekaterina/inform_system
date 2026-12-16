@@ -13,7 +13,7 @@ import httpx
 BASE = "https://localhost:8443"
 CHAT = "/api/v1/chat/messages"
 JOURNAL = "/api/v1/journal"
-PAGES = {"/chat": {"employee"}, "/admin": {"admin"}, "/journal": {"specialist"}}
+PAGES = {"/chat": {"employee"}, "/journal": {"specialist"}, "/monitor": {"specialist"}}
 ENTRIES = []
 
 
@@ -65,7 +65,7 @@ def exercise(client, role, password, refusal):
     for page, roles in PAGES.items():
         check(client, page, 200 if role in roles else 403)
     check(client, CHAT, 200 if role == "employee" else 403)
-    check(client, "/api/v1/rules", 200 if role == "admin" else 403)
+    check(client, "/api/v1/rules", 404)
     if role == "employee":
         check(client, JOURNAL, 403)
         payload = {"question": "Какой срок оформления пропуска?"}
@@ -81,10 +81,6 @@ def exercise(client, role, password, refusal):
         assert denied["visible_text"] == "В доступной базе знаний недостаточно информации для ответа"
         assert check(client, CHAT).json()["total"] == 2
         refusal = denied["request_id"]
-    elif role == "admin":
-        check(client, JOURNAL, 403)
-        check(client, "/admin?section=knowledge")
-        check(client, "/api/v1/documents")
     else:
         event = next(e for e in check(client, JOURNAL).json()["items"] if e["request_id"] == refusal)
         path = "/" + event["event_id"]
@@ -122,13 +118,13 @@ def main():
     assert env["MODEL_TYPE"] == "template" and "DEEPSEEK_API_KEY" not in env
     tls = ssl.create_default_context(cafile="deploy/certs/ca.pem")
     refusal = None
-    for role in (None, "employee", "specialist", "admin"):
+    for role in (None, "employee", "specialist"):
         with httpx.Client(base_url=BASE, headers={"Origin": BASE}, verify=tls,
                           trust_env=False, timeout=90) as client:
             if role is None:
                 for path in ("/healthz", "/readyz", "/login"):
                     check(client, path)
-                for path in (*PAGES, CHAT, JOURNAL, "/api/v1/rules"):
+                for path in (*PAGES, CHAT, JOURNAL):
                     check(client, path, 401)
             else:
                 refusal = exercise(client, role, env[f"BOOTSTRAP_{role.upper()}_PASSWORD"], refusal)

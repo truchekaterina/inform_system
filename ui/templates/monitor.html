@@ -1,5 +1,7 @@
+{% extends "base.html" %}
+{% block content %}
 {# Сводка готовности компонентов без текста сообщений и карточек. #}<section class="card">
-  <div class="heading"><h2>Состояние компонентов</h2></div>
+  <div class="heading"><h1>Состояние компонентов</h1></div>
   <dl>
     <dt>Процесс Filter</dt><dd>Отвечает</dd>
     <dt>Семантический поиск</dt><dd>{{ 'Готов' if ready else 'Готовность не подтверждена' }}</dd>
@@ -12,3 +14,4 @@
     <dt>Ошибки доставки</dt><dd>{{ outbox.get('failed',0) }}</dd>
   </dl>
 </section>
+{% endblock %}

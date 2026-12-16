@@ -91,13 +91,6 @@ def test_index(sandbox, monkeypatch):
         if ids:
             assert ids == current
         ids = current
-    from src.filter.repositories.admin import AdminRepository
-
-    catalog = AdminRepository(sandbox).catalog()
-    assert catalog["stats"] == {"Документы": 40, "Источники": 9, "Темы": 8,
-                                "Действующие версии": 40, "Фрагменты": 43, "С индексом": 40,
-                                "В обработку": 0, "Доверенные": 40}
-    assert all(row["external"] and "body" not in row for row in catalog["documents"])
     now = datetime.now(UTC)
     rights = []
     for row in rows:
