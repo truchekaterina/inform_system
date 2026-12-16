@@ -1,0 +1,274 @@
+name: vr-astra
+
+x-app: &app
+  image: vr-app:5-astra
+  restart: unless-stopped
+  pull_policy: never
+  init: true
+  read_only: true
+  tmpfs:
+    - /tmp
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  depends_on:
+    postgres:
+      condition: service_healthy
+
+services:
+  postgres:
+    pull_policy: never
+    image: &database-image vr-db:15-astra
+    restart: unless-stopped
+    user: "0:0"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run install}
+      POSTGRES_DB: postgres
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --auth-local=scram-sha-256"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >
+        if [ -f /var/lib/postgresql/data/PG_VERSION ] &&
+           [ "$$(stat -c %u /var/lib/postgresql/data)" != "$$(id -u postgres)" ]; then
+          echo "Требуется перенос кластера в новый том через pg_dump и pg_restore" >&2; exit 1;
+        fi;
+        install -m 600 -o postgres -g postgres /certs/postgres.key /var/lib/postgresql/server.key &&
+        install -m 644 -o postgres -g postgres /certs/postgres.pem /var/lib/postgresql/server.crt &&
+        install -m 644 -o postgres -g postgres /certs/ca.pem /var/lib/postgresql/root.crt &&
+        exec docker-entrypoint.sh postgres
+        -c ssl=on
+        -c ssl_cert_file=/var/lib/postgresql/server.crt
+        -c ssl_key_file=/var/lib/postgresql/server.key
+        -c ssl_ca_file=/var/lib/postgresql/root.crt
+        -c ssl_min_protocol_version=TLSv1.2
+        -c password_encryption=scram-sha-256
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./state/certs/ca.pem:/certs/ca.pem:ro
+      - ./state/certs/postgres.pem:/certs/postgres.pem:ro
+      - ./state/certs/postgres.key:/certs/postgres.key:ro
+    networks:
+      - database
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  filter:
+    <<: *app
+    volumes:
+      - ./models/e5:/app/models/e5:ro
+    command:
+      - python
+      - -m
+      - uvicorn
+      - src.filter.api.app:create_app
+      - --factory
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8443"
+      - --ssl-certfile
+      - /run/secrets/filter_cert.pem
+      - --ssl-keyfile
+      - /run/secrets/filter_key.pem
+      - --no-server-header
+    environment:
+      ASTRA_OFFLINE: "1"
+      APP_ENV: local
+      APP_ORIGIN: https://localhost:8443
+      MODEL_TYPE: ${MODEL_TYPE-template}
+      HOST: 0.0.0.0
+      PORT: "8443"
+      DATABASE_URL_FILTER: host=postgres port=5432 dbname=filter_db user=filter_api sslmode=verify-full sslrootcert=/run/secrets/ca.pem
+      PGPASSWORD: ${FILTER_API_PASSWORD:?}
+      REGISTRY_URL: https://registry:8092
+      SERVICE_READ_KEY_FILE: /run/secrets/service_read.key
+      CA_FILE: /run/secrets/ca.pem
+      TLS_CERT_FILE: /run/secrets/filter_cert.pem
+      TLS_KEY_FILE: /run/secrets/filter_key.pem
+    secrets:
+      - ca.pem
+      - filter_cert.pem
+      - filter_key.pem
+      - service_read.key
+    networks:
+      - frontend
+      - service
+      - database
+    healthcheck:
+      test: ["CMD", "python", "scripts/healthcheck.py", "https://filter:8443/readyz", "/run/secrets/ca.pem"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  worker:
+    <<: *app
+    command: ["python", "-m", "src.filter.worker"]
+    environment:
+      ASTRA_OFFLINE: "1"
+      APP_ENV: local
+      DATABASE_URL_WORKER: host=postgres port=5432 dbname=filter_db user=filter_worker sslmode=verify-full sslrootcert=/run/secrets/ca.pem
+      PGPASSWORD: ${FILTER_WORKER_PASSWORD:?}
+      REGISTRY_URL: https://registry:8092
+      SERVICE_WRITE_KEY_FILE: /run/secrets/service_write.key
+      CA_FILE: /run/secrets/ca.pem
+      WORKER_POLL_SECONDS: "1"
+    secrets:
+      - ca.pem
+      - service_write.key
+    networks:
+      - service
+      - database
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import psycopg
+          from src.common.config import Settings
+          with psycopg.connect(Settings.from_env().require_worker_db(), connect_timeout=3) as db:
+              ok = db.execute("SELECT last_seen >= now() - interval '45 seconds' FROM worker_heartbeat").fetchone()
+              raise SystemExit(0 if ok and ok[0] else 1)
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  registry:
+    <<: *app
+    command:
+      - python
+      - -m
+      - uvicorn
+      - src.registry.app:create_app
+      - --factory
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8092"
+      - --ssl-certfile
+      - /run/secrets/registry_cert.pem
+      - --ssl-keyfile
+      - /run/secrets/registry_key.pem
+      - --no-server-header
+    environment:
+      ASTRA_OFFLINE: "1"
+      APP_ENV: local
+      DATABASE_URL_REGISTRY: host=postgres port=5432 dbname=registry_db user=registry_service sslmode=verify-full sslrootcert=/run/secrets/ca.pem
+      PGPASSWORD: ${REGISTRY_SERVICE_PASSWORD:?}
+      SERVICE_READ_KEY_FILE: /run/secrets/service_read.key
+      SERVICE_WRITE_KEY_FILE: /run/secrets/service_write.key
+      CA_FILE: /run/secrets/ca.pem
+    secrets:
+      - ca.pem
+      - registry_cert.pem
+      - registry_key.pem
+      - service_read.key
+      - service_write.key
+    networks:
+      - service
+      - database
+    healthcheck:
+      test: ["CMD", "python", "scripts/healthcheck.py", "https://registry:8092/readyz", "/run/secrets/ca.pem"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  provision:
+    pull_policy: never
+    image: *database-image
+    profiles: ["tools"]
+    restart: "no"
+    entrypoint: ["/bin/sh", "/init/provision.sh"]
+    environment:
+      PGSSLMODE: verify-full
+      PGSSLROOTCERT: /ca.pem
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD:?}
+      MIGRATION_OWNER_PASSWORD: ${MIGRATION_OWNER_PASSWORD:?}
+      FILTER_API_PASSWORD: ${FILTER_API_PASSWORD:?}
+      FILTER_WORKER_PASSWORD: ${FILTER_WORKER_PASSWORD:?}
+      FILTER_OPERATOR_PASSWORD: ${FILTER_OPERATOR_PASSWORD:?}
+      REGISTRY_SERVICE_PASSWORD: ${REGISTRY_SERVICE_PASSWORD:?}
+    volumes:
+      - ./state/certs/ca.pem:/ca.pem:ro
+      - ./source/deploy/init:/init:ro
+    networks:
+      - database
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  migrate:
+    <<: *app
+    profiles: ["tools"]
+    restart: "no"
+    command: ["python", "scripts/migrate.py"]
+    environment:
+      DATABASE_URL_MIGRATION_FILTER: host=postgres port=5432 dbname=filter_db user=migration_owner sslmode=verify-full sslrootcert=/run/secrets/ca.pem
+      DATABASE_URL_MIGRATION_REGISTRY: host=postgres port=5432 dbname=registry_db user=migration_owner sslmode=verify-full sslrootcert=/run/secrets/ca.pem
+      PGPASSWORD: ${MIGRATION_OWNER_PASSWORD:?}
+    secrets:
+      - ca.pem
+    networks:
+      - database
+
+  cli:
+    <<: *app
+    volumes:
+      - ./models/e5:/app/models/e5:ro
+    profiles: ["tools"]
+    restart: "no"
+    entrypoint: ["python", "-m", "src.filter.cli"]
+    environment:
+      ASTRA_OFFLINE: "1"
+      APP_ENV: local
+      DATABASE_URL_OPERATOR: host=postgres port=5432 dbname=filter_db user=filter_operator sslmode=verify-full sslrootcert=/run/secrets/ca.pem
+      DATABASE_URL_FILTER: host=postgres port=5432 dbname=filter_db user=filter_api sslmode=verify-full sslrootcert=/run/secrets/ca.pem
+      PGPASSWORD: ${FILTER_OPERATOR_PASSWORD:?}
+      REGISTRY_URL: https://registry:8092
+      SERVICE_READ_KEY_FILE: /run/secrets/service_read.key
+      CA_FILE: /run/secrets/ca.pem
+      BOOTSTRAP_SPECIALIST_PASSWORD: ${BOOTSTRAP_SPECIALIST_PASSWORD:-}
+      BOOTSTRAP_EMPLOYEE_PASSWORD: ${BOOTSTRAP_EMPLOYEE_PASSWORD:-}
+    secrets:
+      - ca.pem
+      - service_read.key
+    networks:
+      - service
+      - database
+
+volumes:
+  pgdata:
+    name: ${ASTRA_VOLUME:-vr-astra-pgdata}
+
+networks:
+  frontend: {internal: true}
+  service:
+    internal: true
+  database:
+    internal: true
+
+secrets:
+  ca.pem:
+    file: ./state/certs/ca.pem
+  filter_cert.pem:
+    file: ./state/certs/filter.pem
+  filter_key.pem:
+    file: ./state/certs/filter.key
+  registry_cert.pem:
+    file: ./state/certs/registry.pem
+  registry_key.pem:
+    file: ./state/certs/registry.key
+  service_read.key:
+    file: ./state/certs/service_read.key
+  service_write.key:
+    file: ./state/certs/service_write.key

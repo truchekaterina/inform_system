@@ -1,0 +1,10 @@
+**
+!build/wheels/**
+!source/requirements-runtime.lock
+!source/README.md
+!source/pyproject.toml
+!source/src/**
+!source/ui/**
+!source/sql/**
+!source/fixtures/**
+!source/scripts/**

@@ -1,5 +1,4 @@
 import pytest
-
 from src.common.config import ConfigError, Settings
 from src.filter.adapters import e5
 
