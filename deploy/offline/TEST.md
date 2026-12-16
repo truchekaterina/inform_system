@@ -38,6 +38,21 @@
 
 На ВМ повторить A и B, проверить контрольную команду в каждом варианте. Перед первым стартом на отдельной копии переименовать GGUF и проверить отказ verify. Повторить с MODEL_TYPE=template и MODEL_TYPE=deepseek. Восстановить файл и убедиться, что сгенерированный ответ соответствует изменению факта. Собрать показания memory.peak, memory.events, memory.swap.max и memory.swap.current контейнера Filter. Несоответствие фактам, запрос в интернет, использование swap или аварийное завершение считать дефектом.
 
+## Дополнительная сборка комплекта 17.12.2026
+
+Объект — обновление базы PostgreSQL (`postgres:15-alpine@sha256:2e7e6344…`, Alpine 3.25.1, `krb5-libs` 1.22.4-r0, su-exec вместо gosu), полный набор DEB Astra 1.8.7.65 и сборка комплекта скриптом `deploy/offline/prepare.sh` из HEAD ветки astra-offline. Стенд подготовки — Windows Git Bash и Docker Desktop Linux amd64 на WSL2; на Astra сборка не запускалась.
+
+| Проверка | Результат |
+|---|---|
+| Индексы и DEB | Загружены `Release`, `Release.gpg`, `InRelease` и `Packages.gz` компонентов main, non-free, mainplus и extended main от 27.10.2026. Замыкание зависимостей для `docker.io docker-buildx docker-compose-v2 firefox-esr openssl iproute2 curl` содержит 229 пакетов; все 229 файлов скачаны и сверены по SHA-256 с индексами, перечень в `packages/list.tsv`. `apt-get -s` с пустым status и локальными индексами разрешил 229 установок. `apt-get install --download-only --no-install-recommends` из `file:`-репозитория с этими DEB получил все 229 файлов без ошибок. Подписи и postinst на Astra не проверялись |
+| Сборка prepare.sh | Скрипт пройден целиком: `docker image load build/bases.tar`, четыре образа в архиве баз (`vr-ext:15`, `vr-wolf:312`, `vr-python:312`, `vr-pg:15`), сборка обоих образов с `--network none --no-cache --pull=false` из локальных wheel, APK и исходников, сверка хешей из `sbom/local-llm.json` перед сборкой |
+| Trivy 0.69.3 | Закреплённый `aquasec/trivy@sha256:bcc376de…`, сканирование `images/*.tar` с `--scanners vuln,secret --list-all-pkgs`. Приложение: 0 находок, 0 секретов, 87 компонентов CycloneDX. БД: 0 находок, 0 секретов, 47 компонентов. Порог `convert --severity HIGH,CRITICAL --exit-code 1` пройден для обоих образов. Записей UNKNOWN для новой базы нет. ID конфигурации из `Metadata.ImageID` совпадает с `Config` в `manifest.json` архивов `images/*.tar`; при пересборке значение меняется |
+| Контрольная проверка Qwen | Команда из README_FIRST на собранном образе и модели из комплекта: ответы «Три дня» за 15,4 с и «восемь дней» за 17,2 с, 630,17 млн элементов тензоров. Пик cgroup 610643968 байт из 805306368, RSS 566372 КиБ, memory.swap.max и memory.swap.current равны 0, oom_kill 0 |
+| Архив поставки | `inform-system-astra-offline.tar` около 1,93 ГБ, сумма в `.tar.sha256` сверена. Распаковка `tar --no-same-owner` и `sha256sum --strict --quiet -c SHA256SUMS` прошли: 538 файлов, замечаний нет, имён с пробелами нет |
+| Удалённый CI | [Запуск 49917405708](https://github.com/truchekaterina/inform_system/actions/runs/49917405708) на 1db65db зелёный, подробности в docs/CI_CD.md |
+
+Повторная сборка на Astra, проверка подписей APT, systemd, браузера, варианта B и сетевых наблюдений остаются за преподавателем по основной таблице.
+
 ## Предыдущий протокол 16.12.2026 для 95a7799
 
 База simpl 54b018021db49d5c9d8055b7f6579be637069b34. Код приложения 0437f33. Последующие изменения касаются поставки, CI, импортов теста и документации. Ревизия этой серии испытаний — 95a7799. Windows, i5-11300H, 8 логических процессоров, 15,7 ГиБ ОЗУ, Docker Desktop Linux amd64 на WSL2 с лимитом около 1,86 ГиБ. Проект vr-astra. Действующий vyvod-reestr не изменялся.
