@@ -16,7 +16,7 @@
 
 | Группа | Компоненты, источник и лицензия | Поставка и контроль |
 |---|---|---|
-| ОС | Astra SE 1.8.7.65 amd64. Docker, Buildx и Compose 29.5.1.astra2+ci1, containerd 2.3.2.astra0+ci1, Firefox ESR 140.10.2esr, curl, iproute2, OpenSSL. Условия Astra и copyright внутри каждого deb | packages/list.tsv, 211 deb, индексы Packages.gz, Release и Release.gpg. APT проверяет подпись ключами ОС. Расчёт Depends и Pre-Depends не заменяет проверку разрешения версий на ВМ |
+| ОС | Astra SE 1.8.7.65 amd64. Docker, Buildx и Compose 29.5.1.astra2+ci1, containerd 2.3.2.astra0+ci1, Firefox ESR 140.10.2esr, curl, iproute2, OpenSSL. Условия Astra и copyright внутри каждого deb | packages/list.tsv, 229 deb, индексы Packages.gz, Release и Release.gpg. APT проверяет подпись ключами ОС. Расчёт Depends и Pre-Depends не заменяет проверку разрешения версий на ВМ |
 | Приложение | CPython 3.12.16 (PSF), FastAPI (MIT), ONNX Runtime (MIT), прочие по SBOM и метаданным wheel. Wolfi и PyPI | images/app.tar, sbom/app.json, source/deploy/wolfi.lock, source/requirements-runtime.lock. 51 Linux-пакет, три Windows-маркера исключены |
 | БД | PostgreSQL 15.20 и pgvector 0.8.7 (PostgreSQL License), Alpine, Docker Hub и github.com/pgvector/pgvector | images/db.tar, sbom/db.json, исходники и LICENSE в vr-ext:15 /vector, f37c13f68b57d2c3472b2214fbcff699d6d34876 |
 | Модель | intfloat/multilingual-e5-small, Hugging Face, 614241f622f53c4eeff9890bdc4f31cfecc418b3, MIT по карточке E5.md. E5-code-LICENSE содержит текст лицензии репозитория Microsoft | models/e5/model.onnx и tokenizer.json, хеши в src/filter/adapters/e5.py. Другие файлы загрузчик не читает |

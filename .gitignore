@@ -13,3 +13,5 @@ secrets/
 backups/
 models/
 ci/node_modules/
+.offline-inputs/
+delivery/

@@ -110,6 +110,11 @@ Critical 0, High 0, Medium 0, Low 0, Unknown 0. Порог High/Critical не м
 `.trivyignore` не добавлялся. Для Alpine 3.25 сканер по-прежнему не знает срок поддержки;
 проверяйте его отдельно.
 
+[Запуск 49917405708](https://github.com/truchekaterina/inform_system/actions/runs/49917405708)
+(№19) на 1db65db завершился успешно за 7 мин 3 с: quality 2 мин 7 с, security из трёх
+заданий, image 4 мин 38 с, gate 10 с. Публикация пропущена по условию workflow для ветки.
+Порог Trivy для PostgreSQL пройден с новым digest, gitleaks сформировал отчёт.
+
 ## Два образа для выпуска
 
 | Образ | Назначение | Проверки |
