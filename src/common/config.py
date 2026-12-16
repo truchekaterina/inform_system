@@ -64,6 +64,8 @@ class Settings:
     deepseek_temperature: float = 0.1
 
     def __post_init__(self) -> None:
+        if os.getenv("ASTRA_OFFLINE") == "1" and self.model_type != "template":
+            raise ConfigError("Автономный режим допускает только template")
         if self.model_type not in ("template", "deepseek"):
             raise ConfigError("MODEL_TYPE должен быть template или deepseek")
         if self.model_type == "deepseek":

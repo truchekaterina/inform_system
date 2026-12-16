@@ -2,6 +2,7 @@
 Закреплённая ревизия и одинаковая нормализация делают представления
 сопоставимыми. Решение о допуске остаётся за доменными проверками.
 """
+import os
 from hashlib import file_digest
 from math import isclose, isfinite
 from pathlib import Path
@@ -21,6 +22,8 @@ FILES = {
 
 def verify_files(*, download: bool = False) -> None:
     """Сверяет локальные файлы с закреплёнными хешами. Загрузка требует явного разрешения."""
+    if download and os.getenv("ASTRA_OFFLINE") == "1":
+        raise ValueError("Загрузка E5 запрещена")
     for remote, digest in FILES.items():
         path = ROOT / Path(remote).name
         if not path.exists() and download:
