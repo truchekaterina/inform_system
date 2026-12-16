@@ -13,7 +13,7 @@ class RateWindow:
     """In-memory окно, потокобезопасное в пределах процесса.
 
     Счётчики сбрасываются при перезапуске: для нескольких процессов нужен общий
-    счётчик (Redis/БД), это ограничение зафиксировано в docs/decisions.md.
+    счётчик (Redis/БД); ограничение описано в README.md.
     """
 
     def __init__(self, limit: int = 30, window: timedelta = timedelta(minutes=1),
