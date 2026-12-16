@@ -40,12 +40,12 @@ VERSION_STATES = ("draft", "active", "superseded", "revoked")
 def load_topics(conn: Connection) -> tuple[Topic, ...]:
     """Читает справочник, по которому проверяется назначенная сервером тема."""
     with conn.cursor(row_factory=dict_row) as cur:
-        cur.execute("SELECT topic_id, name, keywords, priority, active FROM topics "
+        cur.execute("SELECT topic_id, name, keywords, active FROM topics "
                     "ORDER BY topic_id")
         rows = cur.fetchall()
     return tuple(Topic(topic_id=row["topic_id"], name=row["name"],
                        keywords=tuple(str(item) for item in row["keywords"]),
-                       priority=int(row["priority"]), active=bool(row["active"]))
+                       active=bool(row["active"]))
                  for row in rows)
 
 

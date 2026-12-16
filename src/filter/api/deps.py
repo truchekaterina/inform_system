@@ -27,7 +27,6 @@ class Core:
     """Общие для приложения сервисы и репозитории. Роль проверяется для каждого запроса."""
     settings: Settings
     filter_db: Database
-    accounts: AccountRepository
     auth: AuthService
     chat: ChatService
     journal: JournalRepository
@@ -80,5 +79,5 @@ def build_core(settings: Settings, filter_db: Database) -> Core:
     model = (DeepSeekModel(settings, can_transfer=turns.can_transfer)
              if settings.model_type == "deepseek" else TemplateModel())
     chat = ChatService(turns, model=model)
-    return Core(settings=settings, filter_db=filter_db, accounts=accounts, auth=auth,
+    return Core(settings=settings, filter_db=filter_db, auth=auth,
                 chat=chat, journal=JournalRepository(filter_db), delivery=DeliveryRepository(filter_db))

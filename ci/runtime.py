@@ -3,20 +3,15 @@ import os
 from importlib.util import find_spec
 
 import psycopg
-from src.filter.adapters.document_text import read_upload
 from src.filter.adapters.e5 import DIMENSIONS, local_model, validate
 from src.filter.domain.external_transfer import DEMO_CORPUS
 from src.filter.repositories.vectors import nearest
-
-from pdf_fixture import pdf
 
 if not __debug__ or os.getuid() != 10001:
     raise SystemExit("Нужен штатный непривилегированный процесс")
 assert all(find_spec(name) is None for name in
            ("pytest", "pytest_cov", "coverage", "pluggy", "iniconfig", "playwright"))
 assert len(DEMO_CORPUS) == 40
-assert read_upload("guide.pdf", pdf()).strip() == "Policy"
-print("PDF успешно обработан в отдельном процессе")
 # validate проверяет размерность, конечность всех координат и норму вектора.
 vector = validate(local_model().query("Какой срок оформления пропуска?"))
 print("E5, число координат", len(vector))

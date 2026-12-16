@@ -74,12 +74,12 @@ Filter, Worker, Registry и PostgreSQL получили статус healthy. С
 
 | Образ | Назначение | Проверки |
 |---|---|---|
-| [Wolfi и CPython 3.12](../Dockerfile) | Filter, Worker, Registry, миграции и CLI | Trivy, CycloneDX, PDF, E5, криптография, TLS, HTTP и доставка |
+| [Wolfi и CPython 3.12](../Dockerfile) | Filter, Worker, Registry, миграции и CLI | Trivy, CycloneDX, E5, криптография, TLS, HTTP и доставка |
 | [PostgreSQL 15.20 и pgvector 0.8.7](../deploy/postgres.Dockerfile) | PostgreSQL и разовый provision | Trivy, CycloneDX, версия сервера и расширения, запись и поиск векторов |
 
 Установщик Python работает только в сборочном слое Debian. Финальная среда Wolfi
 использует glibc для нативных библиотек ONNX Runtime. Проверка импорта с `python -I`
-и запуск обработчика PDF с очищенным окружением не зависят от PYTHONPATH.
+не зависит от PYTHONPATH.
 Gitleaks, Trivy и ZAP запускаются как инструменты CI. Они не входят в развёртывание.
 В quality сервер тестов собирается отдельно на временном runner. Обе выпускаемые сборки
 из image проходят свои проверки на стенде. Сборочные слои и образы инструментов
@@ -178,7 +178,7 @@ Trivy сообщил 20 Critical и 277 High. С отдельным postgres:15.
 
 ## Временный стенд и границы DAST
 
-После штатной индексации [проверка CLI](../ci/runtime.py) открывает PDF, запускает
+После штатной индексации [проверка CLI](../ci/runtime.py) запускает
 токенизатор и ONNX Runtime, проверяет 384 конечных координаты и норму вектора,
 читает размерность из PostgreSQL и выполняет косинусный поиск. Шаблонная генерация
 не заменяет E5. Для проверки восстановления только во временном проекте останавливается

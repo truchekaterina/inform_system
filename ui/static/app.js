@@ -62,12 +62,6 @@ function showError(element, message) {
   element.hidden = !message;
 }
 
-function setLoading(button, busy) {
-  if (button) {
-    button.disabled = busy;
-  }
-}
-
 function setupChat() {
   const form = document.getElementById("chat-form");
   if (!form) return;

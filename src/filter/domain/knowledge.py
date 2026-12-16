@@ -225,13 +225,6 @@ def validate_trusted_fact(fact: Fact, spec: PredicateSpec) -> None:
     _checked_value(fact.value, fact.unit, spec, "technical_error")
 
 
-FACT_NAMES = {
-    "deadline_days": "Срок исполнения", "notice_days": "Срок уведомления",
-    "condition": "Обязательное условие", "department": "Ответственное подразделение",
-    "permission": "Разрешение", "device_limit": "Лимит устройств",
-}
-
-
 def incompatible_predicate(facts: Iterable[Fact], specs: Mapping[str, PredicateSpec]) -> str | None:
     """Проверяем эталоны по тем же типам, единицам и границам, что при допуске."""
     for fact in facts:

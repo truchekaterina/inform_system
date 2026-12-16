@@ -255,7 +255,7 @@ jobs:
             echo "| $DB_IMAGE | $DB_ID |"
             echo "| SHA-256 архива PostgreSQL | $DB_SHA |"
             echo "| Trivy / допуск PostgreSQL | $DB_SCAN / $DB_VERIFY — ${DB:-нет отчёта} |"
-            echo "| PDF, E5, TLS и поиск pgvector | ${RUNTIME:-не подтверждено} |"
+            echo "| E5, TLS и поиск pgvector | ${RUNTIME:-не подтверждено} |"
             echo "| Четыре компонента | ${STAND:-нет данных} |"
             echo "| HTTP | ${HTTP:-нет данных} |"
             echo "| Playwright Chromium | ${E2E:-нет данных} |"

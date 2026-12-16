@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
 from uuid import UUID, uuid4
 
 from psycopg.rows import dict_row
@@ -35,25 +34,17 @@ class AccountRepository:
     def __init__(self, db: Database) -> None:
         self._db = db
 
-    def _one(self, sql: str, params: tuple[Any, ...]) -> Account | None:
+    def find_by_login(self, login: str) -> Account | None:
+        """Получает запись для проверки пароля и состояния пользователя."""
         with self._db.transaction(readonly=True) as conn:
             with conn.cursor(row_factory=dict_row) as cur:
-                cur.execute(sql, params)
+                cur.execute("SELECT user_id, login, role, active, password_hash FROM users "
+                            "WHERE login = %s", (login,))
                 row = cur.fetchone()
         if row is None:
             return None
         return Account(user_id=row["user_id"], login=row["login"], role=row["role"],
                        active=bool(row["active"]), password_hash=row["password_hash"])
-
-    def find_by_login(self, login: str) -> Account | None:
-        """Получает запись для проверки пароля и состояния пользователя."""
-        return self._one("SELECT user_id, login, role, active, password_hash FROM users "
-                         "WHERE login = %s", (login,))
-
-    def get(self, user_id: UUID) -> Account | None:
-        """Читает серверную роль и признаки учётной записи по идентификатору."""
-        return self._one("SELECT user_id, login, role, active, password_hash FROM users "
-                         "WHERE user_id = %s", (user_id,))
 
     def create_session(self, user_id: UUID, token_hash: str, csrf_token_hash: str,
                        expires_at: datetime) -> UUID:
