@@ -29,7 +29,11 @@ def save(name, results, blocked, **details):
 
 def junit():
     # Диагностика исключений может содержать параметры подключений и ответы HTTP.
-    root = ET.parse(TEMP / "pytest.xml").getroot()
+    try:
+        root = ET.parse(TEMP / "pytest.xml").getroot()
+    except (OSError, ET.ParseError):
+        # Журнал pytest содержит такие же данные, поэтому в вывод не переносится.
+        sys.exit("pytest не сформировал JUnit-отчёт: см. шаг запуска тестов")
     for node in root.iter():
         node.text = node.tail = None
         for key in list(node.attrib):
@@ -69,7 +73,11 @@ def leaks():
     # Даже с --redact не переносим Match, Secret, автора и текст коммита.
     rows = []
     for mode in ("git", "dir"):
-        for finding in read(mode + ".json") or []:
+        try:
+            findings = read(mode + ".json") or []
+        except FileNotFoundError:
+            sys.exit(f"Gitleaks не записал отчёт {mode}.json: сканер не выполнился")
+        for finding in findings:
             rows.append({"scan": mode, "rule": finding["RuleID"], "line": finding["StartLine"],
                          "commit": finding.get("Commit", ""), "file": finding["File"]})
     save("gitleaks", rows, bool(rows))

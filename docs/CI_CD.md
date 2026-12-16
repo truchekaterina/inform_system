@@ -70,6 +70,46 @@ Filter, Worker, Registry и PostgreSQL получили статус healthy. С
   Для выпуска нужен новый запуск Actions по новой ревизии. Повтор старого запуска
   использует прежний Dockerfile.
 
+## Проверка 16–17 декабря 2026
+
+[Запуск 49908135888](https://github.com/truchekaterina/inform_system/actions/runs/49908135888)
+на 1afd998 прошёл quality, все три задания security, сборку обоих образов, стенд, HTTP,
+пассивный ZAP и Chromium. Публикацию остановил порог PostgreSQL: Trivy обнаружил одну
+HIGH в `krb5-libs` 1.22.3-r0 (CVE-2026-137717, исправление 1.22.4-r0), а также 5 MEDIUM
+и 1 UNKNOWN в том же пакете. Все семь записей имели версию исправления. Исключения
+сканера не добавлялись.
+
+Два предыдущих запуска упали по другим причинам.
+
+- [49884058109](https://github.com/truchekaterina/inform_system/actions/runs/49884058109)
+  на 28aa722: `validate.sh` ожидал в Compose `MODEL_TYPE=qwen`, а общая переменная
+  окружения workflow подставляла `template`. В 1afd998 модель в Compose закреплена,
+  переменная `template` задана только шагу pytest, а проверки `validate.sh` печатают
+  имя поля, ожидание и фактическое значение вместо голого AssertionError.
+- [49898650826](https://github.com/truchekaterina/inform_system/actions/runs/49898650826)
+  на 1afd998: Docker Hub вернул 401 при выдаче анонимного токена. Одновременно не удалось
+  получить `postgres:15-alpine` в quality и образ gitleaks в security. Повторный запуск
+  того же коммита прошёл оба шага. Теперь при отсутствии отчёта задание gitleaks пишет
+  «отчёт не сформирован, проверка не выполнена» и до пяти строк ошибки запуска
+  контейнера, а `check.py` объясняет, что файл отчёта не записан, вместо трассировки
+  FileNotFoundError. Такой сбой не считается чистым отчётом.
+
+### Обновление базы PostgreSQL 17 декабря 2026
+
+Прежний digest `postgres:15-alpine@sha256:d8b7ec83…` (Alpine 3.25.0) содержал
+`krb5-libs` 1.22.3-r0. Digest заменён на `postgres:15-alpine@sha256:2e7e6344…`
+(Alpine 3.25.1) с `krb5-libs` 1.22.4-r0; PostgreSQL в обоих случаях 15.20.
+Штатные сценарии новой базы (`docker-entrypoint.sh`, `docker-enforce-initdb.sh`,
+`docker-ensure-initdb.sh`) вызывают gosu, поэтому замена на su-exec применяется
+ко всем `/usr/local/bin/docker-*.sh`. Сборка проверяет отсутствие оставшихся вызовов
+gosu и работу su-exec по UID.
+
+Локально 17 декабря 2026 года собрана база с новым digest и проверена тем же закреплённым
+Trivy 0.69.3 (`aquasec/trivy@sha256:bcc376de…`) по архиву docker save. Совпадений нет:
+Critical 0, High 0, Medium 0, Low 0, Unknown 0. Порог High/Critical не менялся,
+`.trivyignore` не добавлялся. Для Alpine 3.25 сканер по-прежнему не знает срок поддержки;
+проверяйте его отдельно.
+
 ## Два образа для выпуска
 
 | Образ | Назначение | Проверки |

@@ -20,6 +20,12 @@ case "$1" in
         zricethezav/gitleaks@sha256:cdbb7c955abce02001a9f6c9f602fb195b7fadc1e812065883f695d1eeaba854 \
         "$mode" --config /repo/ci/gitleaks.toml --redact=100 --report-path "/out/$mode.json" \
         "${opts[@]}" . >"$tmp/$mode.log" 2>&1 || result=$?
+      # Код 1 означает находки, но отчёт при этом записан. Пустой отчёт — сбой запуска.
+      if [[ ! -s $tmp/$mode.json ]]; then
+        echo "Gitleaks ($mode): отчёт не сформирован, проверка не выполнена" >&2
+        grep -aE '^(docker|Unable to|Error|level=(error|fatal))' "$tmp/$mode.log" | head -n 5 >&2 || true
+        exit 1
+      fi
     done
     python ci/check.py gitleaks
     exit "$result"
