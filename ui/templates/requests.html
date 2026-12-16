@@ -1,13 +1,13 @@
 {% extends "base.html" %}
-{% from "labels.html" import topic %}
+{% from "labels.html" import topic, question_text %}
 {% block content %}
 <section class="card">
 <h1>Обращения сотрудников</h1>
-<p class="hint">Сначала последние обращения. Чувствительные вопросы скрыты.</p>
+<p class="hint">Сначала последние обращения. Текст вопросов доступен только специалистам ИБ в этом разделе.</p>
 <table><thead><tr><th>Время (UTC)</th><th>Тема</th><th>Решение</th><th>Вопрос</th></tr></thead>
 <tbody>{% for item in items %}<tr><td>{{ item.created_at.strftime('%d.%m.%Y %H:%M') }}</td><td>{{ topic(item.topic_id) }}</td>
 <td>{{ {'refused':'Отказ','pass':'Ответ','generating':'Обработка','technical_error':'Ошибка'}.get(item.decision,item.decision) }}</td>
-<td>{{ item.question }}</td></tr>{% else %}<tr><td colspan="4">Обращений пока нет.</td></tr>{% endfor %}</tbody></table>
+<td>{{ question_text(item.question) }}</td></tr>{% else %}<tr><td colspan="4">Обращений пока нет.</td></tr>{% endfor %}</tbody></table>
 <nav class="pager">
   {% if offset %}<a href="?offset={{ [0,offset-limit]|max }}">Назад</a>{% endif %}
   {% if items %}{{ offset+1 }}–{{ offset+items|length }}{% endif %}

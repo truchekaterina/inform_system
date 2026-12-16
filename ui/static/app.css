@@ -218,3 +218,4 @@ dd { margin:0; overflow-wrap:anywhere; }
   .summary-strip { font-size:.83rem; }
   .summary-strip strong { font-size:1.55rem; }
 }
+.question-text { white-space: pre-wrap; overflow-wrap: anywhere; }

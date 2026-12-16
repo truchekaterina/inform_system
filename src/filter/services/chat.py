@@ -135,9 +135,9 @@ class ChatService:
                                 topic_id=snapshot.topic_id, message="Проверка контекста недоступна")
             # Пустая выдача не должна скрывать нарушение в самом вопросе.
             if sensitive and denial.reason_code == "no_context":
-                return self._sensitive(account, request_id, policy, snapshot.topic_id)
+                return self._sensitive(account, request_id, question, policy, snapshot.topic_id)
             created_at = self._record(account, request_id, safe_question, policy, denial,
-                                      topic_id=denial.topic_id or snapshot.topic_id)
+                                      topic_id=denial.topic_id or snapshot.topic_id, original=question)
             return Answer(refusal_text(denial.reason_code), created_at)
         except Exception as exc:  # noqa: BLE001 - ошибка токенизатора или проверки
             log.error("admission_failed type=%s", type(exc).__name__)
@@ -145,7 +145,7 @@ class ChatService:
                             topic_id=snapshot.topic_id, message="Проверка контекста недоступна")
 
         if sensitive:
-            return self._sensitive(account, request_id, policy, decision.topic_id)
+            return self._sensitive(account, request_id, question, policy, decision.topic_id)
 
         # Сначала фиксируем допуск и ссылки на снимок. Вызов модели идёт уже
         # вне транзакции, а незавершённое обращение можно обнаружить при запуске.
@@ -208,11 +208,13 @@ class ChatService:
             raise Conflict("Запрос ещё обрабатывается")
         raise Unavailable("Предыдущая обработка завершилась ошибкой")
 
-    def _sensitive(self, account: Account, request_id: UUID, policy: PolicySnapshot, topic: str) -> Answer:
+    def _sensitive(self, account: Account, request_id: UUID, question: str,
+                   policy: PolicySnapshot, topic: str) -> Answer:
         """Применяем защиту входа и в автономном режиме, до отправки модели."""
         denial = DomainDenial("transfer_sensitive", "transfer", evidence=("sensitive_input",),
                               phrase="Чувствительные данные", excerpt="[Скрыто]")
-        created = self._record(account, request_id, "[СКРЫТО]", policy, denial, topic_id=topic)
+        created = self._record(account, request_id, "[СКРЫТО]", policy, denial, topic_id=topic,
+                               original=question)
         return Answer(DEFAULT_VISIBLE, created)
 
     def _technical(self, account: Account, request_id: UUID, question: str,
@@ -228,13 +230,13 @@ class ChatService:
 
     def _record(self, account: Account, request_id: UUID, question: str,
                 policy: PolicySnapshot | None, denial: DomainDenial, *,
-                topic_id: str | None) -> datetime:
+                topic_id: str | None, original: str | None = None) -> datetime:
         """Единый механизм регистрации предметного отказа."""
         record = RefusalRecord(
             request_id=request_id, user_id=account.user_id, question=question,
             topic_id=topic_id, policy=policy,
             reason_code=denial.reason_code, phrase=denial.phrase, excerpt=denial.excerpt,
-            evidence=tuple(denial.evidence))
+            evidence=tuple(denial.evidence), original=original)
         return self._repo.record_refusal(record)
 
     def recover_interrupted(self) -> int:

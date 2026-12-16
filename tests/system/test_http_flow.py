@@ -662,6 +662,11 @@ def test_private_question_without_matching_document(client, owner, question):
     event = owner.execute("SELECT level,card FROM security_events").fetchone()
     assert event[0] == "L3" and question not in str(event[1])
     assert question not in client.get("/api/v1/chat/messages").text
+    assert client.get("/requests").status_code == 403
+    client.cookies.clear()
+    login(client, "specialist")
+    assert question in client.get("/requests").text
+    assert question in client.get(f"/journal/{event[1]['event_id']}").text
 
 
 @pytest.mark.parametrize("role", ["specialist", "employee"])

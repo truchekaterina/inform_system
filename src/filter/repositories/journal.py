@@ -107,14 +107,12 @@ class JournalRepository:
         with self._db.transaction(readonly=True) as conn:
             with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(
-                    _MESSAGE_SELECT + "ORDER BY created_at DESC, request_id DESC LIMIT %s OFFSET %s",
+                    "SELECT m.request_id, m.created_at, m.topic_id, m.decision, "
+                    "coalesce(q.original, m.question) AS question, m.visible_text "
+                    "FROM messages m LEFT JOIN specialist_questions q USING(request_id) "
+                    "ORDER BY m.created_at DESC, m.request_id DESC LIMIT %s OFFSET %s",
                     (limit, offset))
-                rows = cur.fetchall()
-                # Исторические сообщения старых версий могут содержать исходный ввод.
-                for row in rows:
-                    if sensitive_input(row["question"]):
-                        row["question"] = "[СКРЫТО]"
-                return [JournalItem(**row) for row in rows]
+                return [JournalItem(**row) for row in cur.fetchall()]
 
     def own_messages(self, user_id: UUID, *, limit: int = 50,
                      offset: int = 0) -> tuple[list[JournalItem], int]:
@@ -199,6 +197,8 @@ class JournalRepository:
                     "SELECT e.event_id, e.request_id, e.user_id, e.created_at, e.stage, "
                     "e.reason_code, e.level, e.topic_id, e.payload_hash, e.card, "
                     "(SELECT login FROM users WHERE user_id = e.user_id) AS employee, "
+                    "(SELECT original FROM specialist_questions WHERE request_id=e.request_id) "
+                    "AS original_question, "
                     "o.state AS delivery_state, o.attempt_count, o.delivered_at, o.last_error, "
                     "u.login AS responsible, r.specialist_id, r.started_at, r.closed_at, "
                     "r.comment, r.result, p.n, p.t_seconds, " + _REVIEW_STATUS + " AS review_status, "

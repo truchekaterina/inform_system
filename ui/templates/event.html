@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "labels.html" import reason, badge, stages, reviews, results, evidence, outcomes, risk, topic %}
+{% from "labels.html" import reason, badge, stages, reviews, results, evidence, outcomes, risk, topic, question_text %}
 {% block content %}
 {% set legacy = 'external_transfer_denied' in card.evidence_refs %}
 <a href="/journal">← Все события</a>
@@ -14,6 +14,8 @@
     <dt>Тема</dt><dd>{{ topic(card.topic_id) }}</dd>
     <dt>Доставка</dt><dd>{{ badge(event.delivery_state) }}</dd>
   </dl>
+  <h2>Вопрос сотрудника</h2>
+  <div class="excerpt">{{ question_text(event.original_question or card.question) }}</div>
   {% if card.stage == 'phrase' %}
   <h2>Совпадение с правилом</h2>
   <p>{{ card.phrase }}</p><p class="excerpt">{{ card.excerpt }}</p>

@@ -5,7 +5,7 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from hashlib import sha256
 from typing import Any
@@ -54,6 +54,7 @@ class RefusalRecord:
     phrase: str | None = None
     excerpt: str | None = None
     evidence: tuple[str, ...] = ()
+    original: str | None = field(default=None, repr=False)
 
     @property
     def decision(self) -> str:
@@ -62,6 +63,12 @@ class RefusalRecord:
     @property
     def visible_text(self) -> str | None:
         return None if self.reason_code == "technical_error" else refusal_text(self.reason_code)
+
+
+def _store_original(conn: Connection, request_id: UUID, masked: str, original: str | None) -> None:
+    if original is not None and masked != original:
+        conn.execute("INSERT INTO specialist_questions (request_id, original) VALUES (%s, %s)",
+                     (request_id, original))
 
 
 class ChatRepository:
@@ -131,6 +138,7 @@ class ChatRepository:
                     (decision.request_id, user_id, decision.topic_id,
                      decision.policy_version_id, question, decision.context_hash,
                      Jsonb(dict(decision.snapshot_refs))))
+                _store_original(conn, decision.request_id, question, decision.question)
         except psycopg.errors.UniqueViolation:
             raise Conflict("Повторный идентификатор запроса") from None
 
@@ -275,6 +283,7 @@ class ChatRepository:
                 # Ошибка любой записи откатит все изменения. Возврат из блока завершает
                 # транзакцию до выдачи отказа, сетевой доставки здесь нет.
                 created_at = self._write(conn, record, card, event_id, now)
+                _store_original(conn, record.request_id, record.question, record.original)
                 if record.reason_code == "output_blocked":
                     self._audit_output_blocked(conn, record.request_id)
                 return created_at

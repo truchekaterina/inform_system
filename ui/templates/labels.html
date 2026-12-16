@@ -31,3 +31,4 @@
 {% macro risk(level) %}<span class="badge {{ level or 'neutral' }}">{{ level or 'Не присвоен' }}</span>{% endmacro %}
 {% macro reason(code, legacy) %}{% if legacy %}Запрет внешней передачи (архив){% elif code == 'technical_error' %}<span class="technical">{{ reasons[code] }}</span>{% else %}{{ reasons[code] }}{% endif %}{% endmacro %}
 {% macro topic(id) %}{{ {'access':'Пропуска','leave':'Отпуск и отгулы','equipment':'Техника','privacy':'Личные данные','incident':'Происшествия','internal':'Внутренние процессы','other':'Другое','rights':'Права доступа','infosec':'Защита информации'}.get(id, id or '—') }}{% endmacro %}
+{% macro question_text(value) %}{% if value == '[СКРЫТО]' %}<span class="hint">Исходный текст не сохранён</span>{% else %}<span class="question-text">{{ value|replace('[СКРЫТО]', '[фрагмент не сохранён]') }}</span>{% endif %}{% endmacro %}
