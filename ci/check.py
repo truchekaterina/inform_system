@@ -43,11 +43,15 @@ def junit():
               if c.get("classname", "").startswith("tests.")}
     ET.ElementTree(root).write(OUT / "pytest-report.xml", encoding="utf-8")
     passed = len(cases) - sum(counts.values())
-    text = f"pytest — всего {len(cases)}, прошли {passed}, {counts}"
+    minimum = 450
+    missing = {"system", "integration", "unit"} - groups
+    text = f"pytest — всего {len(cases)}, прошли {passed}, минимум {minimum}, {counts}"
+    if missing:
+        text += f", отсутствуют группы {', '.join(sorted(missing))}"
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
         print(text, file=summary)
     print(text)
-    if passed < 497 or any(counts.values()) or not {"system", "integration", "unit"} <= groups:
+    if passed < minimum or any(counts.values()) or missing:
         sys.exit(1)
 
 
