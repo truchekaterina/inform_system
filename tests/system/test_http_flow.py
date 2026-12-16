@@ -586,6 +586,7 @@ def test_specialist_review_is_separate_and_audited(client, owner):
     page = client.get(f"/journal/{event}").text
     assert "Повышенный риск" in page and "Проверка фраз" in page and "Порог достигнут" in page
     assert "Взять в работу" in page and str(card["user_id"]) in page
+    assert f'/journal/{event}' in client.get("/monitor").text
     assert change(start).status_code == 200
     assert change(start).status_code == 409
     counts = client.get("/api/v1/journal/summary?level=L4&review=working").json()
@@ -666,6 +667,8 @@ def test_private_question_without_matching_document(client, owner, question):
 @pytest.mark.parametrize("role", ["specialist", "employee"])
 def test_management_routes_removed(client, role):
     headers = {**ORIGIN, "X-CSRF-Token": login(client, role)}
+    requests = client.get("/requests")
+    assert requests.status_code == (200 if role == "specialist" else 403)
     monitor = client.get("/monitor")
     if role == "specialist":
         assert monitor.status_code == 200 and "Состояние компонентов" in monitor.text

@@ -259,9 +259,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
 
 function setupJournal() {
-  const list = document.getElementById("event-list");
+  const list = document.getElementById("event-list") || document.getElementById("monitor-data");
   if (!list) return;
   const status = document.getElementById("refresh-status");
+  const delay = list.id === "monitor-data" ? 60000 : 15000;
   // Обновляем только серверную выборку по текущему URL. Форма фильтров,
   // в том числе ещё не отправленные изменения, остаётся на месте.
   async function refresh() {
@@ -276,20 +277,20 @@ function setupJournal() {
       }
       if (!response.ok) throw new Error();
       const page = new DOMParser().parseFromString(await response.text(), "text/html");
-      const next = page.getElementById("event-list");
+      const next = page.getElementById(list.id);
       if (!next) throw new Error();
       if (!list.contains(document.activeElement)) {
         list.replaceChildren(...next.childNodes);
         status.textContent = "Обновлено в " + new Date().toLocaleTimeString("ru-RU");
       }
     } catch {
-      status.textContent = "Не удалось обновить журнал. Показаны предыдущие данные.";
+      status.textContent = "Не удалось обновить страницу. Показаны предыдущие данные.";
     } finally {
       clearTimeout(timer);
-      setTimeout(refresh, 15000);
+      setTimeout(refresh, delay);
     }
   }
-  setTimeout(refresh, 15000);
+  setTimeout(refresh, delay);
 }
 
 function setupReview() {

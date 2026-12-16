@@ -1,17 +1,74 @@
 {% extends "base.html" %}
+{% from "labels.html" import reason, risk, topic %}
 {% block content %}
-{# Сводка готовности компонентов без текста сообщений и карточек. #}<section class="card">
-  <div class="heading"><h1>Состояние компонентов</h1></div>
-  <dl>
-    <dt>Процесс Filter</dt><dd>Отвечает</dd>
-    <dt>Семантический поиск</dt><dd>{{ 'Готов' if ready else 'Готовность не подтверждена' }}</dd>
-    <dt>База Filter</dt><dd>Запрос выполнен</dd>
-    <dt>Worker</dt><dd>{% if heartbeat_age is none %}Нет сигнала{% else %}{{ 'Сигнал устарел' if heartbeat_age > 45 else 'На связи' }} · {{ heartbeat_age }} с назад{% endif %}</dd>
-    <dt>Старейшее ожидание</dt><dd>{{ pending_age ~ ' с' if pending_age is not none else 'Очередь свободна' }}</dd>
-    <dt>Последний сбой (UTC)</dt><dd>{{ last_error or 'Нет зарегистрированных сбоев' }}</dd>
-    <dt>Registry</dt><dd>{{ 'Доступен' if registry else 'Связь не подтверждена' }}</dd>
-    <dt>Ожидают доставки</dt><dd>{{ outbox.get('pending',0) }}</dd>
-    <dt>Ошибки доставки</dt><dd>{{ outbox.get('failed',0) }}</dd>
-  </dl>
-</section>
+<header class="section-title">
+  <h1>Мониторинг</h1>
+  <span id="refresh-status" role="status" class="hint">Обновление раз в минуту</span>
+</header>
+<div id="monitor-data">
+  <section class="summary-strip card" aria-label="Последние 24 часа">
+    {% for label,value,kind in [('Обращения',activity|sum(attribute='total'),''),('Отказы',activity|sum(attribute='refused'),''),
+      ('Высокий риск · L3',levels.get('L3',0),'high'),('Приоритетные · L4',levels.get('L4',0),'urgent')] %}
+    <div><span>{{ label }}</span><strong class="{{ kind if value else '' }}">{{ value }}</strong><small>за 24 часа</small></div>
+    {% endfor %}
+  </section>
+  <div class="split">
+    <section class="card">
+      <div class="section-title"><h2>Ожидают рассмотрения · {{ total }}</h2>
+        <a href="/journal?review=new">Все новые →</a></div>
+      {% if total %}<small>За всё время · сначала L4</small>{% endif %}
+      {% for e in pending %}
+      <a class="queue-item" href="/journal/{{ e.event_id }}">
+        {{ risk(e.level) }}<span>{{ reason(e.reason_code,e.legacy_transfer) }}
+          <small>{{ topic(e.topic_id) }} · {{ e.created_at.strftime('%d.%m, %H:%M') }} UTC</small>
+        </span><span aria-hidden="true">→</span>
+      </a>
+      {% else %}<p class="empty">Новых событий для проверки нет</p>{% endfor %}
+      <a class="work-link" href="/journal?review=working">Открыть события в работе →</a>
+    </section>
+    <section class="card health">
+      <h2>Состояние компонентов</h2>
+      {% for name,ok,good,bad in [
+        ('Поиск по документам',ready,'Готов','Не готов'),
+        ('Реестр',registry,'На связи','Нет связи'),
+        ('Служба доставки',heartbeat_age is not none and heartbeat_age <= 45,'На связи','Нет сигнала')] %}
+      <div><span>{{ name }}</span><span class="{{ 'ok' if ok else 'urgent' }}">{{ good if ok else bad }}</span></div>
+      {% endfor %}
+      <div><a href="/journal?state=pending">В очереди</a><strong>{{ outbox.get('pending',0) }}</strong></div>
+      <div><a href="/journal?state=failed">Ошибки доставки</a><strong class="{{ 'urgent' if outbox.get('failed') }}">{{ outbox.get('failed',0) }}</strong></div>
+      {% if pending_age is not none %}<small>Самое долгое ожидание · {{ pending_age }} с</small>{% endif %}
+      {% if last_error %}<small>Последний сбой · {{ last_error.strftime('%d.%m, %H:%M') }} UTC</small>{% endif %}
+    </section>
+  </div>
+  <div class="split">
+    <section class="card">
+      <div class="section-title"><h2>Обращения за сутки</h2><small>По 3 часа · UTC</small></div>
+      {% set peak = activity|map(attribute='total')|max %}
+      {% if peak %}
+      <div class="bars">
+        {% for slot in activity %}
+        {% set label = slot.start.strftime('%H:%M') %}
+        <div><b>{{ slot.total }}</b>
+          <svg width="100%" height="82" role="img" aria-label="С {{ label }} UTC · обращений {{ slot.total }}, отказов {{ slot.refused }}">
+            <title>С {{ label }} · обращений {{ slot.total }}, отказов {{ slot.refused }}</title>
+            {% for value,color in [(slot.total,'#3774bd'),(slot.refused,'#d67821')] %}
+            {% set h = 80 * value / peak %}
+            <rect x="18%" y="{{ 80-h }}" width="64%" height="{{ h }}" rx="2" fill="{{ color }}"/>
+            {% endfor %}
+          </svg>
+          <small>{{ label }}</small>
+        </div>
+        {% endfor %}
+      </div>
+      <small class="legend">Без отказа <span>Отказы</span></small>
+      {% else %}<p class="empty">За последние сутки обращений нет</p>{% endif %}
+    </section>
+    <section class="card">
+      <h2>Частые причины событий за сутки</h2>
+      {% for code,count in reasons %}
+      <div class="reason-line"><span>{{ reason(code,false) }}</span><strong>{{ count }}</strong></div>
+      {% else %}<p class="empty">За последние сутки событий нет</p>{% endfor %}
+    </section>
+  </div>
+</div>
 {% endblock %}

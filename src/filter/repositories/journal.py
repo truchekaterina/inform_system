@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -102,12 +102,13 @@ class JournalRepository:
     def __init__(self, db: Database) -> None:
         self._db = db
 
-    def messages(self, limit: int) -> list[JournalItem]:
+    def messages(self, limit: int, offset: int = 0) -> list[JournalItem]:
         """Читает последние обращения разных пользователей для защищённого журнала."""
         with self._db.transaction(readonly=True) as conn:
             with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(
-                    _MESSAGE_SELECT + "ORDER BY created_at DESC, request_id DESC LIMIT %s", (limit,))
+                    _MESSAGE_SELECT + "ORDER BY created_at DESC, request_id DESC LIMIT %s OFFSET %s",
+                    (limit, offset))
                 rows = cur.fetchall()
                 # Исторические сообщения старых версий могут содержать исходный ввод.
                 for row in rows:
@@ -197,6 +198,7 @@ class JournalRepository:
                 cur.execute(
                     "SELECT e.event_id, e.request_id, e.user_id, e.created_at, e.stage, "
                     "e.reason_code, e.level, e.topic_id, e.payload_hash, e.card, "
+                    "(SELECT login FROM users WHERE user_id = e.user_id) AS employee, "
                     "o.state AS delivery_state, o.attempt_count, o.delivered_at, o.last_error, "
                     "u.login AS responsible, r.specialist_id, r.started_at, r.closed_at, "
                     "r.comment, r.result, p.n, p.t_seconds, " + _REVIEW_STATUS + " AS review_status, "
@@ -267,6 +269,23 @@ class JournalRepository:
             return conn.execute("SELECT max(created_at) FROM audit_events "
                                 "WHERE action='delivery.inspect' AND target_id=%s",
                                 (str(event_id),)).fetchone()[0]
+
+    def activity(self, now: datetime) -> list[dict]:
+        """Восемь трёхчасовых интервалов за последние сутки, включая пустые."""
+        start = now - timedelta(days=1)
+        with self._db.transaction(readonly=True) as conn:
+            rows = conn.execute(
+                "SELECT floor(extract(epoch FROM (created_at - %s::timestamptz)) / 10800)::int, "
+                "count(*), count(*) FILTER (WHERE decision='refused') FROM messages "
+                "WHERE created_at >= %s AND created_at < %s GROUP BY 1", (start, start, now)
+            ).fetchall()
+        counts = {slot: (total, refused) for slot, total, refused in rows}
+        activity = []
+        for i in range(8):
+            total, refused = counts.get(i, (0, 0))
+            activity.append({"start": start + timedelta(hours=3 * i),
+                             "total": total, "refused": refused})
+        return activity
 
     def monitoring(self, since: datetime) -> dict[str, Any]:
         """Агрегирует обращения и отказы с указанного времени без текстов карточек."""

@@ -44,14 +44,13 @@ def journal_page(request: Request, limit: int = Query(15, ge=1, le=100),
                  sort: Literal["new", "old"] = "new",
                  session: Session = Depends(journal_session),
                  core: Core = Depends(get_core)):
-    """Загружает обращения и отдельную страницу событий с фильтрами и сортировкой."""
-    items = core.journal.messages(limit)
+    """Загружает события с фильтрами и сортировкой."""
     filters = EventFilters(search=search.strip(), level=level or None, state=state or None,
                            review=review or None)
     events, total = core.journal.events(filters, limit, offset, oldest=sort == "old")
     return request.app.state.templates.TemplateResponse(
         request=request, name="journal.html",
-        context={"title": "Журнал", "account": session.account, "items": items,
+        context={"title": "Инциденты", "account": session.account,
                  "events": events, "total": total, "offset": offset, "limit": limit,
                  "counts": core.journal.summary(filters), "filters": filters, "sort": sort})
 
@@ -173,13 +172,31 @@ def delivery_api(event_id: UUID, session: Session = Depends(journal_session),
             "attempts": detail["attempts"]}
 
 
+@router.get("/requests", response_class=HTMLResponse, dependencies=[Depends(require_page_csrf)])
+def requests_page(request: Request, offset: int = Query(0, ge=0, le=1000000),
+                  session: Session = Depends(journal_session), core: Core = Depends(get_core)):
+    limit = 25
+    items = core.journal.messages(limit + 1, offset)
+    return request.app.state.templates.TemplateResponse(
+        request=request, name="requests.html",
+        context={"title": "Обращения", "account": session.account, "items": items[:limit],
+                 "offset": offset, "limit": limit, "has_more": len(items) > limit})
+
+
 @router.get("/monitor", response_class=HTMLResponse, dependencies=[Depends(require_page_csrf)])
 def monitor_page(request: Request, session: Session = Depends(journal_session),
                  core: Core = Depends(get_core)):
     """Показывает готовность поиска и состояние доставки специалисту ИБ."""
+    now = utcnow()
+    activity = core.journal.activity(now)
+    counts = core.journal.summary(EventFilters(date_from=now - timedelta(days=1), before=now))
+    pending, total = core.journal.events(EventFilters(review="new"), 4, 0)
     return request.app.state.templates.TemplateResponse(
         request=request, name="monitor.html",
         context={"title": "Мониторинг", "account": session.account,
+                 "activity": activity, "levels": counts["counts_by_level"],
+                 "reasons": sorted(counts["counts_by_reason"].items(), key=lambda pair: -pair[1])[:4],
+                 "pending": pending, "total": total,
                  "ready": filter_ready(core.settings, core.filter_db),
                  "registry": registry_ready(core.settings),
                  "outbox": core.delivery.outbox_counts(), **core.delivery.delivery_health()})

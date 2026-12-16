@@ -30,3 +30,4 @@
 {% set outcomes = {'started':'Начата','ack_verified':'Подтверждена','temporary_error':'Временная ошибка','permanent_error':'Неустранимая ошибка','invalid_ack':'Некорректное подтверждение','interrupted':'Прервана'} %}
 {% macro risk(level) %}<span class="badge {{ level or 'neutral' }}">{{ level or 'Не присвоен' }}</span>{% endmacro %}
 {% macro reason(code, legacy) %}{% if legacy %}Запрет внешней передачи (архив){% elif code == 'technical_error' %}<span class="technical">{{ reasons[code] }}</span>{% else %}{{ reasons[code] }}{% endif %}{% endmacro %}
+{% macro topic(id) %}{{ {'access':'Пропуска','leave':'Отпуск и отгулы','equipment':'Техника','privacy':'Личные данные','incident':'Происшествия','internal':'Внутренние процессы','other':'Другое','rights':'Права доступа','infosec':'Защита информации'}.get(id, id or '—') }}{% endmacro %}
