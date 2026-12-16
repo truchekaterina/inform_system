@@ -1,27 +1,52 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
-for key in POSTGRES MIGRATION_OWNER FILTER_API FILTER_WORKER FILTER_OPERATOR REGISTRY_SERVICE; do
-  export "${key}_PASSWORD=$(openssl rand -hex 24)"
+unset COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES COMPOSE_PATH_SEPARATOR ASTRA_VOLUME
+export COMPOSE_DISABLE_ENV_FILE=1
+for key in POSTGRES MIGRATION_OWNER FILTER_API FILTER_WORKER FILTER_OPERATOR REGISTRY_SERVICE BOOTSTRAP_SPECIALIST BOOTSTRAP_EMPLOYEE; do
+  password=$(openssl rand -hex 24)
+  export "${key}_PASSWORD=$password"
 done
+
+# Only compare public fields. Never print the rendered environment.
 docker compose -f compose.yaml --profile tools config --format json | python -c '
 import json,sys
 cfg=json.load(sys.stdin)
-assert all(n["internal"] for n in cfg["networks"].values())
-assert len(cfg["services"]) == 7
+
+def expect(field, actual, expected):
+    if actual != expected:
+        raise SystemExit(f"{field}: ожидалось {expected!r}, получено {actual!r}")
+
+expect("project", cfg.get("name"), "vr-astra")
+expect("pgdata", cfg["volumes"]["pgdata"]["name"], "vr-astra-pgdata")
+for name,net in cfg["networks"].items():
+    expect(name+".internal", net.get("internal"), True)
+expect("services", sorted(cfg["services"]), ["cli","filter","migrate","postgres","provision","registry","worker"])
 for name,s in cfg["services"].items():
-    assert s["pull_policy"]=="never" and "build" not in s and not s.get("ports")
-    assert s["image"] in ("vr-app:5-qwen","vr-db:15-astra")
-    assert not any(k.startswith("DEEPSEEK") for k in s["environment"])
+    expect(name+".pull_policy", s.get("pull_policy"), "never")
+    expect(name+".build", "build" in s, False)
+    expect(name+".ports", bool(s.get("ports")), False)
+    expect(name+".image", s.get("image"), "vr-db:15-astra" if name in ("postgres","provision") else "vr-app:5-qwen")
+    expect(name+".swap", s.get("memswap_limit"), s["mem_limit"])
+    env=s["environment"]
+    expect(name+".DEEPSEEK", any(k.startswith("DEEPSEEK") for k in env), False)
     if name=="filter":
-        assert int(s["mem_limit"])==int(s["memswap_limit"])==1536*1024*1024
-        assert any(v["target"]=="/app/models/qwen" and v["read_only"] for v in s["volumes"])
-        assert s["environment"]["MODEL_TYPE"]=="qwen"
-        assert s["environment"]["ASTRA_OFFLINE"]=="1"
+        for key in ("mem_limit","memswap_limit"):
+            expect(name+"."+key, str(s.get(key)), str(1536*1024*1024))
+        for model in ("qwen","e5"):
+            expect(name+"."+model+".read_only", any(v["target"]=="/app/models/"+model and v.get("read_only") for v in s["volumes"]), True)
+        expect(name+".MODEL_TYPE", env.get("MODEL_TYPE"), "qwen")
+        expect(name+".ASTRA_OFFLINE", env.get("ASTRA_OFFLINE"), "1")
 '
 python -m json.tool local-llm.json >/dev/null
-grep -qF 'apk --repositories-file /dev/null --no-network add /native/apk/*.apk' app.Dockerfile
-grep -qF 'COPY --from=native /generate /usr/local/bin/vr-generate' app.Dockerfile
-if grep -Ei 'https?://|apk add|apt-get|git clone|curl |wget |^ADD |^# syntax' *.Dockerfile; then exit 1; fi
-grep -q -- '--no-index' app.Dockerfile
-grep -q -- '--network none --no-cache --pull=false' manage.sh
+require_line(){
+  grep -qF -- "$1" "$2" || { echo "$2: отсутствует $1" >&2; exit 1; }
+}
+require_line 'apk --repositories-file /dev/null --no-network add /native/apk/*.apk' app.Dockerfile
+require_line 'COPY --from=native /generate /usr/local/bin/vr-generate' app.Dockerfile
+if grep -Eil 'https?://|apk add|apt-get|git clone|curl |wget |^ADD |^# syntax' *.Dockerfile; then
+  echo "Обнаружена внешняя зависимость сборки" >&2
+  exit 1
+fi
+require_line '--no-index' app.Dockerfile
+require_line '--network none --no-cache --pull=false' manage.sh

@@ -5,6 +5,8 @@ x-app: &app
   restart: unless-stopped
   pull_policy: never
   init: true
+  mem_limit: 1536m
+  memswap_limit: 1536m
   read_only: true
   tmpfs:
     - /tmp
@@ -19,6 +21,8 @@ x-app: &app
 services:
   postgres:
     pull_policy: never
+    mem_limit: 768m
+    memswap_limit: 768m
     image: &database-image vr-db:15-astra
     restart: unless-stopped
     user: "0:0"
@@ -59,8 +63,6 @@ services:
 
   filter:
     <<: *app
-    mem_limit: 1536m
-    memswap_limit: 1536m
     volumes:
       - ./models/qwen:/app/models/qwen:ro
       - ./models/e5:/app/models/e5:ro
@@ -83,9 +85,11 @@ services:
       ASTRA_OFFLINE: "1"
       APP_ENV: local
       APP_ORIGIN: https://localhost:8443
+      TOKENIZERS_PARALLELISM: "false"
+      RAYON_NUM_THREADS: "1"
       MALLOC_ARENA_MAX: "2"
       MALLOC_TRIM_THRESHOLD_: "65536"
-      MODEL_TYPE: ${MODEL_TYPE-qwen}
+      MODEL_TYPE: qwen
       HOST: 0.0.0.0
       PORT: "8443"
       DATABASE_URL_FILTER: host=postgres port=5432 dbname=filter_db user=filter_api sslmode=verify-full sslrootcert=/run/secrets/ca.pem
@@ -187,6 +191,8 @@ services:
 
   provision:
     pull_policy: never
+    mem_limit: 256m
+    memswap_limit: 256m
     image: *database-image
     profiles: ["tools"]
     restart: "no"

@@ -8,7 +8,6 @@ permissions:
   contents: read
 
 env:
-  MODEL_TYPE: template
   COMPOSE_FILE: compose.yaml:ci/compose.yaml
   COMPOSE_PROJECT_NAME: ci-${{ github.run_id }}-${{ github.run_attempt }}
   DB_IMAGE: pg15-vector087:${{ github.sha }}
@@ -36,7 +35,7 @@ jobs:
           python -m pip install ruff==0.17.7
           ruff check .
           for file in deploy/offline/*.sh; do bash -n "$file"; done
-          bash deploy/offline/validate.sh
+          MODEL_TYPE=template bash deploy/offline/validate.sh
           python -m compileall -q src scripts ci tests
           for file in ui/static/*.js ci/e2e.cjs; do node --check "$file"; done
           python - <<'PY'
@@ -51,12 +50,14 @@ jobs:
       - name: Проверка модели и контрольных сумм
         run: python -m src.filter.adapters.e5
       - name: Полный pytest с E5 и проверкой числа испытаний
+        env:
+          MODEL_TYPE: template
         run: |
           # Отдельная тестовая сборка не публикуется. Для выпуска оба архива создаются в image.
           docker build -f deploy/postgres.Dockerfile -t "$DB_IMAGE" .
           bash ci/test.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+        if: always() && hashFiles('reports/pytest-report.xml') != ''
         with:
           name: tests-${{ github.sha }}-${{ github.run_attempt }}
           path: reports/pytest-report.xml

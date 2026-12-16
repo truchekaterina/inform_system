@@ -7,11 +7,15 @@ fail(){ echo "$*" >&2; exit 1; }
 [[ $(uname -m) == x86_64 && -r /etc/astra_version ]] &&
   { grep -Eq '(^| )1\.8\.7(\.|$)' /etc/astra_version ||
     { [[ -r /etc/astra/build_version ]] && grep -Eq '^1\.8\.7(\.|$)' /etc/astra/build_version; }; } || fail "Ожидается Astra SE 1.8.7 x86_64"
-[[ ${MODEL_TYPE-qwen} == qwen ]] || fail "Допускается только qwen"
+# Compose must use the installation files even when called from a CI shell.
+unset MODEL_TYPE ASTRA_OFFLINE COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES \
+  COMPOSE_PATH_SEPARATOR DOCKER_HOST DOCKER_CONTEXT BUILDX_BUILDER DOCKER_DEFAULT_PLATFORM
+export DOCKER_HOST=unix:///var/run/docker.sock
 unset POSTGRES_PASSWORD MIGRATION_OWNER_PASSWORD FILTER_API_PASSWORD FILTER_WORKER_PASSWORD \
  FILTER_OPERATOR_PASSWORD REGISTRY_SERVICE_PASSWORD BOOTSTRAP_SPECIALIST_PASSWORD BOOTSTRAP_EMPLOYEE_PASSWORD
 dc(){ docker compose -p vr-astra -f compose.yaml --env-file state/env "$@"; }
 verify(){
+  [[ -s SHA256SUMS ]] || fail "Нет SHA256SUMS"
   [[ -s models/qwen/qwen2.5-0.5b-instruct-q4_k_m.gguf ]] || fail "Нет модели Qwen GGUF"
   sha256sum --strict --quiet -c SHA256SUMS
   [[ -s models/e5/model.onnx && -s models/e5/tokenizer.json ]] || fail "Нет E5"
@@ -49,6 +53,9 @@ stop(){
 }
 start(){
   ready
+  for image in "$app" "$db"; do
+    docker image inspect "$image" >/dev/null || fail "Нет локального образа $image"
+  done
   dc up -d --wait --wait-timeout 240 --pull never --no-build
   # Internal bridges do not publish Docker ports. Forward encrypted TCP on loopback.
   ip=$(docker inspect -f '{{(index .NetworkSettings.Networks "vr-astra_frontend").IPAddress}}' "$(dc ps -q filter)")
@@ -110,7 +117,22 @@ case ${1:-} in
     start ;;
   start) start ;;
   stop) stop ;;
-  check) dc ps; dc logs --tail 15; dc exec -T filter python scripts/healthcheck.py https://filter:8443/readyz /run/secrets/ca.pem ;;
+  check)
+    ready
+    dc ps
+    for service in postgres registry worker filter; do
+      id=$(dc ps -q "$service")
+      [[ -n $id ]] || fail "$service остановлен"
+      status=$(docker inspect -f '{{.State.Health.Status}}' "$id")
+      [[ $status == healthy ]] || fail "$service: ожидалось healthy, получено $status"
+    done
+    dc exec -T filter python scripts/healthcheck.py https://filter:8443/readyz /run/secrets/ca.pem
+    curl -4 --silent --show-error --fail --noproxy '*' --cacert state/certs/ca.pem https://localhost:8443/readyz ;;
+  logs) dc logs --tail 15 ;;
+  outbox)
+    ready
+    shift
+    dc run --rm --no-deps --pull never cli outbox "$@" ;;
   backup)
     ready
     [[ ! -e ${2:?Укажите новый файл} && ! -L $2 && ! -e $2.sha256 && ! -L $2.sha256 ]] || fail "Файл существует"
@@ -126,5 +148,5 @@ case ${1:-} in
     docker run -i --rm --network none --pull never -v "$new:/data" --entrypoint sh "$db" -ec 'cd /data; tar xf -; test -s PG_VERSION' <"$2"
     echo "$new" >state/volume
     echo "Восстановлен том $new. Исходный том сохранён." ;;
-  *) fail "verify | packages | install | build | start | stop | check | backup FILE | restore FILE CONFIRM" ;;
+  *) fail "verify | packages | install | build | start | stop | check | logs | outbox list | outbox retry --event-id UUID | backup FILE | restore FILE CONFIRM" ;;
 esac
