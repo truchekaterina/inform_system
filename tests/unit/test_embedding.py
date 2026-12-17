@@ -1,6 +1,6 @@
 """Проверки локальной векторизации и ограничений на представление фрагментов."""
 import pytest
-from src.filter.adapters.e5 import validate
+from src.filter.adapters.embedding import validate
 from src.filter.domain.chunking import spans
 from src.filter.services.vector_search import search
 

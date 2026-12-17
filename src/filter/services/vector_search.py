@@ -6,7 +6,8 @@ from uuid import UUID
 
 from src.common.clock import utcnow
 from src.common.db import Database
-from src.filter.adapters.embedding import Encoder, threshold as mode_threshold
+from src.filter.adapters.embedding import Encoder
+from src.filter.adapters.embedding import threshold as mode_threshold
 from src.filter.domain.chunking import spans
 from src.filter.repositories import vectors
 from src.filter.repositories.snapshot import trusted_body

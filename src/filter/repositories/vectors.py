@@ -7,7 +7,8 @@ from uuid import UUID
 
 from psycopg import Connection
 
-from src.filter.adapters.embedding import identity, threshold as mode_threshold, validate
+from src.filter.adapters.embedding import identity, validate
+from src.filter.adapters.embedding import threshold as mode_threshold
 from src.filter.domain.chunking import Candidate, fragment_id
 from src.filter.domain.limits import TOP_K
 

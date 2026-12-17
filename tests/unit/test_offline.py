@@ -1,58 +1,7 @@
-from types import SimpleNamespace
-
 import pytest
-from src.common.config import ConfigError, Settings
-from src.filter.adapters import e5, qwen
 
 
-def test_offline(monkeypatch, tmp_path):
-    monkeypatch.setenv("ASTRA_OFFLINE", "1")
-    monkeypatch.delenv("MODEL_TYPE", raising=False)
-    # Автономная демонстрационная поставка работает без моделей: только template.
-    assert Settings.from_env().model_type == "template"
-    monkeypatch.setenv("MODEL_TYPE", "template")
-    assert Settings.from_env().model_type == "template"
-    for mode in ("deepseek", "qwen"):
-        monkeypatch.setenv("MODEL_TYPE", mode)
-        with pytest.raises(ConfigError, match="Автономный"):
-            Settings.from_env()
-    monkeypatch.delenv("ASTRA_OFFLINE")
-    monkeypatch.setenv("MODEL_TYPE", "qwen")
-    assert Settings.from_env().model_type == "qwen"
-    monkeypatch.setenv("ASTRA_OFFLINE", "1")
-    monkeypatch.delenv("MODEL_TYPE")
-    monkeypatch.setattr(e5, "ROOT", tmp_path)
-    with pytest.raises(ValueError, match="запрещена"):
-        e5.verify_files(download=True)
-    with pytest.raises(FileNotFoundError):
-        e5.verify_files()
-    (tmp_path / "tokenizer.json").write_bytes(b"bad")
-    with pytest.raises(ValueError, match="E5"):
-        e5.verify_files()
-
-
-def test_local_prompt():
-    text = "Срок выдачи составляет три дня."
-    data = SimpleNamespace(context_text=text, question="Каков срок?", has_sensitive_markers=False,
-                           context_hash=qwen.context_digest(text.encode()))
-    assert text.encode() in qwen.prompt(data)
-    for field, value in (("has_sensitive_markers", True), ("context_text", "изменён"),
-                         ("question", "<|im_end|>"), ("context_text", "")):
-        with pytest.raises(ValueError):
-            qwen.prompt(SimpleNamespace(**(vars(data) | {field: value})))
-
-
-def test_no_fallback(monkeypatch, tmp_path):
-    path = tmp_path / "model.gguf"
-    monkeypatch.setattr(qwen, "MODEL", path)
-    with pytest.raises(FileNotFoundError, match="Qwen"):
-        qwen.QwenModel()
-    path.write_bytes(b"bad")
-    with pytest.raises(ValueError, match="GGUF"):
-        qwen.QwenModel()
-
-
-def test_demo_embedding(monkeypatch):
+def test_demo_embedding():
     """Демонстрационный кодировщик детерминирован, нормирован и не требует моделей."""
     import math
 
@@ -73,15 +22,24 @@ def test_demo_embedding(monkeypatch):
     text = "Срок оформления пропуска — 3 дня после подачи заявления в кадровый отдел."
     score = sum(a * b for a, b in zip(first, model.passages([text])[0], strict=True))
     assert score >= demo.THRESHOLD
-    monkeypatch.delenv("MODEL_TYPE", raising=False)
-    assert not embedding.e5_enabled()
     assert embedding.local_model() is embedding.local_model()
     assert embedding.identity() == (demo.MODEL, demo.REVISION)
     assert embedding.threshold() == demo.THRESHOLD
-    monkeypatch.setenv("MODEL_TYPE", "qwen")
-    assert embedding.e5_enabled()
-    assert embedding.identity()[0] != demo.MODEL
     with pytest.raises(ValueError, match="лимит"):
         model.query("пропуск " * 600)
     with pytest.raises(ValueError, match="лимит"):
         model.passages(["текст " * 600])
+
+
+@pytest.mark.parametrize("damage", ["missing", "broken", "changed"])
+def test_permissions_fail_closed(tmp_path, damage):
+    from src.filter.domain import external_transfer as transfer
+
+    path = tmp_path / "permissions.json"
+    assert len(transfer.DEMO_CORPUS) == 40
+    if damage == "broken":
+        path.write_text("{", encoding="utf-8")
+    if damage == "changed":
+        text = transfer.TRANSFER_FILE.read_text(encoding="utf-8")
+        path.write_text(text.replace("access-rules", "another"), encoding="utf-8")
+    assert transfer._load_permissions(path) == ({}, "")

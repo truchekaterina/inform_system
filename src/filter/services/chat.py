@@ -110,8 +110,7 @@ class ChatService:
             return self._replay(existing, question)
 
         try:
-            # Вычисляем вектор до открытия транзакции. При сбое поиск по словам
-            # не подменяет семантический поиск.
+            # Вычисляем вектор до открытия транзакции. При сбое допуск запрещён.
             embedder = local_model()
             query = embedder.query(search_text(question))
             snapshot = self._repo.load(query)
@@ -143,7 +142,7 @@ class ChatService:
             self._technical(account, request_id, safe_question, policy,
                             topic_id=snapshot.topic_id, message="Проверка контекста недоступна")
 
-        if sensitive:
+        if sensitive or safe_question != question:
             return self._sensitive(account, request_id, question, policy, decision.topic_id)
 
         # Сначала фиксируем допуск и ссылки на снимок. Вызов модели идёт уже

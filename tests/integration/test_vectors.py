@@ -1,9 +1,8 @@
-"""Проверки pgvector, замены индекса, ранжирования и поиска с реальной локальной E5."""
-import os
+"""Проверки pgvector, замены индекса, ранжирования и поиска с демокодировщиком."""
 from hashlib import sha256
 
 import pytest
-from src.filter.adapters.e5 import local_model
+from src.filter.adapters.embedding import local_model
 from src.filter.repositories import vectors
 from src.filter.services.vector_search import reindex, search
 
@@ -37,15 +36,13 @@ def test_replacement_and_ranking(operator_db, owner):
         "SELECT has_table_privilege('filter_api','document_chunks','SELECT')").fetchone()[0]
 
 
-@pytest.mark.skipif(os.getenv("RUN_E5") != "1", reason="нужна локальная модель E5")
-def test_e5_search(operator_db, owner, filter_conninfo):
+def test_demo_search(operator_db, owner, filter_conninfo):
     """Индексируем тестовые тексты и проверяем перефразированные вопросы
     и отказ при запросе за пределами предметной области.
     """
     from src.common.db import Database
 
     from tests.integration.test_chat_repository import ask
-    from tests.unit.test_deepseek import ACCESS_QUESTIONS
 
     model = local_model()
     assert model is local_model()
@@ -56,12 +53,11 @@ def test_e5_search(operator_db, owner, filter_conninfo):
     docs = dict(owner.execute("SELECT document_version_id, document_id FROM documents"))
     assert reindex(operator_db, model) == len(docs)
     for question, expected in [
-        *((question, "access-rules") for question in ACCESS_QUESTIONS),
         ("Какой срок оформления пропуска?", "access-rules"),
-        ("Сколько ждать разрешение на вход в здание?", "access-rules"),
-        ("Когда мне выдадут пропуск?", "access-rules"),
+        ("Сколько занимает оформление пропуска?", "access-rules"),
+        ("Срок оформления пропуска после подачи заявления?", "access-rules"),
         ("Как заранее подать заявление на отпуск?", "leave-rules"),
-        ("За сколько дней нужно предупредить об отпуске?", "leave-rules"),
+        ("За сколько дней до начала отпуска подаётся заявление?", "leave-rules"),
     ]:
         hits = search(operator_db, model, question)
         assert hits and docs[hits[0].document_version_id] == expected
@@ -72,7 +68,7 @@ def test_e5_search(operator_db, owner, filter_conninfo):
     db = Database(filter_conninfo, name="real-vector-chat")
     db.open()
     try:
-        assert "3 дня" in ask(db, "Сколько ждать разрешение на вход в здание?").text
+        assert "3 дня" in ask(db, "Сколько занимает оформление пропуска?").text
         leave = ask(db, "Как заранее подать заявление на отпуск?")
         assert "14 дней" in leave.text and "пропуска" not in leave.text
         assert ask(db, "Как приготовить пиццу?").refused

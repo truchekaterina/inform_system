@@ -125,7 +125,7 @@ def clean(owner: Connection, prepared, operator_conninfo: str):
 
 
 class TestEmbeddings:
-    """Различимые единичные векторы для проверок конвейера без загрузки ONNX."""
+    """Различимые единичные векторы для проверок конвейера без внешних зависимостей."""
 
     @staticmethod
     def offsets(text):

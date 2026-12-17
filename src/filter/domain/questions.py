@@ -38,7 +38,7 @@ def target(question: str) -> str | None:
 
 
 def search_text(question: str) -> str:
-    """Уточняем только запрос E5, оригинал остаётся для проверки и истории."""
+    """Уточняем только поисковый запрос, оригинал остаётся для проверки и истории."""
     q = normalized(question)
     if target(q) == "dayoff" and "выходной" in q and "в выходной" not in q:
         return q.replace("выходной", "отгул")

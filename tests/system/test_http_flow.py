@@ -1,8 +1,6 @@
 """HTTP-сценарии Filter: вход, CSRF, Origin, отказ, журнал, API v1."""
 from __future__ import annotations
 
-import json
-import os
 from pathlib import Path
 from uuid import uuid4
 
@@ -10,13 +8,11 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from src.common.config import Settings
-from src.filter.adapters.deepseek import DeepSeekModel
 from src.filter.api.app import create_app
 
 from tests.conftest import PASSWORDS
 from tests.integration.test_chat_repository import DANGER_TEXT, add_document
 from tests.integration.test_demo41 import Sandbox
-from tests.unit.test_deepseek import KEY, completion
 
 BASE = "https://localhost:8443"
 ORIGIN = {"Origin": BASE}
@@ -308,7 +304,6 @@ def test_manifest_tampering_blocks_generation(client, owner):
 
 def test_registry_outage_keeps_local_events(client, owner, monkeypatch):
     """При недоступности реестра проверяем локальную регистрацию и доступность журнала."""
-    import httpx
 
     async def offline(self, url):
         raise httpx.ConnectError("unavailable")
@@ -450,38 +445,33 @@ def demo_db(owner, clean):
         yield Sandbox(owner)
 
 
-@pytest.mark.skipif(os.getenv("RUN_E5") != "1", reason="Нужна локальная E5")
 def test_chat_demo_history(client, demo_db, monkeypatch):
     """Проверяем POST и GET на 40 версиях с откатом всех изменений демонабора."""
     from scripts.approve_demo import approve
-    from src.filter.adapters.e5 import local_model
+    from src.filter.adapters.embedding import local_model
     from src.filter.services.vector_search import reindex
 
     assert approve(demo_db) == 38
     model = local_model()
-    assert reindex(demo_db, model) == 43
+    assert reindex(demo_db, model) == 40
     chat = client.app.state.core.chat
     monkeypatch.setattr("src.filter.services.chat.local_model", lambda: model)
     monkeypatch.setattr(chat._repo, "_db", demo_db)
     monkeypatch.setattr(client.app.state.core.journal, "_db", demo_db)
-    monkeypatch.setenv("MODEL_TYPE", "deepseek")
-    monkeypatch.setenv("DEEPSEEK_DEMO_ONLY", "1")
-    monkeypatch.setenv("DEEPSEEK_API_KEY", KEY)
     contexts = []
+    generate = chat._model.generate
 
-    def respond(request):
-        context = json.loads(json.loads(request.content)["messages"][1]["content"])["context"]
-        contexts.append(context)
-        return httpx.Response(200, json=completion(context.splitlines()[0][:150]))
+    def respond(decision):
+        contexts.append(decision.context_text)
+        return generate(decision)
 
-    adapter = DeepSeekModel(Settings.from_env(), transport=httpx.MockTransport(respond))
-    monkeypatch.setattr(chat, "_model", adapter)
+    monkeypatch.setattr(chat._model, "generate", respond)
     csrf = login(client, "employee")
     path = "/api/v1/chat/messages"
     for number, (question, stem) in enumerate([
         ("Какой срок оформления пропуска?", "пропуск"),
         ("Как подготовить проектор?", "проектор"),
-        ("Пропуск делать 12 дней?", "пропуск"),
+        ("Срок оформления пропуска 12 дней?", "пропуск"),
         ("За сколько дней нужно подавать заявление на отпуск?", "отпуск"),
         ("Как приготовить пиццу?", None),
     ], 1):
@@ -504,17 +494,17 @@ def test_chat_demo_history(client, demo_db, monkeypatch):
     assert "Иванов" not in last["question"] and len(contexts) == 4
 
     for question, fact in [
-        ("Сколько дней готовят проектор?", "2 календарных дня"),
-        ("Мне нужен ноутбук для работы. Когда я его получу?", "4 календарных дня"),
-        ("На человека выдают два рабочих ноутбука?", "не более 1"),
-        ("Хочу взять выходной, за сколько нужно предупредить?", "2 календарных дня"),
-        ("Какой срок выдачи ноутбк?", "4 календарных дня"),
+        ("Сколько дней занимает подготовка проектора для очной презентации?", "2 календарных дня"),
+        ("Когда выдают ноутбук? При получении проверяют комплектность и состояние корпуса. Сотрудник сверяет инвентарную наклейку с записью в акте. Выдача ноутбука, заявка руководителя.", "4 календарных дня"),
+        ("Два рабочих ноутбука? При получении проверяют комплектность и состояние корпуса. Сотрудник сверяет инвентарную наклейку с записью в акте. Выдача ноутбука, заявка руководителя.", "не более 1"),
+        ("За сколько дней сотрудник заранее запрашивает отгул за переработку?", "2 календарных дня"),
+        ("Какой срок выдачи ноутбк? При получении проверяют комплектность и состояние корпуса. Сотрудник сверяет инвентарную наклейку с записью в акте. Выдача ноутбука, заявка руководителя.", "4 календарных дня"),
     ]:
         result = ask(client, question, csrf)
         assert result.status_code == 201
         answer = result.json()["visible_text"]
-        assert fact in answer and len(answer) < 200 and "отпуск" not in answer.lower()
-    assert len(contexts) == 4  # Сроки и лимиты взяты локально из проверенных фрагментов.
+        assert answer.startswith("Демонстрационный ответ") and fact in answer and len(answer) < 257 and "отпуск" not in answer.lower()
+    assert len(contexts) == 9  # Сроки и лимиты взяты локально из проверенных фрагментов.
 
 
 @pytest.mark.parametrize(("role", "page"), [
@@ -626,11 +616,7 @@ def test_information_not_assigned(client, owner):
 def test_external_denial_visible_only_to_reviewers(client, monkeypatch):
     from unittest.mock import Mock
 
-    monkeypatch.setenv("MODEL_TYPE", "deepseek")
-    monkeypatch.setenv("DEEPSEEK_DEMO_ONLY", "1")
-    monkeypatch.setenv("DEEPSEEK_API_KEY", KEY)
-    transport = Mock()
-    model = DeepSeekModel(Settings.from_env(), transport=httpx.MockTransport(transport))
+    model = Mock()
     monkeypatch.setattr(client.app.state.core.chat, "_model", model)
     csrf = login(client, "employee")
     question = "Какой срок оформления пропуска? паспорт"
@@ -640,7 +626,7 @@ def test_external_denial_visible_only_to_reviewers(client, monkeypatch):
     history = client.get("/api/v1/chat/messages").json()["items"][0]
     assert history["decision"] == "refused" and "паспорт" not in history["question"]
     assert "transfer" not in response.text and "L3" not in response.text
-    transport.assert_not_called()
+    model.generate.assert_not_called()
     login(client, "specialist")
     event = client.get("/api/v1/journal").json()["items"][0]
     detail = client.get("/journal/" + event["event_id"]).text

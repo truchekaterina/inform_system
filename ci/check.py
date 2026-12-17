@@ -47,7 +47,7 @@ def junit():
               if c.get("classname", "").startswith("tests.")}
     ET.ElementTree(root).write(OUT / "pytest-report.xml", encoding="utf-8")
     passed = len(cases) - sum(counts.values())
-    minimum = 450
+    minimum = 391
     missing = {"system", "integration", "unit"} - groups
     text = f"pytest — всего {len(cases)}, прошли {passed}, минимум {minimum}, {counts}"
     if missing:

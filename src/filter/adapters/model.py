@@ -29,7 +29,7 @@ class TemplateModel:
         """Ответ строится только из доверенного контекста, включённого в допуск."""
         answer = direct_answer(decision)
         if answer:
-            return answer[:self._limit]
+            return (self._prefix + answer)[:self._limit]
         context = "\n".join(focused_parts(decision)) or decision.context_text
         lines = [line.strip() for line in context.splitlines() if line.strip()]
         body = " ".join(lines)

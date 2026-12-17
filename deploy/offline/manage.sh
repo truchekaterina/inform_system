@@ -8,7 +8,7 @@ fail(){ echo "$*" >&2; exit 1; }
   { grep -Eq '(^| )1\.8\.7(\.|$)' /etc/astra_version ||
     { [[ -r /etc/astra/build_version ]] && grep -Eq '^1\.8\.7(\.|$)' /etc/astra/build_version; }; } || fail "Ожидается Astra SE 1.8.7 x86_64"
 # Compose must use the installation files even when called from a CI shell.
-unset MODEL_TYPE ASTRA_OFFLINE COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES \
+unset COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES \
   COMPOSE_PATH_SEPARATOR DOCKER_HOST DOCKER_CONTEXT BUILDX_BUILDER DOCKER_DEFAULT_PLATFORM
 export DOCKER_HOST=unix:///var/run/docker.sock
 unset POSTGRES_PASSWORD MIGRATION_OWNER_PASSWORD FILTER_API_PASSWORD FILTER_WORKER_PASSWORD \
@@ -28,7 +28,7 @@ packages(){
   printf 'deb file:%s/packages/main 1.8_x86-64 main non-free mainplus\ndeb file:%s/packages/extended 1.8_x86-64 main\n' "$PWD" "$PWD" >"$lists/local.list"
   apt=(apt-get --no-install-recommends -o Dir::Etc::sourcelist="$lists/local.list" -o Dir::Etc::sourceparts=- -o Dir::State::lists="$lists" -o Acquire::Languages=none)
   "${apt[@]}" update --error-on=any
-  "${apt[@]}" install docker.io docker-buildx docker-compose-v2 firefox-esr openssl iproute2 curl
+  "${apt[@]}" install -y docker.io docker-buildx docker-compose-v2 firefox-esr openssl iproute2 curl
   systemctl start docker
   rm -rf -- "$lists"
   trap - EXIT
@@ -126,13 +126,13 @@ check(){
 summary(){
   echo
   echo "Готово. Вход в браузере: https://localhost:8443/login"
-  echo "Сертификат самоподписанный: в Firefox ESR нажмите «Дополнительно…» → «Принять риск и продолжить»."
+  echo "Если разрешено политикой ВМ, для локального сертификата нажмите «Дополнительно…» → «Принять риск и продолжить»."
   echo "Начальные учётные записи (пароли из state/env, в отчёты не сохраняйте):"
   grep '^BOOTSTRAP_' state/env | sed 's/^/  /'
 }
 case ${1:-} in
   deploy)
-    packages
+    if [[ ! -f state/installed ]]; then packages; fi
     docker_ready
     setup
     check

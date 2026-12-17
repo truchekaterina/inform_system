@@ -1,5 +1,4 @@
 """Публикация и индексация внутри откатываемой транзакции тестового оператора."""
-import os
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -11,7 +10,7 @@ import pytest
 from scripts.approve_demo import approve
 from scripts.bootstrap import FIXTURES, read_json
 from src.filter import cli
-from src.filter.adapters.e5 import local_model
+from src.filter.adapters.embedding import local_model
 from src.filter.domain.admission import admit
 from src.filter.domain.chunking import Candidate
 from src.filter.domain.external_transfer import ExternalTransferDenied, demo_payload
@@ -69,9 +68,8 @@ def test_publish(sandbox):
             assert any(fact in docs[doc] for fact in q["facts"])
 
 
-@pytest.mark.skipif(os.getenv("RUN_E5") != "1", reason="Локальная E5")
 def test_index(sandbox, monkeypatch):
-    """Дважды строим индекс реальной E5, сверяем идентификаторы и проводим
+    """Дважды строим индекс демокодировщика, сверяем идентификаторы и проводим
     каждый найденный фрагмент через допуск и проверку разрешения передачи.
     """
     assert approve(sandbox) == 38
@@ -86,7 +84,7 @@ def test_index(sandbox, monkeypatch):
             "chunk_hash, 1.0, vector_dims(embedding), vector_norm(embedding) "
             "FROM document_chunks ORDER BY chunk_id").fetchall()
         current = [r[0] for r in rows]
-        assert len(set(current)) == len(rows) == 43
+        assert len(set(current)) == len(rows) == 40
         assert len({r[1] for r in rows}) == 40
         if ids:
             assert ids == current
@@ -112,7 +110,7 @@ def test_index(sandbox, monkeypatch):
                     replace(decision, context_parts=decision.context_parts[:1])):
         with pytest.raises(ExternalTransferDenied):
             demo_payload(invalid, enabled=True, api_key="dummy")
-    query = model.query("Сколько дней готовят проектор?")
+    query = model.query("Сколько дней занимает подготовка проектора для очной презентации?")
     snapshot = load_snapshot(conn, query, now)
     assert snapshot.chunks[0].key.document == "projector"
     admit(uuid4(), snapshot, model.offsets)

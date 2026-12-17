@@ -74,7 +74,7 @@ def exercise(client, role, password, refusal):
         check(client, CHAT, 403, headers={**csrf, "Origin": "null"}, json=payload)
         assert check(client, CHAT).json()["total"] == 0
         answer = check(client, CHAT, 201, json=payload, headers=csrf).json()
-        assert "3 дня" in answer["visible_text"]
+        assert answer["visible_text"].startswith("Демонстрационный ответ") and "3 дня" in answer["visible_text"]
         # Убеждаемся, что Worker действительно пережил неудачную попытку доставки.
         subprocess.run(["docker", "compose", "stop", "registry"], check=True)
         denied = check(client, CHAT, 201, json={"question": "Как приготовить пиццу?"}, headers=csrf).json()
