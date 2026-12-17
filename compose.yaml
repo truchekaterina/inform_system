@@ -66,9 +66,6 @@ services:
   # Filter принимает HTTPS-запросы, проверяет контекст и записывает события в filter_db.
   filter:
     <<: *app
-    # Веса E5 хранятся на хосте. Индексация через CLI использует тот же каталог.
-    volumes:
-      - ./models/e5:/app/models/e5:ro
     command:
       - python
       - -m
@@ -84,18 +81,10 @@ services:
       - --ssl-keyfile
       - /run/secrets/filter_key.pem
       - --no-server-header
-    # Переменные задают режим генерации, адреса сервисов, подключение к БД и пути к файлам.
+    # Переменные задают адреса сервисов, подключение к БД и пути к файлам.
     environment:
       APP_ENV: local
       APP_ORIGIN: https://localhost:8443
-      MODEL_TYPE: ${MODEL_TYPE-template}
-      DEEPSEEK_DEMO_ONLY: ${DEEPSEEK_DEMO_ONLY-0}
-      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY-}
-      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL-https://api.deepseek.com}
-      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL-deepseek-flash}
-      DEEPSEEK_TIMEOUT_SECONDS: ${DEEPSEEK_TIMEOUT_SECONDS-30}
-      DEEPSEEK_MAX_TOKENS: ${DEEPSEEK_MAX_TOKENS-512}
-      DEEPSEEK_TEMPERATURE: ${DEEPSEEK_TEMPERATURE-0.1}
       HOST: 0.0.0.0
       PORT: "8443"
       DATABASE_URL_FILTER: host=postgres port=5432 dbname=filter_db user=filter_api sslmode=verify-full sslrootcert=/run/secrets/ca.pem
@@ -243,8 +232,6 @@ services:
   # Оператор работает с доверенными данными и индексом через отдельное подключение.
   cli:
     <<: *app
-    volumes:
-      - ./models/e5:/app/models/e5:ro
     profiles: ["tools"]
     restart: "no"
     entrypoint: ["python", "-m", "src.filter.cli"]

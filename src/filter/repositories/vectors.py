@@ -7,11 +7,10 @@ from uuid import UUID
 
 from psycopg import Connection
 
-from src.filter.adapters.e5 import MODEL, REVISION, validate
+from src.filter.adapters.embedding import identity, threshold as mode_threshold, validate
 from src.filter.domain.chunking import Candidate, fragment_id
 from src.filter.domain.limits import TOP_K
 
-THRESHOLD = 0.80
 WEAK_MATCH_MARGIN = 0.03
 AMBIGUITY_GAP = 0.01
 
@@ -40,11 +39,12 @@ def replace(conn: Connection, version: UUID, body: str, bounds: list[tuple[int, 
     if not bounds:
         raise ValueError("Пустой индекс")
     rows = []
+    model, revision = identity()
     for i, ((start, end), vector) in enumerate(zip(bounds, vectors, strict=True)):
         text = body[start:end]
         digest = sha256(text.encode()).hexdigest()
         rows.append((fragment_id(version, i, start, digest), version, i, start, end,
-                     text, digest, str(validate(vector)), MODEL, REVISION))
+                     text, digest, str(validate(vector)), model, revision))
     # За время расчёта векторов данные могли измениться. Под блокировкой версии
     # повторно сверяем текст. При ошибке вставки откат вернёт прежние строки.
     lock_index(conn, version)
@@ -61,22 +61,26 @@ def replace(conn: Connection, version: UUID, body: str, bounds: list[tuple[int, 
 
 
 def nearest(conn: Connection, vector: list[float], threshold: float) -> list[Candidate]:
-    """Возвращает до трёх кандидатов одной ревизии E5 выше порога или на его границе.
+    """Возвращает до трёх кандидатов одной ревизии кодировщика выше порога или на его границе.
     Оператор pgvector <=> даёт косинусное расстояние. Вычитание из единицы
     превращает его в сходство. Версия и номер разрешают равенство оценок.
     """
+    model, revision = identity()
     rows = conn.execute(
         "WITH ranked AS (SELECT chunk_id, document_version_id, ordinal, start_char, "
         "end_char, body, chunk_hash, 1 - (embedding <=> %s::vector) AS similarity "
         "FROM document_chunks WHERE model_id = %s AND model_revision = %s) "
         "SELECT * FROM ranked WHERE similarity >= %s "
         "ORDER BY similarity DESC, document_version_id, ordinal LIMIT %s",
-        (str(validate(vector)), MODEL, REVISION, threshold, TOP_K))
+        (str(validate(vector)), model, revision, threshold, TOP_K))
     return [Candidate(*row) for row in rows]
 
 
-def retrieve(conn: Connection, query: list[float], threshold: float = THRESHOLD) -> list[Candidate]:
+def retrieve(conn: Connection, query: list[float],
+             threshold: float | None = None) -> list[Candidate]:
     """Отбрасывает неоднозначную слабую выдачу. Доверие проверяется после поиска."""
+    if threshold is None:
+        threshold = mode_threshold()
     hits = nearest(conn, query, threshold)
     # На слабом совпадении почти равные оценки разных документов неоднозначны.
     if hits and hits[0].similarity < threshold + WEAK_MATCH_MARGIN:

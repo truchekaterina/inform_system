@@ -14,7 +14,7 @@ from psycopg.rows import dict_row
 
 from src.common.canonical import canonical_hash, parse_utc
 from src.common.errors import ValidationFailed
-from src.filter.adapters.e5 import DIMENSIONS, MODEL, REVISION
+from src.filter.adapters.embedding import DIMENSIONS, identity
 from src.filter.domain.admission import TurnSnapshot
 from src.filter.domain.knowledge import Fact, incompatible_predicate
 from src.filter.domain.limits import TOP_K
@@ -231,10 +231,11 @@ def trusted_data_ready(conn: Connection, now: datetime) -> bool:
     facts = load_facts(conn, version, now)
     if not facts or incompatible_predicate(facts, policy.predicates) is not None:
         return False
+    model, revision = identity()
     candidates = conn.execute(
         "SELECT document_version_id FROM document_index_summary WHERE consistent "
         "AND model_id=%s AND model_revision=%s AND dimensions=%s",
-        (MODEL, REVISION, DIMENSIONS))
+        (model, revision, DIMENSIONS))
     return any(trusted_body(conn, row[0], now) is not None for row in candidates)
 
 

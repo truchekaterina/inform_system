@@ -114,7 +114,7 @@ def ask(db, question: str, login: str = "employee"):
 def test_pass_flow_stores_message(filter_db, owner):
     answer = ask(filter_db, "Какой срок оформления пропуска?")
     assert answer.refused is False
-    assert "проверенным источник" in answer.text
+    assert "Демонстрационный ответ" in answer.text
     with filter_db.transaction(readonly=True) as conn:
         row = conn.execute("SELECT decision, context_hash FROM messages").fetchone()
         events = conn.execute("SELECT count(*) FROM security_events").fetchone()[0]

@@ -1,7 +1,7 @@
 name: vr-astra
 
 x-app: &app
-  image: vr-app:5-qwen
+  image: vr-app:5-smoke
   restart: unless-stopped
   pull_policy: never
   init: true
@@ -63,9 +63,6 @@ services:
 
   filter:
     <<: *app
-    volumes:
-      - ./models/qwen:/app/models/qwen:ro
-      - ./models/e5:/app/models/e5:ro
     command:
       - python
       - -m
@@ -82,14 +79,9 @@ services:
       - /run/secrets/filter_key.pem
       - --no-server-header
     environment:
-      ASTRA_OFFLINE: "1"
       APP_ENV: local
       APP_ORIGIN: https://localhost:8443
-      TOKENIZERS_PARALLELISM: "false"
-      RAYON_NUM_THREADS: "1"
       MALLOC_ARENA_MAX: "2"
-      MALLOC_TRIM_THRESHOLD_: "65536"
-      MODEL_TYPE: qwen
       HOST: 0.0.0.0
       PORT: "8443"
       DATABASE_URL_FILTER: host=postgres port=5432 dbname=filter_db user=filter_api sslmode=verify-full sslrootcert=/run/secrets/ca.pem
@@ -119,7 +111,6 @@ services:
     <<: *app
     command: ["python", "-m", "src.filter.worker"]
     environment:
-      ASTRA_OFFLINE: "1"
       APP_ENV: local
       DATABASE_URL_WORKER: host=postgres port=5432 dbname=filter_db user=filter_worker sslmode=verify-full sslrootcert=/run/secrets/ca.pem
       PGPASSWORD: ${FILTER_WORKER_PASSWORD:?}
@@ -166,7 +157,6 @@ services:
       - /run/secrets/registry_key.pem
       - --no-server-header
     environment:
-      ASTRA_OFFLINE: "1"
       APP_ENV: local
       DATABASE_URL_REGISTRY: host=postgres port=5432 dbname=registry_db user=registry_service sslmode=verify-full sslrootcert=/run/secrets/ca.pem
       PGPASSWORD: ${REGISTRY_SERVICE_PASSWORD:?}
@@ -234,13 +224,10 @@ services:
 
   cli:
     <<: *app
-    volumes:
-      - ./models/e5:/app/models/e5:ro
     profiles: ["tools"]
     restart: "no"
     entrypoint: ["python", "-m", "src.filter.cli"]
     environment:
-      ASTRA_OFFLINE: "1"
       APP_ENV: local
       DATABASE_URL_OPERATOR: host=postgres port=5432 dbname=filter_db user=filter_operator sslmode=verify-full sslrootcert=/run/secrets/ca.pem
       DATABASE_URL_FILTER: host=postgres port=5432 dbname=filter_db user=filter_api sslmode=verify-full sslrootcert=/run/secrets/ca.pem

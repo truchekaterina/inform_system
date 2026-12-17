@@ -5,7 +5,7 @@ COPY requirements-runtime.lock ./
 RUN python -m pip install --no-cache-dir --no-deps --only-binary=:all: --target /packages -r requirements-runtime.lock \
  && PYTHONPATH=/packages python -m pip check
 
-# Минимальная среда с glibc для ONNX Runtime. Сохраняем базу пакетов для проверки Trivy.
+# Минимальная среда с glibc. Сохраняем базу пакетов для проверки Trivy.
 FROM cgr.dev/chainguard/wolfi-base@sha256:bfabb3bc945076de490603cd5bd0592c5cc1ae32b5f98450816754a08bd0ab3b
 COPY deploy/wolfi.lock /tmp/wolfi.lock
 # Выход за проверенный состав требует явного обновления списка.
@@ -24,10 +24,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 # Разбор документов запускается без переменных окружения, поэтому не полагаемся на PYTHONPATH.
 COPY --from=dependencies /packages /usr/lib/python3.12/site-packages
-RUN python -I -c "import ssl, fastapi, httpx, onnxruntime, psycopg, tokenizers"
+RUN python -I -c "import ssl, fastapi, httpx, psycopg, pydantic, rdflib, argon2, yaml"
 COPY requirements-runtime.lock ./
 
-# Копируем код и учебные данные. Модель E5 и секреты подключаются при запуске.
+# Копируем код и учебные данные. Внешние модели и секреты не входят в образ.
 COPY pyproject.toml README.md ./
 COPY src ./src
 COPY ui ./ui

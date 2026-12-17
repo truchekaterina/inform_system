@@ -35,7 +35,7 @@ jobs:
           python -m pip install ruff==0.17.7
           ruff check .
           for file in deploy/offline/*.sh; do bash -n "$file"; done
-          MODEL_TYPE=template bash deploy/offline/validate.sh
+          bash deploy/offline/validate.sh
           python -m compileall -q src scripts ci tests
           for file in ui/static/*.js ci/e2e.cjs; do node --check "$file"; done
           python - <<'PY'
@@ -47,11 +47,7 @@ jobs:
           PY
       - name: Проверка Compose и подготовка временной конфигурации
         run: bash ci/prepare.sh
-      - name: Проверка модели и контрольных сумм
-        run: python -m src.filter.adapters.e5
-      - name: Полный pytest с E5 и проверкой числа испытаний
-        env:
-          MODEL_TYPE: template
+      - name: Полный pytest и проверка числа испытаний
         run: |
           # Отдельная тестовая сборка не публикуется. Для выпуска оба архива создаются в image.
           docker build -f deploy/postgres.Dockerfile -t "$DB_IMAGE" .
@@ -149,7 +145,6 @@ jobs:
         name: Запуск четырёх компонентов и проверка готовности
         run: |
           python -m pip install --no-deps -r requirements-runtime.lock
-          python -m src.filter.adapters.e5
           bash ci/prepare.sh
           bash ci/stand.sh
       - id: http
@@ -249,7 +244,7 @@ jobs:
             echo "## Проверки $GITHUB_SHA"
             echo '| Этап | Результат |'
             echo '|---|---|'
-            echo "| Код, Compose, E5 и pytest | $QUALITY |"
+            echo "| Код, Compose и pytest | $QUALITY |"
             echo "| Gitleaks, Bandit и pip-audit | $SECURITY |"
             echo "| Задание image | $IMAGE |"
             echo "| $CI_IMAGE | $APP_ID |"
@@ -258,7 +253,7 @@ jobs:
             echo "| $DB_IMAGE | $DB_ID |"
             echo "| SHA-256 архива PostgreSQL | $DB_SHA |"
             echo "| Trivy / допуск PostgreSQL | $DB_SCAN / $DB_VERIFY — ${DB:-нет отчёта} |"
-            echo "| E5, TLS и поиск pgvector | ${RUNTIME:-не подтверждено} |"
+            echo "| Демонстрационный кодировщик, TLS и поиск pgvector | ${RUNTIME:-не подтверждено} |"
             echo "| Четыре компонента | ${STAND:-нет данных} |"
             echo "| HTTP | ${HTTP:-нет данных} |"
             echo "| Playwright Chromium | ${E2E:-нет данных} |"

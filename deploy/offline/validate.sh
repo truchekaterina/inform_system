@@ -26,19 +26,15 @@ for name,s in cfg["services"].items():
     expect(name+".pull_policy", s.get("pull_policy"), "never")
     expect(name+".build", "build" in s, False)
     expect(name+".ports", bool(s.get("ports")), False)
-    expect(name+".image", s.get("image"), "vr-db:15-astra" if name in ("postgres","provision") else "vr-app:5-qwen")
+    expect(name+".image", s.get("image"), "vr-db:15-astra" if name in ("postgres","provision") else "vr-app:5-smoke")
     expect(name+".swap", s.get("memswap_limit"), s["mem_limit"])
     env=s["environment"]
-    expect(name+".DEEPSEEK", any(k.startswith("DEEPSEEK") for k in env), False)
+    expect(name+".model_envs", any(k.startswith("DEEPSEEK") or k in ("MODEL_TYPE","ASTRA_OFFLINE") for k in env), False)
+    expect(name+".models", any(v["target"].startswith("/app/models") for v in s.get("volumes", [])), False)
     if name=="filter":
         for key in ("mem_limit","memswap_limit"):
             expect(name+"."+key, str(s.get(key)), str(1536*1024*1024))
-        for model in ("qwen","e5"):
-            expect(name+"."+model+".read_only", any(v["target"]=="/app/models/"+model and v.get("read_only") for v in s["volumes"]), True)
-        expect(name+".MODEL_TYPE", env.get("MODEL_TYPE"), "qwen")
-        expect(name+".ASTRA_OFFLINE", env.get("ASTRA_OFFLINE"), "1")
 '
-python -m json.tool local-llm.json >/dev/null
 require_line(){
   grep -qF -- "$1" "$2" || { echo "$2: отсутствует $1" >&2; exit 1; }
 }
@@ -46,11 +42,14 @@ require_line 'tar --no-same-owner -xf' deploy.sh
 require_line 'sha256sum --strict --quiet -c "$archive.sha256"' deploy.sh
 require_line 'exec bash "$target/manage.sh" deploy' deploy.sh
 require_line 'deploy)' manage.sh
-require_line 'apk --repositories-file /dev/null --no-network add /native/apk/*.apk' app.Dockerfile
-require_line 'COPY --from=native /generate /usr/local/bin/vr-generate' app.Dockerfile
+require_line '--no-index' app.Dockerfile
+require_line 'docker build --network none --no-cache --pull=false' prepare.sh
+require_line 'images/db.tar' prepare.sh
 if grep -Eil 'https?://|apk add|apt-get|git clone|curl |wget |^ADD |^# syntax' *.Dockerfile; then
   echo "Обнаружена внешняя зависимость сборки" >&2
   exit 1
 fi
-require_line '--no-index' app.Dockerfile
-require_line '--network none --no-cache --pull=false' manage.sh
+if grep -Eil 'onnxruntime|tokenizers|numpy|llama|vr-generate|vr-ext|E5|qwen' app.Dockerfile compose.yaml; then
+  echo "Обнаружены зависимости от моделей" >&2
+  exit 1
+fi

@@ -115,7 +115,7 @@ def main():
     if not re.fullmatch(r"ci-\d+-\d+", os.environ["COMPOSE_PROJECT_NAME"]):
         raise SystemExit("Остановка Registry допустима только во временном проекте")
     env = dict(line.split("=", 1) for line in Path(".env").read_text().splitlines())
-    assert env["MODEL_TYPE"] == "template" and "DEEPSEEK_API_KEY" not in env
+    assert not any(k.startswith("DEEPSEEK") or k in ("MODEL_TYPE", "ASTRA_OFFLINE") for k in env)
     tls = ssl.create_default_context(cafile="deploy/certs/ca.pem")
     refusal = None
     for role in (None, "employee", "specialist"):

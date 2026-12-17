@@ -4,11 +4,7 @@ x-tested: &tested
   restart: "no"
 
 services:
-  filter:
-    <<: *tested
-    environment:
-      MODEL_TYPE: template
-      DEEPSEEK_API_KEY: !reset null
+  filter: *tested
   registry: *tested
   worker:
     <<: *tested

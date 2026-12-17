@@ -10,7 +10,6 @@ from pathlib import Path
 with open(".env", "x") as env:
     for key in re.findall(r"^([A-Z_]+_PASSWORD)=", Path(".env.example").read_text(), re.M):
         print(f"{key}={secrets.token_hex(24)}", file=env)
-    print("MODEL_TYPE=template", file=env)
 PY
 python scripts/make_certs.py
 # На Linux Compose монтирует файлы с исходными правами. Процессы работают с GID 10001.
@@ -26,5 +25,5 @@ for service in ("filter", "worker", "registry", "cli", "migrate"):
 for service in ("postgres", "provision"):
     assert config["services"][service]["image"] == os.environ["DB_IMAGE"]
 env = config["services"]["filter"]["environment"]
-assert env["MODEL_TYPE"] == "template" and "DEEPSEEK_API_KEY" not in env
+assert not any(k.startswith("DEEPSEEK") or k in ("MODEL_TYPE", "ASTRA_OFFLINE") for k in env)
 '

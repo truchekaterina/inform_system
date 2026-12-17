@@ -12,7 +12,7 @@ from src.common.config import Settings
 from src.common.db import Database
 from src.common.delivery import registry_available
 from src.common.errors import Unavailable
-from src.filter.adapters.e5 import local_model
+from src.filter.adapters.embedding import local_model
 from src.filter.domain.manifest import SnapshotError
 from src.filter.repositories.snapshot import trusted_data_ready
 
@@ -32,7 +32,7 @@ def filter_ready(settings: Settings, db: Database) -> bool:
     # Первая загрузка проверяет хеши и создаёт сеанс. Повтор использует общий экземпляр.
     try:
         local_model()
-    except Exception:  # noqa: BLE001 - ошибка загрузки ONNX или файлов модели
+    except Exception:  # noqa: BLE001 - ошибка загрузки локального кодировщика
         return False
     return True
 

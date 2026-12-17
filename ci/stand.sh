@@ -12,7 +12,7 @@ for command in provision migrate "cli bootstrap" "cli reindex-documents"; do
     exit 1
   }
 done
-# Загружаем реальную E5 до запуска Filter, чтобы не держать две копии модели.
+# Проверяем демонстрационный кодировщик до запуска Filter.
 docker compose --profile tools run --rm --no-deps -T --entrypoint python \
   cli - < ci/runtime.py
 echo "runtime=success" >> "$GITHUB_OUTPUT"

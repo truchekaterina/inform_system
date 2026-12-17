@@ -95,7 +95,7 @@ def cmd_fts(args: argparse.Namespace) -> int:
 
 def cmd_vectors(args: argparse.Namespace, model=None) -> int:
     """Вызывает переиндексацию или диагностический поиск без генерации ответа."""
-    from src.filter.adapters.e5 import local_model
+    from src.filter.adapters.embedding import local_model
     from src.filter.services.vector_search import reindex, search
 
     if model is None:
@@ -141,17 +141,18 @@ def build_parser() -> argparse.ArgumentParser:
     outbox.add_argument("--event-id")
     outbox.add_argument("--limit", type=int, default=50)
     outbox.set_defaults(func=cmd_outbox)
-    from src.filter.services.vector_search import THRESHOLD
+    from src.filter.adapters.embedding import threshold
 
     fts = sub.add_parser("fts-compare", help="диагностика FTS по теме без генерации")
     fts.add_argument("topic")
     fts.add_argument("question")
     fts.set_defaults(func=cmd_fts)
-    index = sub.add_parser("reindex-documents", help="обновить индекс E5 действующих доверенных версий")
+    index = sub.add_parser("reindex-documents",
+                           help="обновить индекс действующих доверенных версий")
     index.set_defaults(func=cmd_vectors)
     search = sub.add_parser("vector-search", help="поиск кандидатов без допуска")
     search.add_argument("question")
-    search.add_argument("--threshold", type=float, default=THRESHOLD)
+    search.add_argument("--threshold", type=float, default=threshold())
     search.set_defaults(func=cmd_vectors)
     return parser
 

@@ -21,7 +21,7 @@ unset POSTGRES_PASSWORD
 test -s .env.test
 # Сначала обезличиваем JUnit, затем возвращаем исходный код завершения pytest.
 result=0
-RUN_E5=1 python -m pytest -q --tb=no --show-capture=no tests/unit tests/integration tests/system \
+python -m pytest -q --tb=no --show-capture=no tests/unit tests/integration tests/system \
   --junitxml="$RUNNER_TEMP/pytest.xml" >"$RUNNER_TEMP/pytest.log" 2>&1 || result=$?
 python ci/check.py pytest
 exit "$result"

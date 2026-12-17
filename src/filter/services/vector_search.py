@@ -1,19 +1,18 @@
 """Индексация версий и диагностический поиск из команд оператора.
-Связывает токенизатор и E5 с репозиторием pgvector. В чате результаты
-извлекаются внутри согласованного снимка через repositories.snapshot.
+Связывает локальный лексический кодировщик с репозиторием pgvector.
+В чате результаты извлекаются внутри согласованного снимка через repositories.snapshot.
 """
 from uuid import UUID
 
 from src.common.clock import utcnow
 from src.common.db import Database
-from src.filter.adapters.e5 import E5
+from src.filter.adapters.embedding import Encoder, threshold as mode_threshold
 from src.filter.domain.chunking import spans
 from src.filter.repositories import vectors
 from src.filter.repositories.snapshot import trusted_body
-from src.filter.repositories.vectors import THRESHOLD
 
 
-def reindex(db: Database, model: E5) -> int:
+def reindex(db: Database, model: Encoder) -> int:
     """Каждая версия фиксируется отдельно. Повтор безопасен после частичного сбоя."""
     after = None
     total = 0
@@ -27,7 +26,7 @@ def reindex(db: Database, model: E5) -> int:
         after = page[-1]
 
 
-def _reindex_one(db: Database, model: E5, version: UUID) -> int:
+def _reindex_one(db: Database, model: Encoder, version: UUID) -> int:
     with db.transaction(readonly=True, isolation="REPEATABLE READ") as conn:
         body = trusted_body(conn, version, utcnow())
     prepared = prepare_index(model, version, body) if body is not None else None
@@ -43,7 +42,7 @@ def _reindex_one(db: Database, model: E5, version: UUID) -> int:
         return len(prepared[2])
 
 
-def prepare_index(model: E5, version, body: str):
+def prepare_index(model: Encoder, version, body: str):
     """Готовит данные для замены индекса без удержания транзакции БД."""
     bounds = spans(body, model.offsets(body))
     embeddings = []
@@ -53,9 +52,11 @@ def prepare_index(model: E5, version, body: str):
     return version, body, bounds, embeddings
 
 
-def search(db: Database, model: E5, question: str,
-           threshold: float = THRESHOLD) -> list[vectors.Candidate]:
+def search(db: Database, model: Encoder, question: str,
+           threshold: float | None = None) -> list[vectors.Candidate]:
     """Выполняет операторский поиск с явным порогом. Результат ещё не прошёл допуск."""
+    if threshold is None:
+        threshold = mode_threshold()
     if not 0 <= threshold <= 1:
         raise ValueError("Порог должен быть от 0 до 1")
     query = model.query(question)

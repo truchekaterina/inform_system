@@ -16,9 +16,7 @@ unset POSTGRES_PASSWORD MIGRATION_OWNER_PASSWORD FILTER_API_PASSWORD FILTER_WORK
 dc(){ docker compose -p vr-astra -f compose.yaml --env-file state/env "$@"; }
 verify(){
   [[ -s SHA256SUMS ]] || fail "Нет SHA256SUMS"
-  [[ -s models/qwen/qwen2.5-0.5b-instruct-q4_k_m.gguf ]] || fail "Нет модели Qwen GGUF"
   sha256sum --strict --quiet -c SHA256SUMS
-  [[ -s models/e5/model.onnx && -s models/e5/tokenizer.json ]] || fail "Нет E5"
 }
 packages(){
   verify
@@ -42,7 +40,7 @@ esac
 docker_ready(){ docker info >/dev/null; docker compose version; }
 # deploy ставит Docker из комплекта, поэтому проверка Docker идёт после пакетов.
 [[ ${1:-} == deploy ]] || docker_ready
-app=vr-app:5-qwen
+app=vr-app:5-smoke
 db=vr-db:15-astra
 volume=vr-astra-pgdata
 if [[ -f state/volume ]]; then read -r volume <state/volume; fi
@@ -73,25 +71,15 @@ start(){
   curl -4 --retry 5 --retry-connrefused --fail --silent --show-error --noproxy '*' --cacert state/certs/ca.pem https://localhost:8443/readyz
 }
 setup(){
-  local mode=$1 image platform ports i
+  local image platform ports
   verify
-  grep -qw sse4_2 /proc/cpuinfo && grep -qw bmi2 /proc/cpuinfo || fail "Нужны SSE4.2 и BMI2"
   if [[ -f state/installed ]]; then start; return; fi
   [[ -x /lib/systemd/systemd-socket-proxyd ]] || fail "Нет systemd-socket-proxyd"
   for cmd in openssl ss curl systemd-socket-activate systemd-run; do command -v "$cmd" >/dev/null || fail "Нет $cmd"; done
   [[ $(df -Pk . | awk 'END{print $4}') -gt 8388608 ]] || fail "Нужно 8 ГиБ"
   ports=$(ss -Hltn 'sport = :8443')
   [[ -z $ports ]] || fail "Порт 8443 занят"
-  if [[ $mode == build ]]; then
-    docker buildx version
-    docker image load -i build/bases.tar
-    for base in vr-python:312 vr-ext:15 vr-wolf:312 vr-pg:15; do docker image inspect "$base" >/dev/null; done
-    for i in db app; do
-      docker build --network none --no-cache --pull=false -f "$i.Dockerfile" -t "${!i}" .
-    done
-  else
-    for i in db app; do docker image load -i "images/$i.tar"; done
-  fi
+  for i in db app; do docker image load -i "images/$i.tar"; done
   for image in "$app" "$db"; do
     platform=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")
     [[ $platform == linux/amd64 ]] || fail "Неожиданная платформа $image"
@@ -146,10 +134,10 @@ case ${1:-} in
   deploy)
     packages
     docker_ready
-    setup install
+    setup
     check
     summary ;;
-  install|build) setup "$1" ;;
+  install) setup ;;
   start) start ;;
   stop) stop ;;
   check) check ;;
@@ -173,5 +161,5 @@ case ${1:-} in
     docker run -i --rm --network none --pull never -v "$new:/data" --entrypoint sh "$db" -ec 'cd /data; tar xf -; test -s PG_VERSION' <"$2"
     echo "$new" >state/volume
     echo "Восстановлен том $new. Исходный том сохранён." ;;
-  *) fail "verify | packages | deploy | install | build | start | stop | check | logs | outbox list | outbox retry --event-id UUID | backup FILE | restore FILE CONFIRM" ;;
+  *) fail "verify | packages | deploy | install | start | stop | check | logs | outbox list | outbox retry --event-id UUID | backup FILE | restore FILE CONFIRM" ;;
 esac
