@@ -30,7 +30,7 @@ done
 docker build --network none --no-cache --pull=false --label "org.opencontainers.image.revision=$(cat "$out/VERSION")" -f "$out/app.Dockerfile" -t vr-app:5-smoke "$out"
 docker image save -o "$out/images/app.tar" vr-app:5-smoke
 docker run --rm --network none --entrypoint python vr-app:5-smoke -c \
-  "import sys; sys.path.insert(0, '/app'); import importlib.util as u; assert all(u.find_spec(n) is None for n in ('onnxruntime','tokenizers','numpy')); import ssl, fastapi, httpx, psycopg, pydantic, rdflib, argon2, yaml; from src.filter.adapters.embedding import local_model, identity; assert identity()[0] == 'demo-lexical-hash'; assert len(local_model().query('Какой срок оформления пропуска?')) == 384"
+  "import sys; sys.path.insert(0, '/app'); import importlib.util as u; assert all(u.find_spec(n) is None for n in ('onnxruntime','tokenizers','numpy')); import scripts.bootstrap, src.filter.api.app, src.registry.app; import ssl, fastapi, httpx, psycopg, pydantic, rdflib, argon2, yaml; from src.filter.adapters.embedding import local_model, identity; assert identity()[0] == 'demo-lexical-hash'; assert len(local_model().query('Какой срок оформления пропуска?')) == 384"
 
 mount_path(){
   if command -v cygpath >/dev/null; then cygpath -m "$1"; else echo "$1"; fi
@@ -71,3 +71,4 @@ cd "$(dirname "$out")"
 sha256sum "$(basename "$out").tar" >"$out.tar.sha256"
 # Внешний установщик кладётся рядом с архивом и его суммой (вне архива).
 cp "$out/deploy.sh" ./deploy.sh
+cp "$out/README_FIRST.md" ./README_FIRST.md

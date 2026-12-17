@@ -167,7 +167,7 @@ async function run() {
   assert.equal(process.env.GITHUB_ACTIONS, "true");
   assert.match(process.env.COMPOSE_PROJECT_NAME, /^ci-\d+-\d+$/);
   const env = fs.readFileSync(".env", "utf8").split(/\r?\n/);
-  assert(!env.includes("MODEL_TYPE="));
+  assert(!env.some(line => line.startsWith("MODEL_TYPE=")));
   const cert = new X509Certificate(fs.readFileSync("deploy/certs/filter.pem"));
   const pin = createHash("sha256").update(cert.publicKey.export({type: "spki", format: "der"}))
     .digest("base64");
