@@ -42,6 +42,10 @@ python -m json.tool local-llm.json >/dev/null
 require_line(){
   grep -qF -- "$1" "$2" || { echo "$2: отсутствует $1" >&2; exit 1; }
 }
+require_line 'tar --no-same-owner -xf' deploy.sh
+require_line 'sha256sum --strict --quiet -c "$archive.sha256"' deploy.sh
+require_line 'exec bash "$target/manage.sh" deploy' deploy.sh
+require_line 'deploy)' manage.sh
 require_line 'apk --repositories-file /dev/null --no-network add /native/apk/*.apk' app.Dockerfile
 require_line 'COPY --from=native /generate /usr/local/bin/vr-generate' app.Dockerfile
 if grep -Eil 'https?://|apk add|apt-get|git clone|curl |wget |^ADD |^# syntax' *.Dockerfile; then

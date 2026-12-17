@@ -45,13 +45,13 @@
 
 ## Автономный комплект для Astra Linux
 
-`deploy/offline/` — исходники поставки: `manage.sh`, `compose.yaml`, `app.Dockerfile`, `db.Dockerfile`, `generate.cpp`, `check_llm.py`, `local-llm.json`, `README_FIRST.md`. Установка, проверка и эксплуатация на Astra описаны в [deploy/offline/README_FIRST.md](deploy/offline/README_FIRST.md).
+`deploy/offline/` — исходники поставки: `deploy.sh`, `manage.sh`, `compose.yaml`, `app.Dockerfile`, `db.Dockerfile`, `generate.cpp`, `check_llm.py`, `local-llm.json`, `README_FIRST.md`. Установка на Astra — одна команда: `sudo bash deploy.sh` из каталога с `inform-system-astra-offline.tar`, его суммой и `deploy.sh`; скрипт проверяет сумму, распаковывает архив в `/opt/vr` и вызывает `manage.sh deploy`. Установка, проверка и эксплуатация описаны в [deploy/offline/README_FIRST.md](deploy/offline/README_FIRST.md).
 
 Комплект собирается только на машине подготовки (нужны Docker, Trivy 0.69.3 из закреплённого образа `aquasec/trivy@sha256:bcc376de…`, Python 3.11+ и проверенный каталог входов `build`, `models`, `packages`, `E5.md`, `E5-code-LICENSE`):
 
     bash deploy/offline/prepare.sh /data/inputs /data/new-release
 
-Скрипт делает `git archive HEAD` в `source/`, пишет `VERSION`, собирает образы `vr-app:5-qwen` и `vr-db:15-astra` без сети и без кэша, сканирует их Trivy (vuln+secret, CycloneDX, порог HIGH/CRITICAL), считает `SHA256SUMS` и упаковывает `new-release.tar` + `.tar.sha256`. Готовый комплект (около 1,9 ГБ) в Git не хранится. Сборка 17.12.2026 выполнена на Windows (Git Bash + Docker Desktop); на Astra `prepare.sh` не запускался.
+Скрипт делает `git archive HEAD` в `source/`, пишет `VERSION`, собирает образы `vr-app:5-qwen` и `vr-db:15-astra` без сети и без кэша, сканирует их Trivy (vuln+secret, CycloneDX, порог HIGH/CRITICAL), считает `SHA256SUMS`, упаковывает `new-release.tar` + `.tar.sha256` и кладёт `deploy.sh` рядом с ними (вне архива). Готовый комплект (около 1,9 ГБ) в Git не хранится. Сборка 17.12.2026 выполнена на Windows (Git Bash + Docker Desktop); на Astra `prepare.sh` не запускался.
 
 ## Разработка на Windows (Docker Desktop)
 
@@ -131,7 +131,7 @@ scripts/         провижининг, миграции, bootstrap, серти
 tests/           unit, integration, system
 ui/              шаблоны и статические ресурсы
 deploy/init/     подготовка баз и ролей PostgreSQL
-deploy/offline/  автономная поставка для Astra Linux (manage.sh, Dockerfile, compose, README_FIRST.md)
+deploy/offline/  автономная поставка для Astra Linux (deploy.sh, manage.sh, Dockerfile, compose, README_FIRST.md)
 fixtures/        начальные данные и демонстрационный корпус
 ci/              сценарии CI: проверки, ZAP, Playwright
 ```

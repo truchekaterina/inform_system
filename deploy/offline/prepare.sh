@@ -8,7 +8,7 @@ out=$(realpath -m "${2:?new output directory}")
 mkdir "$out" "$out/source" "$out/images" "$out/sbom"
 git archive HEAD | tar -xf - -C "$out/source"
 git rev-parse HEAD >"$out/VERSION"
-cp "$out"/source/deploy/offline/{manage.sh,compose.yaml,*.Dockerfile,README_FIRST.md} "$out/"
+cp "$out"/source/deploy/offline/{manage.sh,deploy.sh,compose.yaml,*.Dockerfile,README_FIRST.md} "$out/"
 cp "$out/source/deploy/offline/context.ignore" "$out/.dockerignore"
 for item in build models packages E5.md E5-code-LICENSE; do cp -a "$inputs/$item" "$out/"; done
 cp "$out/source/deploy/offline/local-llm.json" "$out/sbom/"
@@ -39,3 +39,5 @@ sha256sum --strict --quiet -c SHA256SUMS
 tar -cf "$out.tar" .
 cd "$(dirname "$out")"
 sha256sum "$(basename "$out").tar" >"$out.tar.sha256"
+# Внешний установщик кладётся рядом с архивом и его суммой (вне архива).
+cp "$out/deploy.sh" ./deploy.sh
