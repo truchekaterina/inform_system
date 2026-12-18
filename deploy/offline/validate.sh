@@ -53,3 +53,13 @@ if grep -Eil 'onnxruntime|tokenizers|numpy|llama|vr-generate|vr-ext|E5|qwen' app
   echo "Обнаружены зависимости от моделей" >&2
   exit 1
 fi
+
+require_line 'docker-compose-v2' manage.sh
+require_line '1.8.1.6' manage.sh
+if grep -Eq 'dc run .*--pull|mainplus|docker-buildx' manage.sh; then
+  echo 'Несовместимо с репозиторием Astra 1.8.1 или Compose 2.20.2' >&2
+  exit 1
+fi
+require_line 'Dir::State::lists="$lists/index"' manage.sh
+require_line 'Dir::Etc::sourcelist="$lists/local.list"' manage.sh
+diff -u <(tr -d '\r' <../../requirements-runtime.lock) <(sed -n '/==/p' ../../requirements.txt | tr -d '\r')

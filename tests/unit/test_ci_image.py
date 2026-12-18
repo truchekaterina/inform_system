@@ -91,7 +91,10 @@ def test_actual_release_gate(tmp_path, failed):
     if os.name == "nt":
         bash = str(Path(os.environ["PROGRAMFILES"]) / "Git/bin/bash.exe")
     fields = "QUALITY SECURITY IMAGE SCAN DB_SCAN STAND HTTP ZAP E2E VERIFY DB_VERIFY RUNTIME APP DB APP_ID DB_ID APP_SHA DB_SHA"
-    env = dict(os.environ, GITHUB_STEP_SUMMARY="summary")
+    # Скрипту проверки не передаём секреты и настройки старта оболочки.
+    env = {"GITHUB_STEP_SUMMARY": "summary", "GITHUB_SHA": "test", "PATH": os.defpath}
+    if os.name == "nt":
+        env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
     env.update(dict.fromkeys(fields.split(), "success"))
     if failed:
         env[failed] = "failure" if failed in fields.split()[:12] else ""

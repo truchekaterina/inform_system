@@ -1,0 +1,3 @@
+/delivery/*.tar
+/docs/*.pdf
+/docs/*pytest*.xml

@@ -1,6 +1,6 @@
 # ИС «Вывод → Реестр» · 5.0.0 · astra-smoke
 
-[Установка на Astra Linux SE 1.8.7](deploy/offline/README_FIRST.md). Учебная автономная ИС с синтетическими документами без RAG, внешних API и языковых моделей.
+[Установка на Astra Linux SE 1.8.1](deploy/offline/README_FIRST.md). Учебная автономная ИС с синтетическими документами без RAG, внешних API и языковых моделей.
 
 ## Роли и разделы
 
@@ -34,9 +34,9 @@
 
 ## Подготовка
 
-На сборочном узле нужны локальные базы vr-python:312 и vr-wolf:312, образ сканера с кэшем Trivy и каталог проверенных входов с packages, build/wheels и images/db.tar. Из чистой ревизии запустите
-`bash deploy/offline/prepare.sh INPUT delivery/inform-system-astra-smoke`.
-Передайте TAR, его сумму, deploy.sh, README_FIRST.md и документы. На целевой машине сборка не нужна.
+Репозиторий https://github.com/truchekaterina/inform_system, ветка astra-smoke. Ревизия исходников приложения 2f8c3f1. Точный коммит упаковки записан в REVISION в корне ZIP. Для запуска из этого корня выполните sudo bash deploy.sh. Подробности в README_FIRST.md.
+
+Для воспроизведения TAR на сборочном узле выполните bash deploy/offline/prepare.sh INPUT OUT/inform-system-astra-smoke PRIOR. В INPUT/packages нужен локальный снимок 1.8.1.6, в PRIOR — образы, IMAGE-INFO и отчёты предыдущей поставки. OUT должен существовать. Вариант без PRIOR предназначен для пересборки приложения при наличии сборочных баз, wheel и Trivy.
 
 Для разработки используйте Python 3.12, requirements.lock и отдельный тестовый PostgreSQL 15 с pgvector. Запуск — `python -m pytest tests`. Для интеграционных и системных проверок нужен .env.test. CI проверяет наличие всех трёх групп и отсутствие пропусков.
 

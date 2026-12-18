@@ -5,8 +5,9 @@ cd "$(dirname "$0")"
 fail(){ echo "$*" >&2; exit 1; }
 [[ $EUID == 0 ]] || fail "Требуются права root"
 [[ $(uname -m) == x86_64 && -r /etc/astra_version ]] &&
-  { grep -Eq '(^| )1\.8\.7(\.|$)' /etc/astra_version ||
-    { [[ -r /etc/astra/build_version ]] && grep -Eq '^1\.8\.7(\.|$)' /etc/astra/build_version; }; } || fail "Ожидается Astra SE 1.8.7 x86_64"
+  grep -Eq '^1\.8\.1(\.[0-9]+)*[[:space:]]*$' /etc/astra_version ||
+  fail "Ожидается Astra Linux SE 1.8.1 x86_64, обнаружено $(uname -m), версия $(cat /etc/astra_version 2>/dev/null || echo неизвестна)"
+
 # Compose must use the installation files even when called from a CI shell.
 unset COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES \
   COMPOSE_PATH_SEPARATOR DOCKER_HOST DOCKER_CONTEXT BUILDX_BUILDER DOCKER_DEFAULT_PLATFORM
@@ -21,14 +22,30 @@ verify(){
 packages(){
   verify
   [[ $PWD =~ ^/[a-zA-Z0-9_./-]+$ ]] || fail "Распакуйте в /opt/vr"
-  local lists
+  local lists plan repo
   local -a apt
-  lists=$(mktemp -d)
-  trap 'rm -rf -- "$lists"' EXIT
-  printf 'deb file:%s/packages/main 1.8_x86-64 main non-free mainplus\ndeb file:%s/packages/extended 1.8_x86-64 main\n' "$PWD" "$PWD" >"$lists/local.list"
-  apt=(apt-get --no-install-recommends -o Dir::Etc::sourcelist="$lists/local.list" -o Dir::Etc::sourceparts=- -o Dir::State::lists="$lists" -o Acquire::Languages=none)
+  for repo in main extended; do
+    grep -qx 'Version: 1.8.1.6' "packages/$repo/dists/1.8_x86-64/InRelease" ||
+      fail "Неверная версия локального репозитория $repo"
+  done
+  lists=$(mktemp -d /tmp/vr-apt.XXXXXXXX)
+  trap "rm -rf -- '$lists'" EXIT
+  # APT очищает каталог индексов. Список источников хранится отдельно.
+  mkdir "$lists/index" "$lists/empty"
+  chmod 755 "$lists" "$lists/index" "$lists/empty"
+  printf 'deb file:%s/packages/main 1.8_x86-64 main non-free\ndeb file:%s/packages/extended 1.8_x86-64 main\n' "$PWD" "$PWD" >"$lists/local.list"
+  apt=(apt-get --no-install-recommends --no-remove -o Acquire::Retries=0 -o Dir::Etc::sourcelist="$lists/local.list" -o Dir::Etc::sourceparts="$lists/empty" -o Dir::State::lists="$lists/index" -o Acquire::Languages=none)
   "${apt[@]}" update --error-on=any
-  "${apt[@]}" install -y docker.io docker-buildx docker-compose-v2 firefox-esr openssl iproute2 curl
+  local -a required=(docker.io docker-compose-v2 openssl iproute2 curl)
+  if ! command -v firefox-esr >/dev/null && ! command -v firefox >/dev/null; then
+    required+=(firefox-esr)
+  fi
+  plan=$(LC_ALL=C "${apt[@]}" -s install "${required[@]}") || fail "APT не разрешил зависимости Astra 1.8.1"
+  if grep -Eq '^Inst [^ ]+ \[|^Remv ' <<<"$plan"; then
+    grep -E '^Inst [^ ]+ \[|^Remv ' <<<"$plan"
+    fail "APT предлагает менять установленные пакеты. Установка остановлена до изменения ОС."
+  fi
+  DEBIAN_FRONTEND=noninteractive "${apt[@]}" install -y "${required[@]}"
   systemctl start docker
   rm -rf -- "$lists"
   trap - EXIT
@@ -101,7 +118,7 @@ setup(){
   [[ -f state/prepared ]] || fail "Неполная конфигурация state"
   dc --profile tools config -q
   dc up -d --wait --pull never --no-build postgres
-  run(){ dc run --rm --no-deps --pull never "$@"; }
+  run(){ dc run --rm --no-deps "$@"; }
   run provision
   run migrate
   if [[ ! -f state/bootstrapped ]]; then run cli bootstrap; touch state/bootstrapped; fi
@@ -132,7 +149,7 @@ summary(){
 }
 case ${1:-} in
   deploy)
-    if [[ ! -f state/installed ]]; then packages; fi
+    if [[ ! -f state/installed ]]; then packages; else systemctl start docker; fi
     docker_ready
     setup
     check
@@ -145,7 +162,7 @@ case ${1:-} in
   outbox)
     ready
     shift
-    dc run --rm --no-deps --pull never cli outbox "$@" ;;
+    dc run --rm --no-deps cli outbox "$@" ;;
   backup)
     ready
     [[ ! -e ${2:?Укажите новый файл} && ! -L $2 && ! -e $2.sha256 && ! -L $2.sha256 ]] || fail "Файл существует"

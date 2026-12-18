@@ -28,10 +28,13 @@ def save(name, results, blocked, **details):
 
 
 def junit():
+    from defusedxml import ElementTree as safe_xml
+    from defusedxml.common import DefusedXmlException
+
     # Диагностика исключений может содержать параметры подключений и ответы HTTP.
     try:
-        root = ET.parse(TEMP / "pytest.xml").getroot()
-    except (OSError, ET.ParseError):
+        root = safe_xml.parse(TEMP / "pytest.xml", forbid_dtd=True).getroot()
+    except (OSError, ET.ParseError, DefusedXmlException):
         # Журнал pytest содержит такие же данные, поэтому в вывод не переносится.
         sys.exit("pytest не сформировал JUnit-отчёт: см. шаг запуска тестов")
     for node in root.iter():

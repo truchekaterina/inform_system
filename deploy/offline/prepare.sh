@@ -1,11 +1,36 @@
 #!/usr/bin/env bash
-# Connected preparation host. Reuse audited immutable inputs; the PostgreSQL image and
-# Astra system packages are reused unchanged, only the application image is rebuilt.
+# Третий аргумент разрешает использовать проверенные образы без пересборки.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 inputs=$(realpath "${1:?input directory}")
 out=$(realpath -m "${2:?new output directory}")
 [[ ! -e $out && ! -e $out.tar && ! -e $out.tar.sha256 ]]
+for repo in main extended; do
+  grep -qx 'Version: 1.8.1.6' "$inputs/packages/$repo/dists/1.8_x86-64/InRelease"
+done
+if [[ -n ${3:-} ]]; then
+  # Повторное использование проверенных образов при изменении только установщика.
+  prior=$(realpath "$3")
+  git diff --exit-code 2f8c3f1 HEAD -- src scripts ui sql fixtures requirements-runtime.lock
+  mkdir -p "$out/source/deploy" "$out/images" "$out/sbom"
+  cp -a "$inputs/packages" "$out/"
+  cp -a deploy/init "$out/source/deploy/"
+  cp deploy/offline/{manage.sh,deploy.sh,compose.yaml,README_FIRST.md} "$out/"
+  cp "$prior"/images/{app,db}.tar "$out/images/"
+  cp "$prior"/sbom/{app,db}{,-full}.json "$out/sbom/"
+  cp "$prior/IMAGE-INFO" "$out/"
+  echo "astra-1.8.1-r1 / приложение 2f8c3f1" >"$out/VERSION"
+  (cd "$out" && sha256sum --strict --quiet -c - <<'SUMS'
+ae8210cd9851c0f1227296162399869f40b85a51e10cfd497f770bce1e441465 *./IMAGE-INFO
+02608c987b9ca8d6367404be58b2b3f842c090d46f94f50b71ee33f1503bb792 *./images/app.tar
+14b7e495f6d8b8c140ab364d306f835b184425ca6c4259c0aab14b3b35a0c1dd *./images/db.tar
+26f3d9ea5aa70624d6ee08b847c50286b9694b5e402902d3cb8617224f96b72c *./sbom/app-full.json
+09b143b21dbea87801bb32a7e7f09c07c53363372fc845f052b70c49f1972ddd *./sbom/app.json
+87d5a27d0ac004bddbf8689b85919b9f87af076229e3d7013b87d6c8d4de3545 *./sbom/db-full.json
+af11d3b571b45b1bd5ba0fbc04de3e5771e680db6c2a499143dd4d4b48af61ad *./sbom/db.json
+SUMS
+  )
+else
 mkdir "$out" "$out/source" "$out/images" "$out/sbom" "$out/build"
 git archive HEAD src scripts sql ui fixtures pyproject.toml README.md requirements-runtime.lock deploy/init deploy/offline | tar -xf - -C "$out/source"
 git rev-parse HEAD >"$out/VERSION"
@@ -47,6 +72,8 @@ trivy_run convert --format cyclonedx -o /sbom/$kind.json /sbom/$kind-full.json
 trivy_run convert --severity HIGH,CRITICAL --exit-code 1 --format table /sbom/$kind-full.json
 
 done
+docker image inspect --format '{{.RepoTags}} {{.Id}} {{.Size}} {{.Architecture}}' vr-app:5-smoke vr-db:15-astra >"$out/IMAGE-INFO"
+fi
 python - "$out" <<'PY'
 import hashlib, json, pathlib, sys, tarfile
 base = pathlib.Path(sys.argv[1])
@@ -61,7 +88,6 @@ for kind in ("db", "app"):
             [p["value"] for p in props if p["name"] == "aquasecurity:trivy:ImageID"] != [image]):
         raise SystemExit("SBOM mismatch: "+kind)
 PY
-docker image inspect --format '{{.RepoTags}} {{.Id}} {{.Size}} {{.Architecture}}' vr-app:5-smoke vr-db:15-astra >"$out/IMAGE-INFO"
 [[ -z $(find "$out" \( -type l -o -name .env -o -name .env.test -o -name '*.key' -o -name .git \) -print -quit) ]]
 cd "$out"
 find . -type f ! -path ./SHA256SUMS -print0 | LC_ALL=C sort -z | xargs -0 sha256sum >SHA256SUMS
