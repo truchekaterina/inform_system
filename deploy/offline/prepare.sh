@@ -19,15 +19,15 @@ if [[ -n ${3:-} ]]; then
   cp "$prior"/images/{app,db}.tar "$out/images/"
   cp "$prior"/sbom/{app,db}{,-full}.json "$out/sbom/"
   cp "$prior/IMAGE-INFO" "$out/"
-  echo "astra-1.8.1-r1 / приложение 2f8c3f1" >"$out/VERSION"
+  echo "astra-1.8.1-r2 / приложение 2f8c3f1" >"$out/VERSION"
   (cd "$out" && sha256sum --strict --quiet -c - <<'SUMS'
-ae8210cd9851c0f1227296162399869f40b85a51e10cfd497f770bce1e441465 *./IMAGE-INFO
+8df47e6f0fe1e651ee4cc42bfee62d39e51b2637450eb7e553272f94891c9d5b *./IMAGE-INFO
 02608c987b9ca8d6367404be58b2b3f842c090d46f94f50b71ee33f1503bb792 *./images/app.tar
-14b7e495f6d8b8c140ab364d306f835b184425ca6c4259c0aab14b3b35a0c1dd *./images/db.tar
+8b372b15d56f888a9515f2b113523041f23f4a7bb43c39b5ad29561de7659cd9 *./images/db.tar
 26f3d9ea5aa70624d6ee08b847c50286b9694b5e402902d3cb8617224f96b72c *./sbom/app-full.json
 09b143b21dbea87801bb32a7e7f09c07c53363372fc845f052b70c49f1972ddd *./sbom/app.json
-87d5a27d0ac004bddbf8689b85919b9f87af076229e3d7013b87d6c8d4de3545 *./sbom/db-full.json
-af11d3b571b45b1bd5ba0fbc04de3e5771e680db6c2a499143dd4d4b48af61ad *./sbom/db.json
+01813ab1015dac34c0f87c410df6ef1fa5332d649c0a15d4778d6a7bcc371650 *./sbom/db-full.json
+f14ebcdf768af203609d3fecabf26d5d567f8d7d5a1255817fadddd3d5af07c6 *./sbom/db.json
 SUMS
   )
 else
@@ -46,6 +46,7 @@ while IFS='=' read -r pkg version; do
   cp "$inputs/build/wheels/${pkg//-/_}-$version-"*.whl "$out/build/wheels/"
 done <"$out/source/requirements-runtime.lock"
 # Неизменившийся образ PostgreSQL берётся из проверенных входов без пересборки.
+echo "8b372b15d56f888a9515f2b113523041f23f4a7bb43c39b5ad29561de7659cd9  $inputs/images/db.tar" | sha256sum --strict -c -
 cp "$inputs/images/db.tar" "$out/images/db.tar"
 docker load -i "$out/images/db.tar"
 
