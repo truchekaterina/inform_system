@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Внешний установщик автономного комплекта «Вывод → Реестр» для Astra Linux SE 1.8.1.
-# Лежит рядом с inform-system-astra-smoke.tar и inform-system-astra-smoke.tar.sha256.
+# В ZIP подкаталог delivery содержит inform-system-astra-smoke.tar и inform-system-astra-smoke.tar.sha256.
 # Запуск из каталога с файлами: sudo bash deploy.sh
 set -euo pipefail
 fail(){ echo "ОШИБКА: $*" >&2; exit 1; }

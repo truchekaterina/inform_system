@@ -69,6 +69,7 @@ stop_proxy(){
   fi
 }
 stop(){
+  touch state/stopped
   stop_proxy
   dc stop
 }
@@ -86,6 +87,35 @@ start(){
     /usr/bin/systemd-socket-activate -l 127.0.0.1:8443 /lib/systemd/systemd-socket-proxyd "$ip:8443"
   dc exec -T filter python -c 'from pathlib import Path; import sys; sys.exit(0 if Path("/sys/fs/cgroup/memory.swap.max").read_text().strip()=="0" else "Swap Filter не отключён")'
   curl -4 --retry 5 --retry-connrefused --fail --silent --show-error --noproxy '*' --cacert state/certs/ca.pem https://localhost:8443/readyz
+  rm -f state/stopped
+}
+enable_boot(){
+  # При загрузке адрес Filter может измениться. start заново определяет его.
+  local unit=/etc/systemd/system/vr-astra-boot.service
+  cat >state/vr-astra-boot.service <<'UNIT'
+[Unit]
+Description=Start VR Astra and its localhost HTTPS endpoint
+Requires=docker.service
+After=docker.service
+ConditionPathExists=/opt/vr/state/installed
+ConditionPathExists=!/opt/vr/state/stopped
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/vr
+ExecStart=/bin/bash /opt/vr/manage.sh start
+TimeoutStartSec=360
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  if [[ -e $unit || -L $unit ]]; then
+    cmp -s state/vr-astra-boot.service "$unit" || fail "Уже существует другая служба $unit"
+  else
+    install -m 644 state/vr-astra-boot.service "$unit"
+  fi
+  systemctl daemon-reload
+  systemctl enable vr-astra-boot.service
 }
 setup(){
   local image platform ports
@@ -124,6 +154,7 @@ setup(){
   if [[ ! -f state/bootstrapped ]]; then run cli bootstrap; touch state/bootstrapped; fi
   run --entrypoint python cli -m scripts.approve_demo
   run cli reindex-documents
+  dc run --rm --no-deps -T --entrypoint python cli - <runtime.py
   touch state/installed
   start
 }
@@ -153,6 +184,7 @@ case ${1:-} in
     docker_ready
     setup
     check
+    enable_boot
     summary ;;
   install) setup ;;
   start) start ;;

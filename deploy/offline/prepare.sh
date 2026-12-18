@@ -19,7 +19,7 @@ if [[ -n ${3:-} ]]; then
   cp "$prior"/images/{app,db}.tar "$out/images/"
   cp "$prior"/sbom/{app,db}{,-full}.json "$out/sbom/"
   cp "$prior/IMAGE-INFO" "$out/"
-  echo "astra-1.8.1-r2 / приложение 2f8c3f1" >"$out/VERSION"
+  echo "astra-1.8.1-r3 / приложение 2f8c3f1" >"$out/VERSION"
   (cd "$out" && sha256sum --strict --quiet -c - <<'SUMS'
 8df47e6f0fe1e651ee4cc42bfee62d39e51b2637450eb7e553272f94891c9d5b *./IMAGE-INFO
 02608c987b9ca8d6367404be58b2b3f842c090d46f94f50b71ee33f1503bb792 *./images/app.tar
@@ -75,6 +75,7 @@ trivy_run convert --severity HIGH,CRITICAL --exit-code 1 --format table /sbom/$k
 done
 docker image inspect --format '{{.RepoTags}} {{.Id}} {{.Size}} {{.Architecture}}' vr-app:5-smoke vr-db:15-astra >"$out/IMAGE-INFO"
 fi
+cp ci/runtime.py "$out/runtime.py"
 python - "$out" <<'PY'
 import hashlib, json, pathlib, sys, tarfile
 base = pathlib.Path(sys.argv[1])
