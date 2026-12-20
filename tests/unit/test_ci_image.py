@@ -3,7 +3,6 @@ import hashlib
 import io
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tarfile
@@ -87,9 +86,7 @@ def test_actual_release_gate(tmp_path, failed):
     """Исполняем условие из workflow. Пустое поле имитирует пропущенный этап."""
     workflow = (CHECK.parents[1] / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     script = textwrap.dedent(workflow[workflow.index("          decision=failure"):].split("      - uses:")[0])
-    bash = shutil.which("bash")
-    if os.name == "nt":
-        bash = str(Path(os.environ["PROGRAMFILES"]) / "Git/bin/bash.exe")
+    bash = "C:/Program Files/Git/bin/bash.exe" if os.name == "nt" else "/bin/bash"
     fields = "QUALITY SECURITY IMAGE SCAN DB_SCAN STAND HTTP ZAP E2E VERIFY DB_VERIFY RUNTIME APP DB APP_ID DB_ID APP_SHA DB_SHA"
     # Скрипту проверки не передаём секреты и настройки старта оболочки.
     env = {"GITHUB_STEP_SUMMARY": "summary", "GITHUB_SHA": "test", "PATH": os.defpath}
@@ -98,6 +95,8 @@ def test_actual_release_gate(tmp_path, failed):
     env.update(dict.fromkeys(fields.split(), "success"))
     if failed:
         env[failed] = "failure" if failed in fields.split()[:12] else ""
-    rc = subprocess.run([bash, "-ec", script], cwd=tmp_path, env=env, check=False).returncode
+    gate = tmp_path / "gate.sh"
+    gate.write_bytes(script.encode("utf-8"))
+    rc = subprocess.run([bash, "-e", "gate.sh"], cwd=tmp_path, env=env, check=False).returncode
     assert rc == int(bool(failed))
     assert "**Quality Gate**" in (tmp_path / "summary.md").read_text(encoding="utf-8")

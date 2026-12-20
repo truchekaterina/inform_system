@@ -40,6 +40,8 @@ def target(question: str) -> str | None:
 def search_text(question: str) -> str:
     """Уточняем только поисковый запрос, оригинал остаётся для проверки и истории."""
     q = normalized(question)
+    if re.fullmatch(r"\s*(?:сколько(?: времени)?|как долго)\s+(?:делать|делают|делается|оформлять|оформляется|ждать)\s+пропуск[!?.\s]*", q):
+        return "Какой срок оформления пропуска?"
     if target(q) == "dayoff" and "выходной" in q and "в выходной" not in q:
         return q.replace("выходной", "отгул")
     return q if q != question.casefold() else question

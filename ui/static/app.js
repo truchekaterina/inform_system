@@ -5,11 +5,6 @@ const REFUSAL_TEXT = document.body.dataset.refusal;
 const NO_CONTEXT = document.body.dataset.noContext;
 const TECHNICAL = document.body.dataset.technical;
 
-function csrfToken() {
-  const match = document.cookie.match(/(?:^|;\s*)csrf=([^;]+)/);
-  return match ? decodeURIComponent(match[1]) : "";
-}
-
 // Общий клиент API. Изменяющие запросы передают CSRF-токен вместе с cookie текущего сайта.
 async function apiRequest(url, options = {}) {
   const method = options.method || "GET";
@@ -20,7 +15,7 @@ async function apiRequest(url, options = {}) {
     body = JSON.stringify(body);
   }
   if (method !== "GET" && method !== "HEAD") {
-    headers["X-CSRF-Token"] = csrfToken();
+    headers["X-CSRF-Token"] = (await apiRequest("/api/v1/auth/me")).csrf_token;
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), options.timeout ?? 15000);

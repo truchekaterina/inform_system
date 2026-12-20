@@ -29,6 +29,7 @@ def record(response):
     mime = response.headers.get("content-type", "text/plain")
     # JSON может содержать данные сессии, правила и полные карточки событий.
     body = response.text if mime.startswith("text/html") else ""
+    body = re.sub(r'(name="csrf_token" value=")[^"]+', r'\1REDACTED', body)
     ENTRIES.append({
         "startedDateTime": datetime.now(UTC).isoformat(timespec="milliseconds"), "time": 0,
         "request": {"method": request.method, "url": str(request.url), "httpVersion": "HTTP/1.1",
@@ -58,7 +59,7 @@ def exercise(client, role, password, refusal):
     for name in ("sid", "csrf"):
         cookie = next(c.lower() for c in login.headers.get_list("set-cookie") if c.startswith(name + "="))
         assert "secure" in cookie and "samesite=strict" in cookie and "max-age=" in cookie
-        assert ("httponly" in cookie) == (name == "sid")
+        assert "httponly" in cookie
     me = check(client, "/api/v1/auth/me").json()
     assert me["role"] == role and me["csrf_token"] == login.json()["csrf_token"]
     csrf = {"X-CSRF-Token": me["csrf_token"]}

@@ -22,6 +22,21 @@ from src.common.logging import configure, get_logger
 from src.common.middleware import BodyLimitMiddleware, trace_id
 from src.registry.repository import RegistryRepository
 
+
+def _csv_cell(value: object) -> str:
+    """Исключаем интерпретацию текста как формулы при открытии выгрузки."""
+    text = str(value)
+    if text.lstrip("\ufeff \t\r\n").startswith(("=", "+", "-", "@", "＝", "＋", "－", "＠")) or text.startswith(("\t", "\r", "\n")):
+        return "'" + text
+    return text
+
+
+def _csv_row(row) -> list[str]:
+    """Применяем один формат и экранирование ко всем столбцам выгрузки."""
+    return [_csv_cell(row[name].isoformat() if name == "created_at" else
+                      "" if row[name] is None else row[name]) for name in CSV_HEADER]
+
+
 CSV_HEADER = ["event_id", "request_id", "user_id", "created_at", "stage", "reason_code",
               "level", "payload_hash"]
 log = get_logger(__name__)
@@ -147,11 +162,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         buffer = io.StringIO()
         writer = csv.writer(buffer, delimiter=";")
         writer.writerow(CSV_HEADER)
-        for row in rows:
-            writer.writerow([str(row["event_id"]), str(row["request_id"]),
-                             str(row["user_id"]), row["created_at"].isoformat(),
-                             row["stage"], row["reason_code"], row["level"] or "",
-                             row["payload_hash"]])
+        writer.writerows(_csv_row(row) for row in rows)
         return PlainTextResponse(buffer.getvalue(), media_type="text/csv; charset=utf-8",
                                  headers={"Content-Disposition":
                                           'attachment; filename="cards.csv"'})

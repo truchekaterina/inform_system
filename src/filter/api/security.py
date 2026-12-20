@@ -21,14 +21,14 @@ SESSION_SAMESITE = "strict"
 
 
 def set_session_cookies(response: Response, bundle: SessionBundle) -> None:
-    """Разделяет закрытый от JavaScript токен сессии и доступный клиенту CSRF-токен."""
+    """Обе cookie закрыты от JavaScript. Заголовок CSRF формируется через auth/me."""
     remaining = int((bundle.session.expires_at - utcnow()).total_seconds())
     response.set_cookie(SESSION_COOKIE, bundle.token, max_age=max(remaining, 1),
                         httponly=True, secure=True, samesite=SESSION_SAMESITE,
                         path=SESSION_COOKIE_PATH)
     # После перезапуска браузера sid и связанный с ним CSRF должны жить одинаково долго.
     response.set_cookie(CSRF_COOKIE, bundle.csrf_token, max_age=max(remaining, 1),
-                        httponly=False, secure=True,
+                        httponly=True, secure=True,
                         samesite=SESSION_SAMESITE, path=SESSION_COOKIE_PATH)
 
 
@@ -37,7 +37,7 @@ def clear_session_cookies(response: Response) -> None:
     response.delete_cookie(SESSION_COOKIE, path=SESSION_COOKIE_PATH, secure=True,
                            httponly=True, samesite=SESSION_SAMESITE)
     response.delete_cookie(CSRF_COOKIE, path=SESSION_COOKIE_PATH, secure=True,
-                           httponly=False, samesite=SESSION_SAMESITE)
+                           httponly=True, samesite=SESSION_SAMESITE)
 
 
 def _token(request: Request, name: str) -> str | None:
@@ -102,6 +102,8 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         """Добавляет защитные заголовки к сформированному ответу с учётом статических ресурсов."""
         response = await call_next(request)
+        if request.url.scheme == "https":
+            response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "same-origin")

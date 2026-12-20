@@ -4,6 +4,7 @@
   <h1>Вход</h1>
   {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
   {# Форма отправляет учётные данные в Filter. После входа сервер выбирает раздел по роли. #}<form method="post" action="/login" autocomplete="on">
+    <input type="hidden" name="csrf_token" value="{{ login_token }}">
     <label for="login">Логин</label>
     <input id="login" name="login" type="text" required maxlength="64" autocomplete="username">
     <label for="password">Пароль</label>

@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
+from psycopg import sql
 from psycopg.rows import dict_row
 
 from src.common.canonical import payload_hash
@@ -194,19 +195,19 @@ class JournalRepository:
         with self._db.transaction(readonly=True) as conn:
             with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(
-                    "SELECT e.event_id, e.request_id, e.user_id, e.created_at, e.stage, "
+                    sql.SQL("SELECT e.event_id, e.request_id, e.user_id, e.created_at, e.stage, "
                     "e.reason_code, e.level, e.topic_id, e.payload_hash, e.card, "
                     "(SELECT login FROM users WHERE user_id = e.user_id) AS employee, "
                     "(SELECT original FROM specialist_questions WHERE request_id=e.request_id) "
                     "AS original_question, "
                     "o.state AS delivery_state, o.attempt_count, o.delivered_at, o.last_error, "
                     "u.login AS responsible, r.specialist_id, r.started_at, r.closed_at, "
-                    "r.comment, r.result, p.n, p.t_seconds, " + _REVIEW_STATUS + " AS review_status, "
+                    "r.comment, r.result, p.n, p.t_seconds, {} AS review_status, "
                     "(SELECT count(*) FROM delivery_attempts d WHERE d.event_id = e.event_id) "
                     "AS attempts FROM security_events e "
                     "LEFT JOIN outbox o ON o.event_id = e.event_id "
                     "LEFT JOIN policy_versions p ON p.version_id=e.policy_version_id"
-                    + _REVIEW_JOIN + " WHERE e.event_id = %s",
+                    "{} WHERE e.event_id = %s").format(sql.SQL(_REVIEW_STATUS), sql.SQL(_REVIEW_JOIN)),
                     (event_id,))
                 event = cur.fetchone()
                 if event:

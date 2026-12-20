@@ -39,9 +39,26 @@ def client(filter_conninfo, owner, prepared, clean, tmp_path, indexed):
         yield test_client
 
 
+def form_token(client):
+    client.cookies.clear()
+    page = client.get("/login")
+    assert page.headers["strict-transport-security"] == "max-age=31536000"
+    token = client.cookies["__Host-login"]
+    assert f'name="csrf_token" value="{token}"' in page.text
+    return token
+
+
+def test_login_rejects_mismatched_form(client):
+    form_token(client)
+    assert client.post("/login", headers=ORIGIN, data={
+        "login": "employee", "password": PASSWORDS["employee"], "csrf_token": "wrong"
+    }).status_code == 403
+    assert "sid" not in client.cookies
+
+
 def login(client: TestClient, login_name: str) -> str:
     response = client.post("/login", headers=ORIGIN,
-                           data={"login": login_name, "password": PASSWORDS[login_name]})
+                           data={"csrf_token": form_token(client), "login": login_name, "password": PASSWORDS[login_name]})
     assert response.status_code == 303
     csrf = client.cookies.get("csrf")
     assert csrf
@@ -71,7 +88,7 @@ def test_root_redirects_to_login(client):
 
 def test_wrong_password_is_rejected(client):
     response = client.post("/login", headers=ORIGIN,
-                           data={"login": "employee", "password": "x" * 20})
+                           data={"csrf_token": form_token(client), "login": "employee", "password": "x" * 20})
     assert response.status_code == 401
     assert "Неверный логин или пароль" in response.text
 
@@ -79,7 +96,7 @@ def test_wrong_password_is_rejected(client):
 def test_login_sets_strict_httponly_session_cookie(client):
     """FIX-19: сессионная cookie — HttpOnly, Secure и SameSite=Strict."""
     response = client.post("/login", headers=ORIGIN,
-                           data={"login": "employee", "password": PASSWORDS["employee"]})
+                           data={"csrf_token": form_token(client), "login": "employee", "password": PASSWORDS["employee"]})
     cookie = response.headers["set-cookie"].lower()
     assert "httponly" in cookie
     assert "secure" in cookie
@@ -89,7 +106,7 @@ def test_login_sets_strict_httponly_session_cookie(client):
 def test_error_body_format(client):
     """API-клиент получает единый JSON-формат ошибки для отказа входа."""
     response = client.post("/login", headers=ORIGIN,
-                           data={"login": "employee", "password": "x" * 20})
+                           data={"csrf_token": form_token(client), "login": "employee", "password": "x" * 20})
     body = response.json()
     assert set(body["error"]) == {"code", "message", "trace_id"}
     assert body["error"]["code"] == "unauthorized"
@@ -100,7 +117,7 @@ def test_error_page_for_browser_form(client):
     response = client.post("/login",
                            headers={**ORIGIN,
                                     "Accept": "text/html,application/xhtml+xml"},
-                           data={"login": "employee", "password": "x" * 20})
+                           data={"csrf_token": form_token(client), "login": "employee", "password": "x" * 20})
     assert response.status_code == 401
     assert response.headers["content-type"].startswith("text/html")
     assert "Вход" in response.text

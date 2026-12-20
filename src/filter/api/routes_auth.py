@@ -3,6 +3,8 @@
 """
 from __future__ import annotations
 
+import secrets
+
 from fastapi import APIRouter, Depends, Form, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -37,6 +39,16 @@ def index(request: Request, core: Core = Depends(get_core)):
     return RedirectResponse(_home(session.account.role) if session else "/login", status_code=303)
 
 
+def _login_form(request: Request, error: str | None, status: int = 200):
+    token = secrets.token_urlsafe(32)
+    response = request.app.state.templates.TemplateResponse(
+        request=request, name="login.html", status_code=status,
+        context={"title": "Вход", "error": error, "login_token": token})
+    response.set_cookie("__Host-login", token, max_age=900, path="/", secure=True,
+                        httponly=True, samesite="strict")
+    return response
+
+
 @router.get("/login", response_class=HTMLResponse)
 def login_page(request: Request, core: Core = Depends(get_core),
                error: str | None = None):
@@ -46,25 +58,26 @@ def login_page(request: Request, core: Core = Depends(get_core),
         return RedirectResponse(_home(session.account.role), status_code=303)
     if session:
         error = "Для продолжения работы войдите повторно."
-    return request.app.state.templates.TemplateResponse(
-        request=request, name="login.html",
-        context={"title": "Вход", "error": error})
+    return _login_form(request, error)
 
 
 @router.post("/login")
-def login(request: Request, login: str = Form(..., max_length=64),
+def login(request: Request, csrf_token: str = Form("", max_length=64),
+          login: str = Form(..., max_length=64),
           password: str = Form(..., max_length=256), core: Core = Depends(get_core)):
     """Обрабатывает HTML-форму и при успехе устанавливает cookie перед перенаправлением."""
     try:
+        expected = request.cookies.get("__Host-login", "")
+        if not expected or not secrets.compare_digest(expected.encode(), csrf_token.encode()):
+            raise Forbidden("Форма устарела. Повторите вход.")
         bundle = _login(request, core, login, password)
     except AppError as exc:
         if not accepts_html(request):
             # API-клиент получает единый JSON-формат ошибки через обработчик AppError.
             raise
-        return request.app.state.templates.TemplateResponse(
-            request=request, name="login.html",
-            context={"title": "Вход", "error": str(exc)}, status_code=exc.status_code)
+        return _login_form(request, str(exc), exc.status_code)
     response = RedirectResponse(_home(bundle.session.account.role), status_code=303)
+    response.delete_cookie("__Host-login", secure=True, httponly=True, samesite="strict")
     set_session_cookies(response, bundle)
     return response
 

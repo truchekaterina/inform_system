@@ -12,7 +12,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import psycopg
-from psycopg import Connection
+from psycopg import Connection, sql
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
@@ -197,11 +197,11 @@ class ChatRepository:
                          "AND o.reserved_at < clock_timestamp() - make_interval(secs => %s) ")
             params.extend((request_id, user_id, seconds))
         conn.execute(
-            "INSERT INTO messages (request_id, user_id, created_at, question, decision) "
+            sql.SQL("INSERT INTO messages (request_id, user_id, created_at, question, decision) "
             "SELECT o.request_id, o.user_id, o.reserved_at, %s, 'generating' "
             "FROM chat_operations o WHERE NOT EXISTS "
             "(SELECT 1 FROM messages m WHERE m.request_id = o.request_id) "
-            + condition + "ON CONFLICT DO NOTHING", params)
+            "{}ON CONFLICT DO NOTHING").format(sql.SQL(condition)), params)
 
     def recover_interrupted_messages(self) -> int:
         """Закрывает сообщения, оставшиеся в `generating` после остановки процесса.

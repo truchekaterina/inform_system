@@ -32,8 +32,8 @@ SUMS
   )
 else
 mkdir "$out" "$out/source" "$out/images" "$out/sbom" "$out/build"
-git archive HEAD src scripts sql ui fixtures pyproject.toml README.md requirements-runtime.lock deploy/init deploy/offline | tar -xf - -C "$out/source"
-git rev-parse HEAD >"$out/VERSION"
+git archive "${SOURCE_TREE:-HEAD}" src scripts sql ui fixtures pyproject.toml README.md requirements-runtime.lock deploy/init deploy/offline | tar -xf - -C "$out/source"
+git rev-parse "${SOURCE_TREE:-HEAD}" >"$out/VERSION"
 cp "$out"/source/deploy/offline/{manage.sh,deploy.sh,compose.yaml,app.Dockerfile,README_FIRST.md} "$out/"
 cp "$out/source/deploy/offline/context.ignore" "$out/.dockerignore"
 cp -a "$inputs/packages" "$out/"

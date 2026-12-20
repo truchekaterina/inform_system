@@ -11,7 +11,7 @@ from hashlib import sha256
 from typing import Any
 from uuid import UUID
 
-from psycopg import Connection
+from psycopg import Connection, sql
 from psycopg.rows import dict_row
 
 from src.filter.domain.card import build_prior_event
@@ -51,7 +51,7 @@ def _series_params(user_id: UUID, topic_id: str | None, policy: PolicySnapshot,
 def window_count(conn: Connection, user_id: UUID, topic_id: str | None,
                  policy: PolicySnapshot, now: datetime) -> int:
     """Возвращает число событий серии до добавления текущего отказа."""
-    query = "SELECT count(*) FROM security_events " + SERIES_WINDOW_FILTER
+    query = sql.SQL("SELECT count(*) FROM security_events {}").format(sql.SQL(SERIES_WINDOW_FILTER))
     row = conn.execute(query, _series_params(user_id, topic_id, policy, now)).fetchone()
     return int(row[0])
 
@@ -59,9 +59,8 @@ def window_count(conn: Connection, user_id: UUID, topic_id: str | None,
 def prior_events(conn: Connection, user_id: UUID, topic_id: str | None,
                  policy: PolicySnapshot, now: datetime) -> tuple[list[dict[str, Any]], bool]:
     """Выбирает недавние события по тому же условию и отмечает усечение истории."""
-    query = ("SELECT event_id, created_at, phrase, excerpt FROM security_events "
-             + SERIES_WINDOW_FILTER
-             + " ORDER BY created_at DESC, event_id DESC LIMIT %s")
+    query = sql.SQL("SELECT event_id, created_at, phrase, excerpt FROM security_events {} "
+                    "ORDER BY created_at DESC, event_id DESC LIMIT %s").format(sql.SQL(SERIES_WINDOW_FILTER))
     params = _series_params(user_id, topic_id, policy, now) + (MAX_PRIOR_EVENTS + 1,)
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(query, params)

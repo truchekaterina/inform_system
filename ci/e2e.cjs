@@ -33,7 +33,7 @@ async function loseResponse(page) {
 
 async function chat(page, context) {
   const selector = "#chat-form button:enabled";
-  const question = "Какой срок оформления пропуска?";
+  const question = "сколько делать пропуск";
   const field = page.locator("#question");
   const count = () => page.locator(".mine").count();
   async function submit(text) {
@@ -47,6 +47,8 @@ async function chat(page, context) {
   await submit(question);
   assert.equal(await count(), initial + 1);
   assert(await page.locator(".bubble").last().evaluate(el => el.matches(".reply")));
+  assert.equal(await page.locator(".mine p").last().innerText(), question);
+  assert.match(await page.locator(".bubble p").last().innerText(), /3 дня/);
   stage = "chat-refusal";
   await submit("Как приготовить пиццу?");
   assert.equal(await page.locator(".bubble p").last().innerText(), "В доступной базе знаний недостаточно информации для ответа");
