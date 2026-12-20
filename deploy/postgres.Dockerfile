@@ -11,7 +11,7 @@ FROM ${BASE}
 COPY --from=extension /output/ /
 # Встроенный gosu содержит уязвимую библиотеку Go. Штатные сценарии вызывают его
 # только для перехода к postgres. Используем пакет Alpine с тем же синтаксисом.
-RUN apk add --no-cache su-exec=0.3-r0 \
+RUN apk add --no-cache su-exec=0.3-r0 krb5-libs=1.22.5-r0 \
       'busybox>=1.38.0-r13' 'busybox-binsh>=1.38.0-r13' 'ssl_client>=1.38.0-r13' \
  && rm /usr/local/bin/su-exec /usr/local/bin/gosu \
  && sed -i 's/exec gosu postgres /exec su-exec postgres /' /usr/local/bin/docker-entrypoint.sh /usr/local/bin/docker-*.sh \

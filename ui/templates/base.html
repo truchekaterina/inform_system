@@ -20,9 +20,9 @@
       {% endfor %}
     {% endif %}
   </nav>
-  <form method="post" action="/api/v1/auth/logout" class="logout">
-    <button type="submit">Выйти ({{ account.login }})</button>
-  </form>
+  <div class="logout">
+    <button type="button">Выйти ({{ account.login }})</button>
+  </div>
   {% endif %}
 </header>
 {# Дочерние страницы заполняют общую область содержимого. #}<main>

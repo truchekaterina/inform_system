@@ -218,10 +218,9 @@ function setupChat() {
 
 document.addEventListener("DOMContentLoaded", () => {
   // Выход также изменяет состояние сессии и требует CSRF-токена.
-  document.querySelector("form.logout")?.addEventListener("submit", async (event) => {
-    event.preventDefault();
+  document.querySelector(".logout button")?.addEventListener("click", async () => {
     try {
-      await apiRequest(event.currentTarget.action, { method: "POST" });
+      await apiRequest("/api/v1/auth/logout", { method: "POST" });
       window.location.replace("/login");
     } catch (error) {
       // При потере токена сервер не подтвердил выход. Не показываем ложный успех.

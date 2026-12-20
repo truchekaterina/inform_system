@@ -46,7 +46,7 @@ while IFS='=' read -r pkg version; do
   cp "$inputs/build/wheels/${pkg//-/_}-$version-"*.whl "$out/build/wheels/"
 done <"$out/source/requirements-runtime.lock"
 # Неизменившийся образ PostgreSQL берётся из проверенных входов без пересборки.
-echo "8b372b15d56f888a9515f2b113523041f23f4a7bb43c39b5ad29561de7659cd9  $inputs/images/db.tar" | sha256sum --strict -c -
+echo "b197a04af58bba4c8b746856b1c099eed2ceda5f0339158d78c56e90a8e37663  $inputs/images/db.tar" | sha256sum --strict -c -
 cp "$inputs/images/db.tar" "$out/images/db.tar"
 docker load -i "$out/images/db.tar"
 
