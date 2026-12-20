@@ -23,6 +23,10 @@ async function loseResponse(page) {
   await page.evaluate(() => {
     const original = window.fetch;
     window.fetch = async (...args) => {
+      // Токен получаем до POST. Теряем только ответ на отправленное сообщение.
+      if (args[1]?.method !== "POST" || new URL(args[0], location.href).pathname !== "/api/v1/chat/messages") {
+        return original(...args);
+      }
       window.fetch = original;
       const response = await original(...args);
       await response.text();

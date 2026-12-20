@@ -3,7 +3,7 @@ COPY build/wheels /wheels
 COPY source/requirements-runtime.lock /
 RUN pip install --no-index --find-links=/wheels --no-deps --only-binary=:all: --target /packages -r /requirements-runtime.lock \
  && PYTHONPATH=/packages pip check
-FROM vr-wolf:312
+FROM vr-wolf:312-r5
 COPY --from=deps /packages /usr/lib/python3.12/site-packages
 RUN python -I -c "import ssl, fastapi, httpx, psycopg, pydantic, rdflib, argon2, yaml"
 COPY source/requirements-runtime.lock source/pyproject.toml source/README.md ./

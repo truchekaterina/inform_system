@@ -10,7 +10,7 @@ FROM cgr.dev/chainguard/wolfi-base@sha256:bfabb3bc945076de490603cd5bd0592c5cc1ae
 COPY deploy/wolfi.lock /tmp/wolfi.lock
 # Выход за проверенный состав требует явного обновления списка.
 RUN apk upgrade --no-cache \
- && apk add --no-cache python-3.12=3.12.16-r3 libstdc++ libgcc ca-certificates-bundle \
+ && apk add --no-cache glibc-2.44=2.44-r38 glibc-2.44-locale-posix=2.44-r38 ld-linux-2.44=2.44-r38 libcrypt1-2.44=2.44-r38 ncurses=6.6.20261219-r0 ncurses-terminfo-base=6.6.20261219-r0 python-3.12=3.12.16-r3 libstdc++ libgcc ca-certificates-bundle \
  && apk info -v | LC_ALL=C sort > /tmp/installed \
  && diff -u /tmp/wolfi.lock /tmp/installed \
  && rm /tmp/installed /tmp/wolfi.lock \

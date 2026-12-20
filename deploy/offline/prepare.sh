@@ -50,7 +50,7 @@ echo "8b372b15d56f888a9515f2b113523041f23f4a7bb43c39b5ad29561de7659cd9  $inputs/
 cp "$inputs/images/db.tar" "$out/images/db.tar"
 docker load -i "$out/images/db.tar"
 
-for base in vr-python:312 vr-wolf:312; do
+for base in vr-python:312 vr-wolf:312-r5; do
   docker image inspect "$base" >/dev/null 2>&1 || { docker image load -i "$inputs/build/bases.tar"; break; }
 done
 docker build --network none --no-cache --pull=false --label "org.opencontainers.image.revision=$(cat "$out/VERSION")" -f "$out/app.Dockerfile" -t vr-app:5-smoke "$out"
